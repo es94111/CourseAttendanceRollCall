@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function expireSessionIfNeeded(sessionId: string) {
   const session = await prisma.attendanceSession.findUnique({ where: { id: sessionId } })
@@ -6,7 +7,12 @@ export async function expireSessionIfNeeded(sessionId: string) {
   if (session.status !== "active" || !session.autoExpireMinutes) return session
   const expiresAt = session.createdAt.getTime() + session.autoExpireMinutes * 60_000
   if (Date.now() <= expiresAt) return session
-  return prisma.attendanceSession.update({ where: { id: sessionId }, data: { status: "expired" } })
+  const expired = await prisma.attendanceSession.update({
+    where: { id: sessionId },
+    data: { status: "expired" }
+  })
+  void safelyFinalizeSessionRagicSync(sessionId)
+  return expired
 }
 
 export function attendanceStatus(

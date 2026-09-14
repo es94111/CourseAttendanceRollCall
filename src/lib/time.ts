@@ -1,4 +1,4 @@
-export function toTaipeiIso(date: Date | string | null | undefined) {
+function formatTaipeiDateTime(date: Date | string | null | undefined) {
   if (!date) return null
   const value = typeof date === "string" ? new Date(date) : date
   const parts = new Intl.DateTimeFormat("sv-SE", {
@@ -11,7 +11,25 @@ export function toTaipeiIso(date: Date | string | null | undefined) {
     second: "2-digit",
     hour12: false
   }).format(value)
-  return `${parts.replace(" ", "T")}+08:00`
+  return parts
+}
+
+/**
+ * Formats a timestamp for human-facing integrations that require a stable
+ * Taiwan local time without an ISO separator or offset suffix.
+ */
+export function toTaipeiDateTime(date: Date | string | null | undefined) {
+  return formatTaipeiDateTime(date)
+}
+
+export function toTaipeiDate(date: Date | string | null | undefined) {
+  return formatTaipeiDateTime(date)?.slice(0, 10) ?? null
+}
+
+export function toTaipeiIso(date: Date | string | null | undefined) {
+  const value = formatTaipeiDateTime(date)
+  if (!value) return null
+  return `${value.replace(" ", "T")}+08:00`
 }
 
 export function taipeiDateTimeToDate(value: string) {

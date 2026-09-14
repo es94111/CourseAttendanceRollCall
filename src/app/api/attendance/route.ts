@@ -5,6 +5,7 @@ import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
+import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import { attendanceStatus, expireSessionIfNeeded } from "@/lib/session-expiry"
 import { getIpShareLimit } from "@/lib/system-settings"
@@ -99,6 +100,7 @@ export async function POST(request: Request) {
       where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } }
     })
     if (existing) {
+      await safelyEnqueueRagicSync(session.id, student.id)
       return json({
         message: "已完成點名",
         status: existing.status,
@@ -188,6 +190,7 @@ export async function POST(request: Request) {
         userAgent: request.headers.get("user-agent")
       }
     })
+    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json({
       message: "點名成功",
       status: record.status,
@@ -214,6 +217,7 @@ export async function POST(request: Request) {
           include: { session: { include: { course: true } } }
         })
         if (record) {
+          await safelyEnqueueRagicSync(record.sessionId, record.studentId)
           return json({
             message: "已完成點名",
             status: record.status,

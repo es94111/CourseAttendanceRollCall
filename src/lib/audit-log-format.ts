@@ -26,7 +26,10 @@ const eventLabels: Record<string, string> = {
   allowed_email_domains_update: "更新 Google 登入網域",
   system_setting_update: "更新系統設定",
   student_email_bind: "綁定學生 Email",
-  student_email_unbind: "解除學生 Email 綁定"
+  student_email_unbind: "解除學生 Email 綁定",
+  ragic_sync: "Ragic 同步成功",
+  ragic_sync_failed: "Ragic 同步失敗",
+  ragic_manual_resync: "手動重新同步 Ragic"
 }
 
 const targetLabels: Record<string, string> = {
@@ -54,7 +57,9 @@ const targetLabels: Record<string, string> = {
   userAgent: "瀏覽器",
   path: "路徑",
   matchedRule: "命中規則",
-  bindMethod: "綁定方式"
+  bindMethod: "綁定方式",
+  externalKey: "Ragic 唯一鍵",
+  ragicRecordId: "Ragic 紀錄 ID"
 }
 
 const valueLabels: Record<string, string> = {
@@ -197,6 +202,12 @@ export function formatAuditDescription(log: AuditLogRow) {
     }
     case "leave_record_add":
       return "新增請假記錄並更新點名狀態"
+    case "ragic_sync":
+      return `同步「${courseName}」${sessionLabel}至 Ragic`
+    case "ragic_sync_failed":
+      return `同步「${courseName}」${sessionLabel}至 Ragic 失敗`
+    case "ragic_manual_resync":
+      return "管理員手動重新同步 Ragic 資料"
     case "role_change":
       return `變更 ${userDisplay} 的角色`
     case "void_session":

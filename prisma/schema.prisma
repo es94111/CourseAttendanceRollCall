@@ -47,6 +47,16 @@ enum AuditEventType {
   system_setting_update
   student_email_bind
   student_email_unbind
+  ragic_sync
+  ragic_sync_failed
+  ragic_manual_resync
+}
+
+enum RagicSyncStatus {
+  pending
+  syncing
+  success
+  failed
 }
 
 model User {
@@ -59,11 +69,11 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  accounts Account[]
-  sessions Session[]
-  student Student?
+  accounts        Account[]
+  sessions        Session[]
+  student         Student?
   createdSessions AttendanceSession[] @relation("CreatedByAdmin")
-  auditLogs AuditLog[] @relation("ActorUser")
+  auditLogs       AuditLog[]          @relation("ActorUser")
 
   @@map("users")
 }
@@ -117,10 +127,11 @@ model Student {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
-  enrollments CourseEnrollment[]
-  records AttendanceRecord[]
-  leaveRecords LeaveRecord[]
+  user          User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enrollments   CourseEnrollment[]
+  records       AttendanceRecord[]
+  leaveRecords  LeaveRecord[]
+  ragicSyncJobs RagicSyncJob[]
 
   @@index([googleEmail])
   @@map("students")
@@ -138,7 +149,7 @@ model Course {
   updatedAt            DateTime     @updatedAt
 
   enrollments CourseEnrollment[]
-  sessions AttendanceSession[]
+  sessions    AttendanceSession[]
 
   @@map("courses")
 }
@@ -150,50 +161,52 @@ model CourseEnrollment {
   createdAt DateTime @default(now())
 
   student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  course  Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@unique([studentId, courseId])
   @@map("course_enrollments")
 }
 
 model AttendanceSession {
-  id                 String        @id @default(cuid())
-  courseId           String
-  officialStartTime  DateTime
-  autoExpireMinutes  Int?
-  qrCodeValiditySeconds Int       @default(15)
-  gracePeriodSeconds Int           @default(60)
-  status             SessionStatus @default(active)
-  voidReason         String?
-  createdBy          String?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  id                    String        @id @default(cuid())
+  courseId              String
+  officialStartTime     DateTime
+  autoExpireMinutes     Int?
+  qrCodeValiditySeconds Int           @default(15)
+  gracePeriodSeconds    Int           @default(60)
+  status                SessionStatus @default(active)
+  voidReason            String?
+  createdBy             String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
-  course Course @relation(fields: [courseId], references: [id])
-  creator User? @relation("CreatedByAdmin", fields: [createdBy], references: [id], onDelete: SetNull)
-  records AttendanceRecord[]
-  leaveRecords LeaveRecord[]
+  course        Course             @relation(fields: [courseId], references: [id])
+  creator       User?              @relation("CreatedByAdmin", fields: [createdBy], references: [id], onDelete: SetNull)
+  records       AttendanceRecord[]
+  leaveRecords  LeaveRecord[]
+  ragicSyncJobs RagicSyncJob[]
 
   @@index([courseId, status])
   @@map("attendance_sessions")
 }
 
 model AttendanceRecord {
-  id         String           @id @default(cuid())
-  sessionId  String
-  studentId  String
-  status     AttendanceStatus
-  attendedAt DateTime?
-  ipAddress  String?
-  ipCountry  String?
+  id            String           @id @default(cuid())
+  sessionId     String
+  studentId     String
+  status        AttendanceStatus
+  attendedAt    DateTime?
+  ipAddress     String?
+  ipCountry     String?
   ipCountryName String?
-  userAgent  String?          @db.Text
-  isManual   Boolean          @default(false)
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
+  userAgent     String?          @db.Text
+  isManual      Boolean          @default(false)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
 
-  session AttendanceSession @relation(fields: [sessionId], references: [id])
-  student Student @relation(fields: [studentId], references: [id])
+  session       AttendanceSession @relation(fields: [sessionId], references: [id])
+  student       Student           @relation(fields: [studentId], references: [id])
+  ragicSyncJobs RagicSyncJob[]
 
   @@unique([sessionId, studentId])
   @@index([sessionId, attendedAt])
@@ -208,10 +221,37 @@ model LeaveRecord {
   createdBy String
   createdAt DateTime @default(now())
 
-  student Student @relation(fields: [studentId], references: [id])
+  student Student           @relation(fields: [studentId], references: [id])
   session AttendanceSession @relation(fields: [sessionId], references: [id])
 
   @@map("leave_records")
+}
+
+model RagicSyncJob {
+  id                 String          @id @default(cuid())
+  entityType         String          @default("attendance")
+  externalKey        String
+  attendanceRecordId String?
+  sessionId          String
+  studentId          String
+  status             RagicSyncStatus @default(pending)
+  attempts           Int             @default(0)
+  ragicRecordId      String?
+  lastError          String?         @db.Text
+  lastAttemptAt      DateTime?
+  syncedAt           DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  session          AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student          Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+
+  @@unique([entityType, externalKey])
+  @@index([status, createdAt])
+  @@index([sessionId, status])
+  @@index([studentId, status])
+  @@map("ragic_sync_jobs")
 }
 
 model AuditLog {
@@ -223,7 +263,7 @@ model AuditLog {
   oldValue   Json?
   newValue   Json?
   reason     String?
-  createdAt  DateTime      @default(now())
+  createdAt  DateTime       @default(now())
 
   actor User? @relation("ActorUser", fields: [actorId], references: [id], onDelete: SetNull)
 
@@ -251,14 +291,14 @@ model SystemSetting {
 }
 
 model ConnectionAccessRule {
-  id        String   @id @default(cuid())
-  action    String
+  id         String   @id @default(cuid())
+  action     String
   targetType String
-  value     String
-  note      String?
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  value      String
+  note       String?
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@unique([action, targetType, value])
   @@index([enabled, action, targetType])

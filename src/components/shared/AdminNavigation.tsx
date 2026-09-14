@@ -4,7 +4,16 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
 
-type IconName = "home" | "book" | "students" | "users" | "shield" | "mail" | "history" | "archive"
+type IconName =
+  | "home"
+  | "book"
+  | "students"
+  | "users"
+  | "shield"
+  | "mail"
+  | "history"
+  | "archive"
+  | "cloud"
 
 interface NavItem {
   href: string
@@ -38,6 +47,7 @@ const ADMIN_ITEMS: NavItem[] = [
     icon: "mail"
   },
   { href: "/audit-logs", label: "稽核日誌", description: "系統操作紀錄", icon: "history" },
+  { href: "/ragic", label: "Ragic 同步", description: "出缺席副本與重試", icon: "cloud" },
   { href: "/courses/archived", label: "封存課程", description: "唯讀歷史課程", icon: "archive" }
 ]
 
@@ -190,6 +200,14 @@ function NavIcon({ name }: { name: IconName }) {
       <svg {...common} aria-hidden>
         <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
         <path d="M3 3v5h5M12 7v5l3 2" />
+      </svg>
+    )
+  }
+  if (name === "cloud") {
+    return (
+      <svg {...common} aria-hidden>
+        <path d="M7.5 18.5h9a4.5 4.5 0 0 0 .7-8.95A5.5 5.5 0 0 0 6.7 11.2 3.7 3.7 0 0 0 7.5 18.5Z" />
+        <path d="M12 9v6M9.5 12.5 12 15l2.5-2.5" />
       </svg>
     )
   }

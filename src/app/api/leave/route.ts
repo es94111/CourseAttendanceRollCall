@@ -1,6 +1,7 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { leaveSchema } from "@/lib/validation"
 
 export async function POST(request: Request) {
@@ -39,9 +40,10 @@ export async function POST(request: Request) {
           sessionId: parsed.data.sessionId,
           studentId: parsed.data.studentId,
           status: "leave",
-          isManual: true
+          isManual: true,
+          attendedAt: null
         },
-        update: { status: "leave", isManual: true }
+        update: { status: "leave", isManual: true, attendedAt: null }
       })
       return { leave, record }
     })
@@ -52,6 +54,7 @@ export async function POST(request: Request) {
       target: { leaveRecordId: leave.id, attendanceRecordId: record.id },
       reason: parsed.data.reason
     })
+    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json({ message: "請假記錄已新增" }, { status: 201 })
   } catch (cause) {
     return handleRouteError(cause)

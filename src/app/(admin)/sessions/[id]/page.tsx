@@ -2,6 +2,7 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { AttendanceTable } from "@/components/admin/AttendanceTable"
 import { QRCodeDisplay } from "@/components/admin/QRCodeDisplay"
+import { RagicSessionPanel } from "@/components/admin/RagicSessionPanel"
 import { SessionControls } from "@/components/admin/SessionControls"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { prisma } from "@/lib/prisma"
@@ -81,6 +82,7 @@ export default async function SessionPage(props: any) {
           autoExpireMinutes={session.autoExpireMinutes}
         />
       </div>
+      <RagicSessionPanel sessionId={session.id} />
       <section className="panel data-panel">
         <div className="panel-header">
           <div>

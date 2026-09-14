@@ -1,6 +1,7 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { manualAttendanceSchema } from "@/lib/validation"
 
 export async function PUT(request: Request, props: any) {
@@ -12,9 +13,13 @@ export async function PUT(request: Request, props: any) {
   try {
     const existing = await prisma.attendanceRecord.findUnique({ where: { id: params.id } })
     if (existing) {
+      const attendedAt =
+        parsed.data.status === "on_time" || parsed.data.status === "late"
+          ? (existing.attendedAt ?? new Date())
+          : null
       const record = await prisma.attendanceRecord.update({
         where: { id: params.id },
-        data: { status: parsed.data.status, isManual: true }
+        data: { status: parsed.data.status, attendedAt, isManual: true }
       })
       await writeAuditLog({
         eventType: "manual_attendance_override",
@@ -29,6 +34,7 @@ export async function PUT(request: Request, props: any) {
         newValue: record,
         reason: parsed.data.reason
       })
+      await safelyEnqueueRagicSync(record.sessionId, record.studentId)
       return json(record)
     }
     if (!parsed.data.sessionId || !parsed.data.studentId) {
@@ -58,7 +64,8 @@ export async function PUT(request: Request, props: any) {
         studentId,
         status: parsed.data.status,
         isManual: true,
-        attendedAt: new Date()
+        attendedAt:
+          parsed.data.status === "on_time" || parsed.data.status === "late" ? new Date() : null
       }
     })
     await writeAuditLog({
@@ -74,6 +81,7 @@ export async function PUT(request: Request, props: any) {
       newValue: record,
       reason: parsed.data.reason
     })
+    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json(record)
   } catch (cause) {
     return handleRouteError(cause)
