@@ -97,6 +97,7 @@ export function RagicDashboard() {
   const [error, setError] = useState("")
   const [testing, setTesting] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [immediateSyncing, setImmediateSyncing] = useState(false)
   const [startDate, setStartDate] = useState("")
   const [endDate, setEndDate] = useState("")
 
@@ -154,7 +155,35 @@ export function RagicDashboard() {
     showToast(`Ragic 已加入 ${body.summary?.queued ?? 0} 筆同步工作佇列`, "success")
   }
 
+  async function runImmediateSync() {
+    setImmediateSyncing(true)
+    setError("")
+    try {
+      const response = await fetch("/api/admin/ragic/run", { method: "POST" })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        setError(body.error ?? "Ragic 立即同步失敗")
+        return
+      }
+      await load()
+      const summary = body.summary ?? { processed: 0, succeeded: 0, failed: 0 }
+      if (!summary.processed) {
+        showToast(body.message ?? "目前沒有待同步資料", "info")
+        return
+      }
+      showToast(
+        `Ragic 同步完成：成功 ${summary.succeeded} 筆，失敗 ${summary.failed} 筆`,
+        summary.failed > 0 ? "error" : "success"
+      )
+    } catch {
+      setError("Ragic 立即同步失敗")
+    } finally {
+      setImmediateSyncing(false)
+    }
+  }
+
   const counts = status?.counts
+  const queueDepth = (counts?.pending ?? 0) + (counts?.failed ?? 0)
   return (
     <section className="panel">
       <div className="panel-header">
@@ -205,6 +234,31 @@ export function RagicDashboard() {
       {status?.capacityError && (
         <p className="text-muted text-sm">容量查詢：{status.capacityError}</p>
       )}
+      <div className="status-card info">
+        <strong>待處理工作</strong>
+        <p>
+          {queueDepth > 0
+            ? `目前有 ${counts?.pending ?? 0} 筆待同步、${counts?.failed ?? 0} 筆失敗工作等待處理；按「立即同步」會立刻處理下一批，不必等待 Railway Worker 排程。`
+            : "目前沒有待同步資料；按「立即同步」會再檢查一次佇列。"}
+        </p>
+        <p className="text-muted text-sm">
+          「立即同步」立即執行同步佇列；「重新同步失敗資料」與「同步日期範圍」只會建立同步工作，不會直接呼叫
+          Ragic。
+        </p>
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <button
+            className="btn"
+            type="button"
+            disabled={immediateSyncing || !status?.enabled}
+            onClick={() => void runImmediateSync()}
+          >
+            {immediateSyncing ? "正在同步…" : "立即同步"}
+          </button>
+          <button className="btn secondary" type="button" onClick={() => void load(true)}>
+            重新整理
+          </button>
+        </div>
+      </div>
       {status?.failures && (
         <SyncFailureList failures={status.failures} maxAttempts={status.maxAttempts ?? 5} />
       )}
@@ -223,14 +277,11 @@ export function RagicDashboard() {
           disabled={syncing || !status?.enabled}
           onClick={() => void sync("failed")}
         >
-          {syncing ? "同步中…" : "重新同步失敗資料"}
-        </button>
-        <button className="btn secondary" type="button" onClick={() => void load(true)}>
-          重新整理（重查容量）
+          {syncing ? "加入中…" : "重新同步失敗資料（加入佇列）"}
         </button>
       </div>
       <div className="field" style={{ marginTop: 20 }}>
-        <span className="field-label">同步指定日期範圍（可用於目前學期）</span>
+        <span className="field-label">同步指定日期範圍（加入佇列，可用於目前學期）</span>
         <div className="toolbar">
           <input
             type="date"

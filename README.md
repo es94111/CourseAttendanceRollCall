@@ -2,7 +2,7 @@
 
 以 Next.js（App Router）打造的全端課程點名系統。管理員可建立課程、匯入學生名單、開啟動態 QR Code 點名 Session；學生使用 Google 帳號掃描 QR Code 完成點名。系統自動統計出席率，並支援含 PII 警告的 CSV 匯出與雙軌稽核日誌。
 
-> **目前版本**：0.8.3（開發中）
+> **目前版本**：0.9.0（開發中）
 > **版本歷程**：[changelog.json](./changelog.json)
 > **功能規格**：[specs/001-course-attendance-rollcall/spec.md](./specs/001-course-attendance-rollcall/spec.md)
 > **實作計畫**：[specs/001-course-attendance-rollcall/plan.md](./specs/001-course-attendance-rollcall/plan.md)
@@ -74,7 +74,7 @@ npm run dev
 | `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
 | `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
 | `RAGIC_WORKER_TOKEN` | 啟用 Ragic 時必填 | Web service 驗證 Railway Worker 的 Bearer Token；不可與 Ragic API Key 共用 | 使用隨機長字串 |
-| `RAGIC_WORKER_BATCH_SIZE` | 選填 | Worker 每次最多處理的同步工作數，範圍 `1–100` | `25` |
+| `RAGIC_WORKER_BATCH_SIZE` | 選填 | 每次同步批次最多處理的工作數，範圍 `1–100`；同時決定 Railway Worker 排程與管理後台「立即同步」按鈕一次的處理量 | `25` |
 | `RAGIC_API_VERSION` | 選填 | Ragic Web service API 版本；未設定時使用 `2025-01-01` | 官方建議的日期版本 |
 | `RAGIC_TIMEOUT_MS` | 選填 | 單次 Ragic API 呼叫的 timeout（毫秒）；Worker 端排程另設 10 分鐘上限 | `8000` |
 
@@ -199,6 +199,15 @@ Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。
 重試政策：可重試的錯誤（timeout、網路錯誤、HTTP 5xx／408／425／429）會自動重試，最多 `5` 次；Ragic 明確拒絕的錯誤（HTTP 400／402／409、Sync Key 重複）會標記為永久失敗並停止自動重試，需管理員修正 Ragic 表單或資料後，於管理後台按「重新同步失敗資料」才會再次送出。
 
 管理後台「Ragic 同步」面板會顯示成功／待同步／同步中／失敗數量、失敗清單（學生、課次、錯誤訊息、已嘗試次數、永久失敗或可重試），以及可用於目前學期的日期範圍同步。
+
+#### 管理員「立即同步」
+
+面板的「待處理工作」區塊提供「立即同步」按鈕，讓管理員在調整 Ragic 權限或表單後立刻處理佇列，不必等待下一次 Railway Cron。
+
+- 「立即同步」由管理員登入 Session 授權，只處理**一個批次**（`RAGIC_WORKER_BATCH_SIZE`，預設 25 筆），按下後直接由 Web service 呼叫共用的同步核心，瀏覽器端不會、也不需要取得 `RAGIC_WORKER_TOKEN`。
+- 「重新同步失敗資料」與「同步日期範圍」只負責**加入同步佇列**（建立／重設 `RagicSyncJob`），不會立即呼叫 Ragic；需要立即寫入時再按「立即同步」，或等待 Worker 排程。
+- 兩條觸發路徑共用同一套核心與 Job Claim 機制：管理員立即同步與 Cron Worker 即使同時執行，同一筆工作也只會被處理一次；Sync Key（`sessionId:studentId`）仍為 Ragic 的唯一鍵，重複執行不會產生重複紀錄。
+- 批次內單筆失敗只會讓該筆工作變成 `failed`，不會回復整批已同步資料；剩餘工作繼續留在佇列，可再次按「立即同步」或等待排程重試。
 
 #### Ragic 與計畫書欄位對應
 

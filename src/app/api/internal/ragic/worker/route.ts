@@ -2,9 +2,7 @@ import { timingSafeEqual } from "node:crypto"
 import { error, handleRouteError, json } from "@/lib/api"
 import { isRagicEnabled } from "@/lib/ragic"
 import { processRagicSyncJobs } from "@/lib/ragic-sync"
-
-const DEFAULT_BATCH_SIZE = 25
-const MAX_BATCH_SIZE = 100
+import { readRagicWorkerBatchSize } from "@/lib/ragic-worker"
 
 function hasValidWorkerToken(request: Request) {
   const expected = process.env.RAGIC_WORKER_TOKEN?.trim()
@@ -17,14 +15,6 @@ function hasValidWorkerToken(request: Request) {
   return expectedBytes.length === actualBytes.length && timingSafeEqual(expectedBytes, actualBytes)
 }
 
-function readBatchSize() {
-  const raw = process.env.RAGIC_WORKER_BATCH_SIZE?.trim()
-  if (!raw) return DEFAULT_BATCH_SIZE
-  const parsed = Number(raw)
-  if (!Number.isFinite(parsed)) return DEFAULT_BATCH_SIZE
-  return Math.min(Math.max(Math.trunc(parsed), 1), MAX_BATCH_SIZE)
-}
-
 export async function POST(request: Request) {
   if (!hasValidWorkerToken(request)) return error("未授權", 401)
   if (!isRagicEnabled()) {
@@ -32,7 +22,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const summary = await processRagicSyncJobs({}, { limit: readBatchSize() })
+    const summary = await processRagicSyncJobs({}, { limit: readRagicWorkerBatchSize() })
     return json({ enabled: true, summary })
   } catch (cause) {
     return handleRouteError(cause)
