@@ -15,7 +15,12 @@ import type { AttendanceStatus, RagicSyncStatus, SessionStatus } from "@/types"
 
 const ENTITY_TYPE = "attendance"
 const SYSTEM_ACTOR_EMAIL = "system"
-const STALE_SYNCING_JOB_MS = 10 * 60_000
+/**
+ * 判定 syncing 工作已死的門檻。必須明顯大於 cron worker 的等待上限
+ * （`scripts/ragic-sync-cron.mjs` 的 10 分鐘），否則逾時判斷會誤殺還在跑的批次：
+ * 同一筆工作會被標記為 failed 並被下一個 tick 重新搶佔，導致 Ragic 重複列。
+ */
+const STALE_SYNCING_JOB_MS = 30 * 60_000
 export const MAX_JOB_ATTEMPTS = 5
 
 /**

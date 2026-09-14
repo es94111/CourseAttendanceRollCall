@@ -18,7 +18,9 @@ function hasValidWorkerToken(request: Request) {
 }
 
 function readBatchSize() {
-  const parsed = Number(process.env.RAGIC_WORKER_BATCH_SIZE)
+  const raw = process.env.RAGIC_WORKER_BATCH_SIZE?.trim()
+  if (!raw) return DEFAULT_BATCH_SIZE
+  const parsed = Number(raw)
   if (!Number.isFinite(parsed)) return DEFAULT_BATCH_SIZE
   return Math.min(Math.max(Math.trunc(parsed), 1), MAX_BATCH_SIZE)
 }

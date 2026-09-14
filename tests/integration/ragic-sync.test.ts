@@ -191,6 +191,20 @@ describe("Ragic sync job selection", () => {
     )
   })
 
+  it("only reclaims stale syncing jobs well after the cron worker gives up", async () => {
+    prismaMock.ragicSyncJob.findMany.mockResolvedValue([])
+
+    const startedAt = Date.now()
+    await processRagicSyncJobs({}, { limit: 25 })
+
+    const where = prismaMock.ragicSyncJob.updateMany.mock.calls[0][0].where
+    expect(where.status).toBe("syncing")
+    // cron worker（scripts/ragic-sync-cron.mjs）最多等 10 分鐘；門檻若等於或小於它，
+    // 下一個 tick 會把還在跑的批次重設為可重試並再次搶佔，造成 Ragic 重複列。
+    const staleBefore = where.lastAttemptAt.lt.getTime()
+    expect(startedAt - staleBefore).toBeGreaterThan(10 * 60_000)
+  })
+
   it("includes exhausted jobs for manual administrator retries", async () => {
     prismaMock.ragicSyncJob.findMany.mockResolvedValue([])
 

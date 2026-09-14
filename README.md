@@ -194,7 +194,7 @@ Ragic 是線上雲端服務；Web service 不應在學生點名 request 內等�
 
 即使 Worker 暫時停止、Ragic API timeout 或 Ragic 達到免費版上限，待同步工作仍保留在 PostgreSQL 的 `RagicSyncJob`，下次排程或管理員重新同步時可再次處理；學生點名流程不會因此失敗。
 
-Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。每筆工作最多呼叫 Ragic API 2–3 次，批次 25 筆在 Ragic 回應偏慢時可能超過 90 秒，因此不要縮短這個上限。排程重疊是安全的：Worker 以 `status in (pending, failed)` 的條件式更新搶佔工作，同一筆工作只會被處理一次；若 Worker 在處理途中中斷，工作會在 10 分鐘後被視為逾時並重新排入重試。
+Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。每筆工作最多呼叫 Ragic API 2–3 次，批次 25 筆在 Ragic 回應偏慢時可能超過 90 秒，因此不要縮短這個上限。排程重疊是安全的：Worker 以 `status in (pending, failed)` 的條件式更新搶佔工作，同一筆工作只會被處理一次；若 Worker 在處理途中中斷，工作會在 30 分鐘後被視為逾時並重新排入重試（這個門檻大於上面 10 分鐘的等待上限，避免誤殺還在跑的批次而造成重複同步）。
 
 重試政策：可重試的錯誤（timeout、網路錯誤、HTTP 5xx／408／425／429）會自動重試，最多 `5` 次；Ragic 明確拒絕的錯誤（HTTP 400／402／409、Sync Key 重複）會標記為永久失敗並停止自動重試，需管理員修正 Ragic 表單或資料後，於管理後台按「重新同步失敗資料」才會再次送出。
 

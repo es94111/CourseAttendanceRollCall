@@ -97,4 +97,30 @@ describe("Ragic worker route", () => {
     })
     expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
   })
+  it("falls back to the default batch size when RAGIC_WORKER_BATCH_SIZE is blank", async () => {
+    process.env.RAGIC_WORKER_BATCH_SIZE = "   "
+
+    const response = await POST(
+      new Request("https://example.test/api/internal/ragic/worker", {
+        method: "POST",
+        headers: { authorization: `Bearer ${process.env.RAGIC_WORKER_TOKEN}` }
+      })
+    )
+
+    expect(response.status).toBe(200)
+    expect(mocks.processRagicSyncJobs).toHaveBeenCalledWith({}, { limit: 25 })
+  })
+
+  it("clamps an out-of-range batch size into 1..100", async () => {
+    process.env.RAGIC_WORKER_BATCH_SIZE = "5000"
+
+    await POST(
+      new Request("https://example.test/api/internal/ragic/worker", {
+        method: "POST",
+        headers: { authorization: `Bearer ${process.env.RAGIC_WORKER_TOKEN}` }
+      })
+    )
+
+    expect(mocks.processRagicSyncJobs).toHaveBeenCalledWith({}, { limit: 100 })
+  })
 })
