@@ -70,6 +70,11 @@ npm run dev
 | `ADMIN_EMAILS` | ✅ | 首次登入即指派為管理員的 Email 白名單，逗號分隔 | `admin@school.edu,dept@school.edu` |
 | `TZ` | 建議 | 應用程式時區，固定為 `Asia/Taipei` | 預設由 Dockerfile 設好 |
 | `AUTH_TRUST_HOST` | 選填 | 反向代理後若需顯式信任 host，可設 `true`；本專案已在 `src/lib/auth.ts` 設 `trustHost: true`，通常不需另外設定 | `true` |
+| `RAGIC_ENABLED` | 選填 | 啟用 PostgreSQL → Ragic 單向同步 | `false` |
+| `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_ID`、`RAGIC_SHEET_ID` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
+| `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
+| `RAGIC_WORKER_TOKEN` | 啟用 Ragic 時必填 | Web service 驗證 Railway Worker 的 Bearer Token；不可與 Ragic API Key 共用 | 使用隨機長字串 |
+| `RAGIC_WORKER_BATCH_SIZE` | 選填 | Worker 每次最多處理的同步工作數，範圍 `1–100` | `25` |
 
 完整範本見 [.env.example](./.env.example)。
 
@@ -165,6 +170,24 @@ compose 內建：
 Railway 會以服務的 outbound traffic 判斷閒置。應用程式已關閉 Next.js telemetry、讓 PostgreSQL pool 在 5 秒閒置後釋放連線，並在沒有 active Session 時不建立 SSE 輪詢；停止流量後通常需等待約 5～10 分鐘才會顯示 Sleeping。啟用 Serverless 本身不能由應用程式程式碼代替，且每次啟用後都需要重新部署。
 
 若 Railway 服務尚未使用 `railway.json`，也可在 Variables 新增 `RAILWAY_DOCKERFILE_PATH=docker/Dockerfile`，再重新部署。部署記錄應可看到使用 Dockerfile 建置，而非只使用 Railpack 的 `npm start`。
+
+#### Ragic 持久化同步 Worker
+
+Ragic 是線上雲端服務；Web service 不應在學生點名 request 內等待 Ragic API。啟用 Ragic 後，請在 Railway 建立第二個使用相同 repository／Dockerfile 的 service，作為短暫執行後結束的同步 Worker：
+
+1. 在主要 Web service 設定 `RAGIC_ENABLED=true`、`RAGIC_WORKER_TOKEN` 與 `RAGIC_WORKER_BATCH_SIZE=25`。
+2. 建立第二個 Railway service，使用同一個 `docker/Dockerfile`，但將 Start Command 設為 `node scripts/ragic-sync-cron.mjs`。
+3. Worker service 設定：
+
+   ```env
+   RAGIC_WORKER_URL=https://<Web-service-domain>/api/internal/ragic/worker
+   RAGIC_WORKER_TOKEN=<與 Web service 完全相同的隨機 Token>
+   ```
+
+4. 在 Worker service 的 Railway `Cron Schedule` 設為 `*/5 * * * *`。Railway Cron 使用 UTC、最短間隔為 5 分鐘；每次執行會呼叫內部 Worker API，完成一批資料後結束。
+5. Worker service 不需要公開網域；但 `RAGIC_WORKER_URL` 必須能從 Worker service 連線到 Web service。不要把 `RAGIC_API_KEY` 放入 Worker script 或瀏覽器。
+
+即使 Worker 暫時停止、Ragic API timeout 或 Ragic 達到免費版上限，待同步工作仍保留在 PostgreSQL 的 `RagicSyncJob`，下次排程或管理員重新同步時可再次處理；學生點名流程不會因此失敗。
 
 ### 方法三：自建 image 部署到 VPS／雲端
 

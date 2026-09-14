@@ -67,7 +67,7 @@ export function RagicDashboard() {
       return
     }
     await load()
-    showToast(`Ragic 已處理 ${body.summary?.processed ?? 0} 筆資料`, "success")
+    showToast(`Ragic 已加入 ${body.summary?.queued ?? 0} 筆同步工作佇列`, "success")
   }
 
   const counts = status?.counts

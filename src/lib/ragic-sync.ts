@@ -72,11 +72,7 @@ export function toRagicFieldValues(
   }
 }
 
-export async function enqueueRagicSync(
-  sessionId: string,
-  studentId: string,
-  options: { dispatch?: boolean } = {}
-) {
+export async function enqueueRagicSync(sessionId: string, studentId: string) {
   if (!isRagicEnabled()) return null
   const externalKey = ragicExternalKey(sessionId, studentId)
   const attendanceRecord = await prisma.attendanceRecord.findUnique({
@@ -102,14 +98,6 @@ export async function enqueueRagicSync(
     }
   })
 
-  if (options.dispatch !== false) {
-    void processRagicSyncJob(job.id).catch((cause) => {
-      logger.error("ragic_sync_dispatch_error", {
-        jobId: job.id,
-        error: safeRagicErrorMessage(cause)
-      })
-    })
-  }
   return job
 }
 
@@ -129,32 +117,24 @@ export async function safelyEnqueueRagicSync(sessionId: string, studentId: strin
   }
 }
 
-export async function finalizeSessionRagicSync(
-  sessionId: string,
-  options: { dispatch?: boolean } = {}
-) {
+export async function finalizeSessionRagicSync(sessionId: string) {
   if (!isRagicEnabled()) return { queued: 0 }
   const session = await prisma.attendanceSession.findUnique({
     where: { id: sessionId },
     include: { course: { include: { enrollments: { select: { studentId: true } } } } }
   })
-  if (!session || session.status === "voided") return { queued: 0 }
+  if (!session || !isFinalizableSessionStatus(session.status)) return { queued: 0 }
 
   let queued = 0
   for (const enrollment of session.course.enrollments) {
-    await enqueueRagicSync(sessionId, enrollment.studentId, { dispatch: false })
+    await enqueueRagicSync(sessionId, enrollment.studentId)
     queued += 1
   }
-
-  if (options.dispatch !== false) {
-    void processRagicSyncJobs({ sessionId }).catch((cause) => {
-      logger.error("ragic_session_sync_dispatch_error", {
-        sessionId,
-        error: safeRagicErrorMessage(cause)
-      })
-    })
-  }
   return { queued }
+}
+
+export function isFinalizableSessionStatus(status: string) {
+  return status === "closed" || status === "expired"
 }
 
 export async function safelyFinalizeSessionRagicSync(sessionId: string) {
@@ -246,7 +226,7 @@ export async function processRagicSyncJob(jobId: string) {
 
 export async function processRagicSyncJobs(
   filter: { sessionId?: string; courseId?: string } = {},
-  options: { statuses?: RagicSyncStatus[] } = {}
+  options: { statuses?: RagicSyncStatus[]; limit?: number } = {}
 ) {
   if (!isRagicEnabled()) {
     return { queued: 0, processed: 0, succeeded: 0, failed: 0 } satisfies RagicSyncSummary
@@ -258,13 +238,15 @@ export async function processRagicSyncJobs(
     },
     data: { status: "failed", lastError: "同步工作逾時，已標記為可重試" }
   })
+  const limit = options.limit ? Math.min(Math.max(Math.trunc(options.limit), 1), 100) : undefined
   const jobs = await prisma.ragicSyncJob.findMany({
     where: {
       status: { in: options.statuses ?? ["pending", "failed"] },
       ...(filter.sessionId ? { sessionId: filter.sessionId } : {}),
       ...(filter.courseId ? { session: { courseId: filter.courseId } } : {})
     },
-    orderBy: { createdAt: "asc" }
+    orderBy: { createdAt: "asc" },
+    ...(limit ? { take: limit } : {})
   })
   const summary: RagicSyncSummary = {
     queued: jobs.length,

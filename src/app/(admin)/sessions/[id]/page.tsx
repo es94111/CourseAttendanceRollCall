@@ -82,7 +82,7 @@ export default async function SessionPage(props: any) {
           autoExpireMinutes={session.autoExpireMinutes}
         />
       </div>
-      <RagicSessionPanel sessionId={session.id} />
+      <RagicSessionPanel sessionId={session.id} sessionStatus={session.status} />
       <section className="panel data-panel">
         <div className="panel-header">
           <div>

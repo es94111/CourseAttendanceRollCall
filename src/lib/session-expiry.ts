@@ -11,7 +11,7 @@ export async function expireSessionIfNeeded(sessionId: string) {
     where: { id: sessionId },
     data: { status: "expired" }
   })
-  void safelyFinalizeSessionRagicSync(sessionId)
+  await safelyFinalizeSessionRagicSync(sessionId)
   return expired
 }
 

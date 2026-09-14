@@ -16,7 +16,10 @@ const ALLOWED_EVENT_TYPES = new Set([
   "connection_access_update",
   "connection_access_block",
   "allowed_email_domains_update",
-  "system_setting_update"
+  "system_setting_update",
+  "ragic_sync",
+  "ragic_sync_failed",
+  "ragic_manual_resync"
 ])
 
 function clampInt(value: string | null, fallback: number, min: number, max: number) {

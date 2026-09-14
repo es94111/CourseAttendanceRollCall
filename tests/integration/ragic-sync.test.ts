@@ -17,15 +17,7 @@ vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn(), info: vi.fn() } }))
 
 import { processRagicSyncJob } from "@/lib/ragic-sync"
 
-const ragicEnvironmentNames = [
-  "RAGIC_ENABLED",
-  "RAGIC_BASE_URL",
-  "RAGIC_API_KEY",
-  "RAGIC_ACCOUNT",
-  "RAGIC_TAB_ID",
-  "RAGIC_SHEET_ID",
-  "RAGIC_API_VERSION",
-  "RAGIC_TIMEOUT_MS",
+const ragicFieldEnvironmentNames = [
   "RAGIC_FIELD_COURSE_NAME",
   "RAGIC_FIELD_COURSE_ID",
   "RAGIC_FIELD_SESSION_ID",
@@ -38,6 +30,20 @@ const ragicEnvironmentNames = [
   "RAGIC_FIELD_IS_MANUAL",
   "RAGIC_FIELD_EXTERNAL_KEY",
   "RAGIC_FIELD_LAST_SYNCED_AT"
+]
+
+const ragicEnvironmentNames = [
+  "RAGIC_ENABLED",
+  "RAGIC_BASE_URL",
+  "RAGIC_API_KEY",
+  "RAGIC_ACCOUNT",
+  "RAGIC_TAB_ID",
+  "RAGIC_SHEET_ID",
+  "RAGIC_WORKER_TOKEN",
+  "RAGIC_WORKER_BATCH_SIZE",
+  "RAGIC_API_VERSION",
+  "RAGIC_TIMEOUT_MS",
+  ...ragicFieldEnvironmentNames
 ]
 
 const originalEnvironment = new Map<string, string | undefined>()
@@ -53,9 +59,8 @@ beforeEach(() => {
   process.env.RAGIC_SHEET_ID = "1"
   process.env.RAGIC_API_VERSION = "2025-01-01"
   process.env.RAGIC_TIMEOUT_MS = "1000"
-  for (let fieldId = 1; fieldId <= 12; fieldId += 1) {
-    const name = ragicEnvironmentNames[8 + fieldId - 1]
-    if (name) process.env[name] = String(1000000 + fieldId)
+  for (const [index, name] of ragicFieldEnvironmentNames.entries()) {
+    process.env[name] = String(1000001 + index)
   }
 
   prismaMock.ragicSyncJob.findUnique.mockResolvedValue({

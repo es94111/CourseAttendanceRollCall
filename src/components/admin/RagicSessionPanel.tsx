@@ -12,7 +12,13 @@ interface RagicStatus {
   capacityError: string | null
 }
 
-export function RagicSessionPanel({ sessionId }: { sessionId: string }) {
+export function RagicSessionPanel({
+  sessionId,
+  sessionStatus
+}: {
+  sessionId: string
+  sessionStatus: string
+}) {
   const { showToast } = useToast()
   const [status, setStatus] = useState<RagicStatus | null>(null)
   const [error, setError] = useState("")
@@ -29,6 +35,8 @@ export function RagicSessionPanel({ sessionId }: { sessionId: string }) {
     }
     setStatus(body)
   }, [sessionId])
+
+  const canFinalizeSession = sessionStatus === "closed" || sessionStatus === "expired"
 
   useEffect(() => {
     void load()
@@ -49,7 +57,7 @@ export function RagicSessionPanel({ sessionId }: { sessionId: string }) {
       return
     }
     await load()
-    showToast(`Ragic 已處理 ${body.summary?.processed ?? 0} 筆資料`, "success")
+    showToast(`Ragic 已加入 ${body.summary?.queued ?? 0} 筆同步工作佇列`, "success")
   }
 
   const counts = status?.counts
@@ -80,6 +88,11 @@ export function RagicSessionPanel({ sessionId }: { sessionId: string }) {
       {status?.capacityError && (
         <p className="text-muted text-sm">容量查詢：{status.capacityError}</p>
       )}
+      {!canFinalizeSession && (
+        <p className="text-muted text-sm">
+          課次結束後才能建立全班出缺席快照；目前只會同步已產生的學生出席資料。
+        </p>
+      )}
       <div className="stat-grid compact" style={{ marginTop: 12 }}>
         <div className="stat-card">
           <span>成功</span>
@@ -102,7 +115,7 @@ export function RagicSessionPanel({ sessionId }: { sessionId: string }) {
         <button
           className="btn secondary"
           type="button"
-          disabled={isPending || !status?.enabled}
+          disabled={isPending || !status?.enabled || !canFinalizeSession}
           onClick={() => void sync("session")}
         >
           同步整個課次
