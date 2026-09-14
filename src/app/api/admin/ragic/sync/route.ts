@@ -68,7 +68,14 @@ export async function POST(request: Request) {
           ...(sessionId ? { sessionId } : {}),
           ...(courseId ? { session: { courseId } } : {})
         },
-        data: { status: "pending", lastError: null }
+        // 管理員手動重試要解除永久失敗標記與次數上限，否則工作會立刻被
+        // processRagicSyncJobs 的篩選條件排除。
+        data: {
+          status: "pending",
+          attempts: 0,
+          permanentFailure: false,
+          lastError: null
+        }
       })
       summary.queued = requeued.count
     }

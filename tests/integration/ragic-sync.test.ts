@@ -4,18 +4,24 @@ const prismaMock = vi.hoisted(() => ({
   ragicSyncJob: {
     findUnique: vi.fn(),
     updateMany: vi.fn(),
-    findMany: vi.fn()
+    findMany: vi.fn(),
+    createMany: vi.fn()
   },
   attendanceSession: { findUnique: vi.fn() },
   student: { findUnique: vi.fn() },
-  attendanceRecord: { findUnique: vi.fn() }
+  attendanceRecord: { findUnique: vi.fn(), findMany: vi.fn() }
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 vi.mock("@/lib/audit", () => ({ writeAuditLog: vi.fn(async () => ({})) }))
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn(), info: vi.fn() } }))
 
-import { processRagicSyncJob } from "@/lib/ragic-sync"
+import {
+  enqueueSessionRagicSyncBatch,
+  MAX_JOB_ATTEMPTS,
+  processRagicSyncJob,
+  processRagicSyncJobs
+} from "@/lib/ragic-sync"
 
 const ragicFieldEnvironmentNames = [
   "RAGIC_FIELD_COURSE_NAME",
@@ -136,7 +142,124 @@ describe("Ragic sync job", () => {
     expect(prismaMock.ragicSyncJob.updateMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: { id: "job-1", status: "syncing" },
-        data: expect.objectContaining({ status: "failed", lastError: "Ragic API network error" })
+        data: expect.objectContaining({
+          status: "failed",
+          permanentFailure: false,
+          lastError: "Ragic API network error"
+        })
+      })
+    )
+  })
+
+  it("flags a Ragic rejection as a permanent failure", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ status: "ERROR", msg: "欄位格式錯誤" }), { status: 400 })
+      )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await processRagicSyncJob("job-1")
+
+    expect(result).toEqual({
+      status: "failed",
+      error: "Ragic API 400: 欄位格式錯誤",
+      permanentFailure: true
+    })
+    expect(prismaMock.ragicSyncJob.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "failed", permanentFailure: true })
+      })
+    )
+  })
+})
+
+describe("Ragic sync job selection", () => {
+  it("skips permanently failed and exhausted jobs by default", async () => {
+    prismaMock.ragicSyncJob.findMany.mockResolvedValue([])
+
+    await processRagicSyncJobs({}, { limit: 25 })
+
+    expect(prismaMock.ragicSyncJob.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["pending", "failed"] },
+          permanentFailure: false,
+          attempts: { lt: MAX_JOB_ATTEMPTS }
+        })
+      })
+    )
+  })
+
+  it("includes exhausted jobs for manual administrator retries", async () => {
+    prismaMock.ragicSyncJob.findMany.mockResolvedValue([])
+
+    await processRagicSyncJobs({}, { includeExhausted: true })
+
+    const where = prismaMock.ragicSyncJob.findMany.mock.calls[0][0].where
+    expect(where.permanentFailure).toBeUndefined()
+    expect(where.attempts).toBeUndefined()
+  })
+})
+
+describe("Ragic session batch enqueue", () => {
+  it("queues absent students without attendance records", async () => {
+    prismaMock.ragicSyncJob.createMany.mockResolvedValue({ count: 3 })
+    prismaMock.ragicSyncJob.updateMany.mockResolvedValue({ count: 3 })
+    prismaMock.attendanceRecord.findMany.mockResolvedValue([
+      { id: "attendance-1", studentId: "student-1" }
+    ])
+
+    const result = await enqueueSessionRagicSyncBatch("session-1", [
+      "student-1",
+      "student-2",
+      "student-3"
+    ])
+
+    expect(result).toEqual({ queued: 3 })
+    expect(prismaMock.ragicSyncJob.createMany).toHaveBeenCalledTimes(1)
+    expect(prismaMock.ragicSyncJob.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          externalKey: "session-1:student-1",
+          attendanceRecordId: "attendance-1",
+          studentId: "student-1"
+        }),
+        expect.objectContaining({
+          externalKey: "session-1:student-2",
+          attendanceRecordId: null,
+          studentId: "student-2"
+        }),
+        expect.objectContaining({
+          externalKey: "session-1:student-3",
+          attendanceRecordId: null,
+          studentId: "student-3"
+        })
+      ],
+      skipDuplicates: true
+    })
+  })
+
+  it("resets the retry budget so re-queued jobs are processed again", async () => {
+    prismaMock.ragicSyncJob.createMany.mockResolvedValue({ count: 1 })
+    prismaMock.ragicSyncJob.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.attendanceRecord.findMany.mockResolvedValue([])
+
+    await enqueueSessionRagicSyncBatch("session-1", ["student-1"])
+
+    expect(prismaMock.ragicSyncJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          entityType: "attendance",
+          sessionId: "session-1",
+          studentId: { in: ["student-1"] }
+        },
+        data: expect.objectContaining({
+          status: "pending",
+          attempts: 0,
+          permanentFailure: false,
+          lastError: null
+        })
       })
     )
   })

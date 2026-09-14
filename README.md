@@ -75,6 +75,8 @@ npm run dev
 | `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
 | `RAGIC_WORKER_TOKEN` | 啟用 Ragic 時必填 | Web service 驗證 Railway Worker 的 Bearer Token；不可與 Ragic API Key 共用 | 使用隨機長字串 |
 | `RAGIC_WORKER_BATCH_SIZE` | 選填 | Worker 每次最多處理的同步工作數，範圍 `1–100` | `25` |
+| `RAGIC_API_VERSION` | 選填 | Ragic Web service API 版本；未設定時使用 `2025-01-01` | 官方建議的日期版本 |
+| `RAGIC_TIMEOUT_MS` | 選填 | 單次 Ragic API 呼叫的 timeout（毫秒）；Worker 端排程另設 10 分鐘上限 | `8000` |
 
 完整範本見 [.env.example](./.env.example)。
 
@@ -192,6 +194,16 @@ Ragic 是線上雲端服務；Web service 不應在學生點名 request 內等�
 
 即使 Worker 暫時停止、Ragic API timeout 或 Ragic 達到免費版上限，待同步工作仍保留在 PostgreSQL 的 `RagicSyncJob`，下次排程或管理員重新同步時可再次處理；學生點名流程不會因此失敗。
 
+Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。每筆工作最多呼叫 Ragic API 2–3 次，批次 25 筆在 Ragic 回應偏慢時可能超過 90 秒，因此不要縮短這個上限。排程重疊是安全的：Worker 以 `status in (pending, failed)` 的條件式更新搶佔工作，同一筆工作只會被處理一次；若 Worker 在處理途中中斷，工作會在 10 分鐘後被視為逾時並重新排入重試。
+
+重試政策：可重試的錯誤（timeout、網路錯誤、HTTP 5xx／408／425／429）會自動重試，最多 `5` 次；Ragic 明確拒絕的錯誤（HTTP 400／402／409、Sync Key 重複）會標記為永久失敗並停止自動重試，需管理員修正 Ragic 表單或資料後，於管理後台按「重新同步失敗資料」才會再次送出。
+
+管理後台「Ragic 同步」面板會顯示成功／待同步／同步中／失敗數量、失敗清單（學生、課次、錯誤訊息、已嘗試次數、永久失敗或可重試），以及可用於目前學期的日期範圍同步。
+
+#### Ragic 與計畫書欄位對應
+
+程式使用計畫書指定的環境變數名稱：`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX`、`RAGIC_FIELD_SYNC_KEY` 與 `RAGIC_FIELD_SESSION_STATUS`。課次日期、簽到時間、最後同步時間必須建立為 Ragic **文字欄位**：Ragic 的 date／datetime 欄位只接受 `yyyy/MM/dd HH:mm:ss` 格式，使用文字欄位才能固定顯示 `YYYY-MM-DD` 與 `YYYY-MM-DD HH:MM:SS`。Session 狀態保存來源系統的 `active`、`closed`、`expired`、`voided` 值。
+
 ### 方法三：自建 image 部署到 VPS／雲端
 
 適用於 Zeabur、Fly.io、GCP Cloud Run、AWS ECS、Hetzner VPS 等。
@@ -301,8 +313,3 @@ docker run -d \
 ## 授權
 
 本專案目前為內部開發，授權條款待定。
-
-
-#### Ragic 與計畫書欄位對應
-
-程式使用計畫書指定的環境變數名稱：`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX`、`RAGIC_FIELD_SYNC_KEY` 與 `RAGIC_FIELD_SESSION_STATUS`。課次日期、簽到時間、最後同步時間應建立為文字欄位；課次日期保存 `YYYY-MM-DD`，簽到時間與最後同步時間保存 `YYYY-MM-DD HH:MM:SS`。Session 狀態保存來源系統的 `active`、`closed`、`expired`、`voided` 值。

@@ -265,7 +265,19 @@ export async function testRagicConnection(): Promise<RagicConnectionTestResult> 
   }
 }
 
-export async function getRagicCapacity(): Promise<RagicCapacity> {
+/**
+ * 容量查詢要抓 limit=自由版上限 的整張表，非常昂貴；管理員面板會反覆開啟，
+ * 因此以 sheet 為 key 快取 5 分鐘，並提供 force 供「重新整理」按鈕使用。
+ */
+const CAPACITY_CACHE_TTL_MS = 5 * 60_000
+
+let capacityCache: { key: string; expiresAt: number; value: RagicCapacity } | null = null
+
+export function resetRagicCapacityCache() {
+  capacityCache = null
+}
+
+export async function getRagicCapacity(options: { force?: boolean } = {}): Promise<RagicCapacity> {
   const config = getRagicConfig()
   if (!config.enabled) {
     return {
@@ -275,6 +287,10 @@ export async function getRagicCapacity(): Promise<RagicCapacity> {
       warning: false
     }
   }
+  const cacheKey = [config.baseUrl, config.account, config.tabFolder, config.sheetIndex].join("|")
+  if (!options.force && capacityCache?.key === cacheKey && capacityCache.expiresAt > Date.now()) {
+    return capacityCache.value
+  }
   const url = buildSheetUrl(config)
   url.searchParams.set("api", "")
   url.searchParams.set("version", config.apiVersion)
@@ -282,12 +298,14 @@ export async function getRagicCapacity(): Promise<RagicCapacity> {
   url.searchParams.set("limit", String(config.freeRecordLimit))
   const payload = await requestRagic<Record<string, unknown>>(config, "GET", url)
   const count = listRagicRecordIds(payload).length
-  return {
+  const value = {
     count,
     limit: config.freeRecordLimit,
     atCapacity: count >= config.freeRecordLimit,
     warning: count >= Math.ceil(config.freeRecordLimit * 0.9)
   }
+  capacityCache = { key: cacheKey, expiresAt: Date.now() + CAPACITY_CACHE_TTL_MS, value }
+  return value
 }
 
 function buildSheetUrl(config: RagicConfig, recordId?: string) {

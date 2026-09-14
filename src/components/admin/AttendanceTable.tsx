@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, useTransition } from "react"
 import { Dialog } from "@/components/shared/Dialog"
 import { useToast } from "@/components/shared/ToastProvider"
 import { formatIpLocation } from "@/lib/ip-format"
+import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 
 const leaveReasonOptions = ["病假", "事假", "公假", "喪假", "家庭因素", "交通延誤"]
 const overrideReasonOptions = [
@@ -75,9 +76,10 @@ export function AttendanceTable({
         id: record.id,
         studentId: record.studentId,
         status: record.status,
-        attendedAt: record.attendedAt
-          ? new Date(record.attendedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })
-          : null,
+        attendedAt:
+          isCheckedInAttendanceStatus(record.status) && record.attendedAt
+            ? new Date(record.attendedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })
+            : null,
         ipAddress: record.ipAddress,
         ipCountry: record.ipCountry,
         ipCountryName: record.ipCountryName,

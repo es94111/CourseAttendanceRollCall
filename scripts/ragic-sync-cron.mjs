@@ -6,8 +6,12 @@ if (!workerUrl || !workerToken) {
   process.exit(1)
 }
 
+// 每筆工作最多需要 2-3 次 Ragic API 呼叫，預設批次 25 筆可能遠超過原本的
+// 90 秒上限。這裡只作為 worker 卡死時的上限保護，排程重疊另有 job claim 保護。
+const WORKER_TIMEOUT_MS = 600_000
+
 const controller = new AbortController()
-const timeout = setTimeout(() => controller.abort(), 90_000)
+const timeout = setTimeout(() => controller.abort(), WORKER_TIMEOUT_MS)
 
 try {
   const response = await fetch(workerUrl, {

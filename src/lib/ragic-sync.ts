@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma"
 import {
   getRagicConfig,
   isRagicEnabled,
+  RagicApiError,
   type RagicConfig,
   safeRagicErrorMessage,
   upsertRagicAttendance
@@ -15,6 +16,15 @@ import type { AttendanceStatus, RagicSyncStatus, SessionStatus } from "@/types"
 const ENTITY_TYPE = "attendance"
 const SYSTEM_ACTOR_EMAIL = "system"
 const STALE_SYNCING_JOB_MS = 10 * 60_000
+export const MAX_JOB_ATTEMPTS = 5
+
+/**
+ * Ragic 明確拒絕的錯誤（格式錯誤、權限不足、Sync Key 重複）再重試也不會成功，
+ * 標記為永久失敗後不再自動重試，避免 worker 每次都重打同一批必敗的請求。
+ */
+export function isPermanentRagicFailure(cause: unknown) {
+  return cause instanceof RagicApiError && !cause.retryable
+}
 
 export interface RagicAttendanceSnapshot {
   courseName: string
@@ -94,6 +104,8 @@ export async function enqueueRagicSync(sessionId: string, studentId: string) {
     update: {
       attendanceRecordId: attendanceRecord?.id ?? null,
       status: "pending",
+      attempts: 0,
+      permanentFailure: false,
       lastError: null,
       lastAttemptAt: null,
       syncedAt: null
@@ -119,6 +131,43 @@ export async function safelyEnqueueRagicSync(sessionId: string, studentId: strin
   }
 }
 
+/**
+ * 以單一批次建立／重設某課次所有學生的同步工作，避免逐筆 findUnique + upsert
+ * 造成 N+1 查詢。缺席學生沒有 attendanceRecord，仍必須建立工作，Ragic 端才能
+ * 依「沒有紀錄 = 缺席」補上缺席列。
+ */
+export async function enqueueSessionRagicSyncBatch(sessionId: string, studentIds: string[]) {
+  if (!isRagicEnabled() || studentIds.length === 0) return { queued: 0 }
+  const records = await prisma.attendanceRecord.findMany({
+    where: { sessionId, studentId: { in: studentIds } },
+    select: { id: true, studentId: true }
+  })
+  const recordIds = new Map(records.map((record) => [record.studentId, record.id]))
+
+  const data = studentIds.map((studentId) => ({
+    entityType: ENTITY_TYPE,
+    externalKey: ragicExternalKey(sessionId, studentId),
+    attendanceRecordId: recordIds.get(studentId) ?? null,
+    sessionId,
+    studentId,
+    status: "pending" as RagicSyncStatus
+  }))
+  await prisma.ragicSyncJob.createMany({ data, skipDuplicates: true })
+  await prisma.ragicSyncJob.updateMany({
+    where: { entityType: ENTITY_TYPE, sessionId, studentId: { in: studentIds } },
+    data: {
+      status: "pending",
+      attempts: 0,
+      permanentFailure: false,
+      lastError: null,
+      lastAttemptAt: null,
+      syncedAt: null
+    }
+  })
+
+  return { queued: data.length }
+}
+
 export async function finalizeSessionRagicSync(sessionId: string) {
   if (!isRagicEnabled()) return { queued: 0 }
   const session = await prisma.attendanceSession.findUnique({
@@ -127,12 +176,10 @@ export async function finalizeSessionRagicSync(sessionId: string) {
   })
   if (!session || !isFinalizableSessionStatus(session.status)) return { queued: 0 }
 
-  let queued = 0
-  for (const enrollment of session.course.enrollments) {
-    await enqueueRagicSync(sessionId, enrollment.studentId)
-    queued += 1
-  }
-  return { queued }
+  return enqueueSessionRagicSyncBatch(
+    sessionId,
+    session.course.enrollments.map((enrollment) => enrollment.studentId)
+  )
 }
 
 export function isFinalizableSessionStatus(status: string) {
@@ -158,12 +205,10 @@ export async function enqueueExistingSessionRagicSync(sessionId: string) {
     where: { sessionId },
     select: { studentId: true }
   })
-  let queued = 0
-  for (const job of jobs) {
-    await enqueueRagicSync(sessionId, job.studentId)
-    queued += 1
-  }
-  return { queued }
+  return enqueueSessionRagicSyncBatch(
+    sessionId,
+    jobs.map((job) => job.studentId)
+  )
 }
 
 export async function safelyEnqueueExistingSessionRagicSync(sessionId: string) {
@@ -173,6 +218,34 @@ export async function safelyEnqueueExistingSessionRagicSync(sessionId: string) {
   } catch (cause) {
     logger.error("ragic_existing_session_sync_enqueue_error", {
       sessionId,
+      error: safeRagicErrorMessage(cause)
+    })
+    return { queued: 0 }
+  }
+}
+
+/**
+ * 學生個資（姓名）被匿名化後，既有的 Ragic 列仍留有舊姓名。這裡只重設該生
+ * 既有的同步工作，不會為沒有同步紀錄的課次新造 Ragic 列。
+ */
+export async function safelyResyncStudentRagicSync(studentId: string) {
+  if (!isRagicEnabled()) return { queued: 0 }
+  try {
+    const reset = await prisma.ragicSyncJob.updateMany({
+      where: { entityType: ENTITY_TYPE, studentId },
+      data: {
+        status: "pending",
+        attempts: 0,
+        permanentFailure: false,
+        lastError: null,
+        lastAttemptAt: null,
+        syncedAt: null
+      }
+    })
+    return { queued: reset.count }
+  } catch (cause) {
+    logger.error("ragic_student_resync_enqueue_error", {
+      studentId,
       error: safeRagicErrorMessage(cause)
     })
     return { queued: 0 }
@@ -239,9 +312,15 @@ export async function processRagicSyncJob(jobId: string) {
     return { status: "success" as const, recordId: result.recordId }
   } catch (cause) {
     const errorMessage = safeRagicErrorMessage(cause).slice(0, 1_000)
+    const permanentFailure = isPermanentRagicFailure(cause)
     const markedFailure = await prisma.ragicSyncJob.updateMany({
       where: { id: jobId, status: "syncing" },
-      data: { status: "failed", lastError: errorMessage, lastAttemptAt: new Date() }
+      data: {
+        status: "failed",
+        permanentFailure,
+        lastError: errorMessage,
+        lastAttemptAt: new Date()
+      }
     })
     if (markedFailure.count !== 1) return null
     await safelyWriteAudit("ragic_sync_failed", {
@@ -249,13 +328,13 @@ export async function processRagicSyncJob(jobId: string) {
       status: "failed",
       error: errorMessage
     })
-    return { status: "failed" as const, error: errorMessage }
+    return { status: "failed" as const, error: errorMessage, permanentFailure }
   }
 }
 
 export async function processRagicSyncJobs(
   filter: { sessionId?: string; courseId?: string } = {},
-  options: { statuses?: RagicSyncStatus[]; limit?: number } = {}
+  options: { statuses?: RagicSyncStatus[]; limit?: number; includeExhausted?: boolean } = {}
 ) {
   if (!isRagicEnabled()) {
     return { queued: 0, processed: 0, succeeded: 0, failed: 0 } satisfies RagicSyncSummary
@@ -271,6 +350,9 @@ export async function processRagicSyncJobs(
   const jobs = await prisma.ragicSyncJob.findMany({
     where: {
       status: { in: options.statuses ?? ["pending", "failed"] },
+      ...(options.includeExhausted
+        ? {}
+        : { permanentFailure: false, attempts: { lt: MAX_JOB_ATTEMPTS } }),
       ...(filter.sessionId ? { sessionId: filter.sessionId } : {}),
       ...(filter.courseId ? { session: { courseId: filter.courseId } } : {})
     },

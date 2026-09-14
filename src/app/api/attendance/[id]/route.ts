@@ -1,4 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { resolveManualAttendedAt } from "@/lib/attendance-time"
 import { writeAuditLog } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
@@ -13,10 +14,15 @@ export async function PUT(request: Request, props: any) {
   try {
     const existing = await prisma.attendanceRecord.findUnique({ where: { id: params.id } })
     if (existing) {
-      const attendedAt =
-        parsed.data.status === "on_time" || parsed.data.status === "late"
-          ? (existing.attendedAt ?? new Date())
-          : null
+      const session = await prisma.attendanceSession.findUnique({
+        where: { id: existing.sessionId },
+        select: { status: true }
+      })
+      const attendedAt = resolveManualAttendedAt({
+        status: parsed.data.status,
+        current: existing.attendedAt,
+        sessionStatus: session?.status
+      })
       const record = await prisma.attendanceRecord.update({
         where: { id: params.id },
         data: { status: parsed.data.status, attendedAt, isManual: true }
@@ -64,8 +70,11 @@ export async function PUT(request: Request, props: any) {
         studentId,
         status: parsed.data.status,
         isManual: true,
-        attendedAt:
-          parsed.data.status === "on_time" || parsed.data.status === "late" ? new Date() : null
+        attendedAt: resolveManualAttendedAt({
+          status: parsed.data.status,
+          current: null,
+          sessionStatus: session.status
+        })
       }
     })
     await safelyEnqueueRagicSync(record.sessionId, record.studentId)

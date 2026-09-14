@@ -3,12 +3,32 @@
 import { useCallback, useEffect, useState } from "react"
 import { useToast } from "@/components/shared/ToastProvider"
 
+type RetryState = "permanent" | "exhausted" | "retryable"
+
+interface SyncFailure {
+  id: string
+  attempts: number
+  retryState: RetryState
+  lastError: string | null
+  lastAttemptAt: string | null
+  studentCode: string | null
+  studentName: string | null
+}
+
+function retryStateLabel(state: RetryState, attempts: number, maxAttempts: number) {
+  if (state === "permanent") return "永久失敗"
+  if (state === "exhausted") return `已達重試上限（${attempts}/${maxAttempts}）`
+  return `可重試（${attempts}/${maxAttempts}）`
+}
+
 interface RagicStatus {
   enabled: boolean
   configured: boolean
   reachable: boolean
   workerConfigured: boolean
   counts: { pending: number; syncing: number; success: number; failed: number }
+  maxAttempts: number
+  failures: SyncFailure[]
   lastSuccessfulSync: string | null
   capacity: { count: number; limit: number; warning: boolean; atCapacity: boolean } | null
   capacityError: string | null
@@ -26,17 +46,22 @@ export function RagicSessionPanel({
   const [error, setError] = useState("")
   const [isPending, setIsPending] = useState(false)
 
-  const load = useCallback(async () => {
-    const response = await fetch(
-      `/api/admin/ragic/status?sessionId=${encodeURIComponent(sessionId)}`
-    )
-    const body = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      setError(body.error ?? "查詢 Ragic 狀態失敗")
-      return
-    }
-    setStatus(body)
-  }, [sessionId])
+  const load = useCallback(
+    async (forceCapacity = false) => {
+      const response = await fetch(
+        `/api/admin/ragic/status?sessionId=${encodeURIComponent(sessionId)}${
+          forceCapacity ? "&refresh=true" : ""
+        }`
+      )
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        setError(body.error ?? "查詢 Ragic 狀態失敗")
+        return
+      }
+      setStatus(body)
+    },
+    [sessionId]
+  )
 
   const canFinalizeSession =
     sessionStatus === "closed" || sessionStatus === "expired" || sessionStatus === "voided"
@@ -138,12 +163,43 @@ export function RagicSessionPanel({
           className="btn secondary"
           type="button"
           disabled={isPending}
-          onClick={() => void load()}
+          onClick={() => void load(true)}
         >
           重新整理
         </button>
       </div>
       {error && <p style={{ color: "#b42318" }}>{error}</p>}
+      {status?.failures && status.failures.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <h3>同步失敗清單</h3>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>學生</th>
+                  <th>狀態</th>
+                  <th>錯誤訊息</th>
+                </tr>
+              </thead>
+              <tbody>
+                {status.failures.map((failure) => (
+                  <tr key={failure.id}>
+                    <td>
+                      {failure.studentName ?? "—"}
+                      {failure.studentCode ? `（${failure.studentCode}）` : ""}
+                    </td>
+                    <td>
+                      {retryStateLabel(failure.retryState, failure.attempts, status.maxAttempts)}
+                      <span className="text-muted text-sm">{failure.lastAttemptAt ?? ""}</span>
+                    </td>
+                    <td>{failure.lastError ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

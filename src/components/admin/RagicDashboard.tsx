@@ -3,15 +3,92 @@
 import { useCallback, useEffect, useState } from "react"
 import { useToast } from "@/components/shared/ToastProvider"
 
+type RetryState = "permanent" | "exhausted" | "retryable"
+
+interface SyncFailure {
+  id: string
+  sessionId: string
+  studentId: string
+  externalKey: string
+  attempts: number
+  retryState: RetryState
+  lastError: string | null
+  lastAttemptAt: string | null
+  studentCode: string | null
+  studentName: string | null
+  courseName: string | null
+  sessionTime: string | null
+}
+
 interface DashboardStatus {
   enabled: boolean
   configured: boolean
   reachable: boolean
   workerConfigured: boolean
   counts: { pending: number; syncing: number; success: number; failed: number }
+  maxAttempts: number
+  failures: SyncFailure[]
   lastSuccessfulSync: string | null
   capacity: { count: number; limit: number; warning: boolean; atCapacity: boolean } | null
   capacityError: string | null
+}
+
+function SyncFailureList({
+  failures,
+  maxAttempts
+}: {
+  failures: SyncFailure[]
+  maxAttempts: number
+}) {
+  if (failures.length === 0) return null
+  return (
+    <div className="panel" style={{ marginTop: 16 }}>
+      <div className="panel-header">
+        <div>
+          <h3>同步失敗清單</h3>
+          <p className="text-muted text-sm">
+            最多顯示 20 筆；可重試項目會由 Worker 自動重試（上限 {maxAttempts} 次），永久失敗或已達
+            上限者請先修正 Ragic 表單或資料，再按「重新同步失敗資料」。
+          </p>
+        </div>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>學生</th>
+              <th>課次</th>
+              <th>狀態</th>
+              <th>錯誤訊息</th>
+            </tr>
+          </thead>
+          <tbody>
+            {failures.map((failure) => (
+              <tr key={failure.id}>
+                <td>
+                  {failure.studentName ?? "—"}
+                  {failure.studentCode ? `（${failure.studentCode}）` : ""}
+                </td>
+                <td>
+                  {failure.courseName ?? "—"}
+                  <span className="text-muted text-sm">{failure.sessionTime ?? ""}</span>
+                </td>
+                <td>
+                  {failure.retryState === "permanent"
+                    ? "永久失敗"
+                    : failure.retryState === "exhausted"
+                      ? `已達重試上限（${failure.attempts}/${maxAttempts}）`
+                      : `可重試（${failure.attempts}/${maxAttempts}）`}
+                  <span className="text-muted text-sm">{failure.lastAttemptAt ?? ""}</span>
+                </td>
+                <td>{failure.lastError ?? "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
 }
 
 export function RagicDashboard() {
@@ -23,8 +100,8 @@ export function RagicDashboard() {
   const [startDate, setStartDate] = useState("")
   const [endDate, setEndDate] = useState("")
 
-  const load = useCallback(async () => {
-    const response = await fetch("/api/admin/ragic/status")
+  const load = useCallback(async (forceCapacity = false) => {
+    const response = await fetch(`/api/admin/ragic/status${forceCapacity ? "?refresh=true" : ""}`)
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
       setError(body.error ?? "查詢 Ragic 狀態失敗")
@@ -128,6 +205,9 @@ export function RagicDashboard() {
       {status?.capacityError && (
         <p className="text-muted text-sm">容量查詢：{status.capacityError}</p>
       )}
+      {status?.failures && (
+        <SyncFailureList failures={status.failures} maxAttempts={status.maxAttempts ?? 5} />
+      )}
       <div className="toolbar" style={{ marginTop: 16 }}>
         <button
           className="btn secondary"
@@ -144,6 +224,9 @@ export function RagicDashboard() {
           onClick={() => void sync("failed")}
         >
           {syncing ? "同步中…" : "重新同步失敗資料"}
+        </button>
+        <button className="btn secondary" type="button" onClick={() => void load(true)}>
+          重新整理（重查容量）
         </button>
       </div>
       <div className="field" style={{ marginTop: 20 }}>

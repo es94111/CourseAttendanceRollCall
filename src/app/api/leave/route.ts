@@ -25,6 +25,15 @@ export async function POST(request: Request) {
     })
     if (!enrollment) return error("學生未選修此課程", 400)
 
+    const existingRecord = await prisma.attendanceRecord.findUnique({
+      where: {
+        sessionId_studentId: {
+          sessionId: parsed.data.sessionId,
+          studentId: parsed.data.studentId
+        }
+      }
+    })
+
     const { leave, record } = await prisma.$transaction(async (tx) => {
       const leave = await tx.leaveRecord.create({
         data: { ...parsed.data, createdBy: guard.user.id }
@@ -43,7 +52,9 @@ export async function POST(request: Request) {
           isManual: true,
           attendedAt: null
         },
-        update: { status: "leave", isManual: true, attendedAt: null }
+        // 保留既有的 attendedAt：改為請假不應讓先前的簽到時間無法回溯，
+        // Ragic 端仍會依 status 送出空白的實際簽到時間。
+        update: { status: "leave", isManual: true }
       })
       return { leave, record }
     })
@@ -53,6 +64,8 @@ export async function POST(request: Request) {
       actorId: guard.user.id,
       actorEmail: guard.user.email ?? "",
       target: { leaveRecordId: leave.id, attendanceRecordId: record.id },
+      oldValue: existingRecord,
+      newValue: record,
       reason: parsed.data.reason
     })
     return json({ message: "請假記錄已新增" }, { status: 201 })

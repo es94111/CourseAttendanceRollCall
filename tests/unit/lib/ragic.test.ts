@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { getRagicConfig, upsertRagicAttendance } from "@/lib/ragic"
+import {
+  getRagicCapacity,
+  getRagicConfig,
+  resetRagicCapacityCache,
+  upsertRagicAttendance
+} from "@/lib/ragic"
 import { type RagicAttendanceSnapshot, toRagicFieldValues } from "@/lib/ragic-sync"
 
 const ragicEnvironmentNames = [
@@ -180,5 +185,51 @@ describe("Ragic attendance mapping", () => {
     expect(lateValues["10"]).toBe("2026-09-15 00:30:00")
     expect(leaveValues["9"]).toBe("請假")
     expect(leaveValues["10"]).toBe("")
+  })
+})
+
+describe("Ragic capacity cache", () => {
+  const capacityPayload = (ids: number[]) =>
+    new Response(
+      JSON.stringify(Object.fromEntries(ids.map((id) => [String(id), { _ragicId: id }]))),
+      { status: 200 }
+    )
+
+  it("reuses the cached capacity until it is invalidated", async () => {
+    resetRagicCapacityCache()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(capacityPayload([1, 2, 3]))
+      .mockResolvedValueOnce(capacityPayload([4]))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const first = await getRagicCapacity()
+    const cached = await getRagicCapacity()
+
+    expect(first.count).toBe(3)
+    expect(cached).toEqual(first)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    resetRagicCapacityCache()
+    const refreshed = await getRagicCapacity()
+
+    expect(refreshed.count).toBe(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("bypasses the cache when force is set", async () => {
+    resetRagicCapacityCache()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(capacityPayload([1, 2]))
+      .mockResolvedValueOnce(capacityPayload([1, 2, 3, 4]))
+    vi.stubGlobal("fetch", fetchMock)
+
+    await getRagicCapacity()
+    const forced = await getRagicCapacity({ force: true })
+
+    expect(forced.count).toBe(4)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    resetRagicCapacityCache()
   })
 })
