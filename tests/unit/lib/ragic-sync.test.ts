@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import { isFinalizableSessionStatus, ragicExternalKey } from "@/lib/ragic-sync"
 
 describe("Ragic sync session guards", () => {
-  it("only finalizes closed or expired sessions", () => {
+  it("finalizes terminal closed, expired, or voided sessions", () => {
     expect(isFinalizableSessionStatus("active")).toBe(false)
-    expect(isFinalizableSessionStatus("voided")).toBe(false)
+    expect(isFinalizableSessionStatus("voided")).toBe(true)
     expect(isFinalizableSessionStatus("closed")).toBe(true)
     expect(isFinalizableSessionStatus("expired")).toBe(true)
   })

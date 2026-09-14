@@ -25,10 +25,11 @@ const ragicFieldEnvironmentNames = [
   "RAGIC_FIELD_STUDENT_CODE",
   "RAGIC_FIELD_STUDENT_NAME",
   "RAGIC_FIELD_SESSION_DATE",
+  "RAGIC_FIELD_SESSION_STATUS",
   "RAGIC_FIELD_STATUS",
   "RAGIC_FIELD_ATTENDED_AT",
   "RAGIC_FIELD_IS_MANUAL",
-  "RAGIC_FIELD_EXTERNAL_KEY",
+  "RAGIC_FIELD_SYNC_KEY",
   "RAGIC_FIELD_LAST_SYNCED_AT"
 ]
 
@@ -37,8 +38,8 @@ const ragicEnvironmentNames = [
   "RAGIC_BASE_URL",
   "RAGIC_API_KEY",
   "RAGIC_ACCOUNT",
-  "RAGIC_TAB_ID",
-  "RAGIC_SHEET_ID",
+  "RAGIC_TAB_FOLDER",
+  "RAGIC_SHEET_INDEX",
   "RAGIC_WORKER_TOKEN",
   "RAGIC_WORKER_BATCH_SIZE",
   "RAGIC_API_VERSION",
@@ -55,8 +56,8 @@ beforeEach(() => {
   process.env.RAGIC_BASE_URL = "https://www.ragic.com"
   process.env.RAGIC_API_KEY = "test-ragic-api-key"
   process.env.RAGIC_ACCOUNT = "demo"
-  process.env.RAGIC_TAB_ID = "attendance"
-  process.env.RAGIC_SHEET_ID = "1"
+  process.env.RAGIC_TAB_FOLDER = "attendance"
+  process.env.RAGIC_SHEET_INDEX = "1"
   process.env.RAGIC_API_VERSION = "2025-01-01"
   process.env.RAGIC_TIMEOUT_MS = "1000"
   for (const [index, name] of ragicFieldEnvironmentNames.entries()) {
@@ -75,6 +76,7 @@ beforeEach(() => {
   prismaMock.attendanceSession.findUnique.mockResolvedValue({
     id: "session-1",
     courseId: "course-1",
+    status: "closed",
     officialStartTime: new Date("2026-09-14T16:00:00.000Z"),
     course: { name: "數位光學" }
   })

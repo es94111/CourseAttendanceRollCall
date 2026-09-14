@@ -1,7 +1,11 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { prisma } from "@/lib/prisma"
 import { isRagicEnabled } from "@/lib/ragic"
-import { finalizeSessionRagicSync, writeRagicManualResyncAudit } from "@/lib/ragic-sync"
+import {
+  finalizeSessionRagicSync,
+  isFinalizableSessionStatus,
+  writeRagicManualResyncAudit
+} from "@/lib/ragic-sync"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 import { ragicSyncSchema } from "@/lib/validation"
 
@@ -23,7 +27,7 @@ export async function POST(request: Request) {
         select: { status: true }
       })
       if (!session) return error("找不到課次", 404)
-      if (session.status !== "closed" && session.status !== "expired") {
+      if (!isFinalizableSessionStatus(session.status)) {
         return error("課次仍在進行中，結束後才能同步完整課次資料", 409)
       }
       const queued = await finalizeSessionRagicSync(sessionId)
@@ -31,7 +35,7 @@ export async function POST(request: Request) {
     } else if (scope === "course") {
       if (!courseId) return error("請提供 Course ID", 400)
       const sessions = await prisma.attendanceSession.findMany({
-        where: { courseId, status: { in: ["closed", "expired"] } },
+        where: { courseId, status: { in: ["closed", "expired", "voided"] } },
         select: { id: true }
       })
       for (const session of sessions) {
@@ -49,7 +53,7 @@ export async function POST(request: Request) {
             gte: rangeStart,
             lte: rangeEnd
           },
-          status: { in: ["closed", "expired"] }
+          status: { in: ["closed", "expired", "voided"] }
         },
         select: { id: true }
       })

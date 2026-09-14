@@ -4,6 +4,7 @@ export interface RagicFieldMap {
   courseName: string
   courseId: string
   sessionId: string
+  sessionStatus: string
   studentId: string
   studentCode: string
   studentName: string
@@ -20,8 +21,8 @@ export interface RagicConfig {
   baseUrl: string
   apiKey: string
   account: string
-  tabId: string
-  sheetId: string
+  tabFolder: string
+  sheetIndex: string
   apiVersion: string
   timeoutMs: number
   freeRecordLimit: number
@@ -78,6 +79,7 @@ const fieldEnvironmentNames: Array<[keyof RagicFieldMap, string]> = [
   ["courseName", "RAGIC_FIELD_COURSE_NAME"],
   ["courseId", "RAGIC_FIELD_COURSE_ID"],
   ["sessionId", "RAGIC_FIELD_SESSION_ID"],
+  ["sessionStatus", "RAGIC_FIELD_SESSION_STATUS"],
   ["studentId", "RAGIC_FIELD_STUDENT_ID"],
   ["studentCode", "RAGIC_FIELD_STUDENT_CODE"],
   ["studentName", "RAGIC_FIELD_STUDENT_NAME"],
@@ -85,7 +87,7 @@ const fieldEnvironmentNames: Array<[keyof RagicFieldMap, string]> = [
   ["status", "RAGIC_FIELD_STATUS"],
   ["attendedAt", "RAGIC_FIELD_ATTENDED_AT"],
   ["isManual", "RAGIC_FIELD_IS_MANUAL"],
-  ["externalKey", "RAGIC_FIELD_EXTERNAL_KEY"],
+  ["externalKey", "RAGIC_FIELD_SYNC_KEY"],
   ["lastSyncedAt", "RAGIC_FIELD_LAST_SYNCED_AT"]
 ]
 
@@ -93,13 +95,17 @@ export function isRagicEnabled() {
   return process.env.RAGIC_ENABLED === "true"
 }
 
+export function isRagicWorkerConfigured() {
+  return Boolean(process.env.RAGIC_WORKER_TOKEN?.trim())
+}
+
 export function getRagicConfig(): RagicConfig {
   const enabled = isRagicEnabled()
   const baseUrl = (process.env.RAGIC_BASE_URL ?? "").trim().replace(/\/+$/, "")
   const apiKey = (process.env.RAGIC_API_KEY ?? "").trim()
   const account = (process.env.RAGIC_ACCOUNT ?? "").trim()
-  const tabId = (process.env.RAGIC_TAB_ID ?? "").trim()
-  const sheetId = (process.env.RAGIC_SHEET_ID ?? "").trim()
+  const tabFolder = (process.env.RAGIC_TAB_FOLDER ?? "").trim()
+  const sheetIndex = (process.env.RAGIC_SHEET_INDEX ?? "").trim()
   const apiVersion = (process.env.RAGIC_API_VERSION ?? DEFAULT_API_VERSION).trim()
   const timeoutMs = readPositiveInteger(process.env.RAGIC_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
   const fields = Object.fromEntries(
@@ -115,8 +121,8 @@ export function getRagicConfig(): RagicConfig {
       baseUrl,
       apiKey: "",
       account,
-      tabId,
-      sheetId,
+      tabFolder,
+      sheetIndex,
       apiVersion,
       timeoutMs,
       freeRecordLimit: FREE_RECORD_LIMIT,
@@ -128,8 +134,8 @@ export function getRagicConfig(): RagicConfig {
     ["RAGIC_BASE_URL", baseUrl],
     ["RAGIC_API_KEY", apiKey],
     ["RAGIC_ACCOUNT", account],
-    ["RAGIC_TAB_ID", tabId],
-    ["RAGIC_SHEET_ID", sheetId],
+    ["RAGIC_TAB_FOLDER", tabFolder],
+    ["RAGIC_SHEET_INDEX", sheetIndex],
     ...fieldEnvironmentNames.map(([key, environmentName]) => [environmentName, fields[key]])
   ]
     .filter(([, value]) => !value)
@@ -148,14 +154,30 @@ export function getRagicConfig(): RagicConfig {
   if (parsedBaseUrl.protocol !== "https:") {
     throw new RagicConfigError("RAGIC_BASE_URL 必須使用 HTTPS")
   }
+  const hostname = parsedBaseUrl.hostname.toLowerCase()
+  if (hostname !== "ragic.com" && !hostname.endsWith(".ragic.com")) {
+    throw new RagicConfigError("RAGIC_BASE_URL 必須是 Ragic 官方網域")
+  }
+  if (parsedBaseUrl.pathname !== "/" || parsedBaseUrl.search || parsedBaseUrl.hash) {
+    throw new RagicConfigError("RAGIC_BASE_URL 只能包含官方主機，不可包含路徑或查詢參數")
+  }
+  if (!/^\d+$/.test(sheetIndex)) {
+    throw new RagicConfigError("RAGIC_SHEET_INDEX 必須是正整數")
+  }
+  const invalidFieldNames = Object.entries(fields)
+    .filter(([, value]) => !/^\d+$/.test(value))
+    .map(([key]) => key)
+  if (invalidFieldNames.length > 0) {
+    throw new RagicConfigError("Ragic Field ID 必須是正整數")
+  }
 
   return {
     enabled,
     baseUrl,
     apiKey,
     account,
-    tabId,
-    sheetId,
+    tabFolder,
+    sheetIndex,
     apiVersion,
     timeoutMs,
     freeRecordLimit: FREE_RECORD_LIMIT,
@@ -187,7 +209,11 @@ export async function findRagicRecordByExternalKey(externalKey: string) {
   url.searchParams.set("limit", "2")
   url.searchParams.set("where", `${config.fields.externalKey},eq,${externalKey}`)
   const payload = await requestRagic<Record<string, unknown>>(config, "GET", url)
-  return firstRagicRecordId(payload)
+  const recordIds = listRagicRecordIds(payload)
+  if (recordIds.length > 1) {
+    throw new RagicApiError("Ragic Sync Key 對應到多筆資料，請先清理重複紀錄")
+  }
+  return recordIds[0] ?? null
 }
 
 export async function upsertRagicAttendance(
@@ -265,7 +291,7 @@ export async function getRagicCapacity(): Promise<RagicCapacity> {
 }
 
 function buildSheetUrl(config: RagicConfig, recordId?: string) {
-  const pathParts = [config.account, ...config.tabId.split("/"), config.sheetId]
+  const pathParts = [config.account, ...config.tabFolder.split("/"), config.sheetIndex]
   if (recordId) pathParts.push(recordId)
   return new URL(
     `${config.baseUrl}/${pathParts

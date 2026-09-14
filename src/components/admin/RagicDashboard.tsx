@@ -6,6 +6,8 @@ import { useToast } from "@/components/shared/ToastProvider"
 interface DashboardStatus {
   enabled: boolean
   configured: boolean
+  reachable: boolean
+  workerConfigured: boolean
   counts: { pending: number; syncing: number; success: number; failed: number }
   lastSuccessfulSync: string | null
   capacity: { count: number; limit: number; warning: boolean; atCapacity: boolean } | null
@@ -46,6 +48,7 @@ export function RagicDashboard() {
       return
     }
     showToast(body.message ?? "Ragic 連線測試完成", body.reachable ? "success" : "error")
+    await load()
   }
 
   async function sync(scope: "failed" | "range") {
@@ -58,7 +61,11 @@ export function RagicDashboard() {
     const response = await fetch("/api/admin/ragic/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scope, startDate, endDate })
+      body: JSON.stringify({
+        scope,
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {})
+      })
     })
     const body = await response.json().catch(() => ({}))
     setSyncing(false)
@@ -82,10 +89,10 @@ export function RagicDashboard() {
           {status?.enabled ? "Ragic：已啟用" : "Ragic：未啟用"}
         </span>
       </div>
-      {status?.enabled && !status.configured && (
+      {status?.enabled && (!status.configured || !status.workerConfigured) && (
         <div className="status-card error">
           <strong>設定未完成</strong>
-          <p>請檢查 Railway 的 Ragic API Key、表單路徑與 Field ID。</p>
+          <p>請檢查 Railway 的 Ragic API Key、官方主機、表單路徑、Worker Token 與 Field ID。</p>
         </div>
       )}
       <div className="stat-grid compact" style={{ marginTop: 16 }}>
@@ -107,7 +114,8 @@ export function RagicDashboard() {
         </div>
       </div>
       <p className="text-muted text-sm" style={{ marginTop: 12 }}>
-        最後成功同步：{status?.lastSuccessfulSync ?? "—"}
+        最後成功同步：{status?.lastSuccessfulSync ?? "—"}；連線：
+        {status?.reachable ? "正常" : status?.enabled ? "失敗" : "未啟用"}
         {status?.capacity && `；容量 ${status.capacity.count} / ${status.capacity.limit}`}
       </p>
       {status?.capacity?.warning && (

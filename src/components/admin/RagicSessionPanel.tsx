@@ -6,6 +6,8 @@ import { useToast } from "@/components/shared/ToastProvider"
 interface RagicStatus {
   enabled: boolean
   configured: boolean
+  reachable: boolean
+  workerConfigured: boolean
   counts: { pending: number; syncing: number; success: number; failed: number }
   lastSuccessfulSync: string | null
   capacity: { count: number; limit: number; warning: boolean; atCapacity: boolean } | null
@@ -36,7 +38,8 @@ export function RagicSessionPanel({
     setStatus(body)
   }, [sessionId])
 
-  const canFinalizeSession = sessionStatus === "closed" || sessionStatus === "expired"
+  const canFinalizeSession =
+    sessionStatus === "closed" || sessionStatus === "expired" || sessionStatus === "voided"
 
   useEffect(() => {
     void load()
@@ -66,7 +69,10 @@ export function RagicSessionPanel({
       <div className="panel-header">
         <div>
           <h2>Ragic 同步</h2>
-          <p>Ragic 是 PostgreSQL 的管理與報表副本，不會影響學生點名。</p>
+          <p>
+            Ragic 是 PostgreSQL 的管理與報表副本，不會影響學生點名。連線：
+            {status?.reachable ? "正常" : status?.enabled ? "失敗" : "未啟用"}
+          </p>
         </div>
         <span className={`badge ${status?.enabled ? "active" : ""}`}>
           {status?.enabled ? "已啟用" : "未啟用"}

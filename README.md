@@ -71,12 +71,15 @@ npm run dev
 | `TZ` | 建議 | 應用程式時區，固定為 `Asia/Taipei` | 預設由 Dockerfile 設好 |
 | `AUTH_TRUST_HOST` | 選填 | 反向代理後若需顯式信任 host，可設 `true`；本專案已在 `src/lib/auth.ts` 設 `trustHost: true`，通常不需另外設定 | `true` |
 | `RAGIC_ENABLED` | 選填 | 啟用 PostgreSQL → Ragic 單向同步 | `false` |
-| `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_ID`、`RAGIC_SHEET_ID` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
+| `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
 | `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
 | `RAGIC_WORKER_TOKEN` | 啟用 Ragic 時必填 | Web service 驗證 Railway Worker 的 Bearer Token；不可與 Ragic API Key 共用 | 使用隨機長字串 |
 | `RAGIC_WORKER_BATCH_SIZE` | 選填 | Worker 每次最多處理的同步工作數，範圍 `1–100` | `25` |
 
 完整範本見 [.env.example](./.env.example)。
+
+啟用前請在 [Ragic 官方 Cloud](https://www.ragic.com/intl/zh-TW/home) 建立專用 Service Account，
+再填入該帳號產生的 API Key。 `RAGIC_BASE_URL`、Account、Tab Folder、Sheet Index 與所有 Field ID 必須填入實際帳號／表單取得的值，程式不提供猜測值。
 
 > ⚠️ **安全提醒**：`NEXTAUTH_SECRET`、`QR_SECRET`、`GOOGLE_CLIENT_SECRET` 切勿提交至 Git，部署時透過 CI Secrets 或部署平台環境變數注入。
 
@@ -298,3 +301,8 @@ docker run -d \
 ## 授權
 
 本專案目前為內部開發，授權條款待定。
+
+
+#### Ragic 與計畫書欄位對應
+
+程式使用計畫書指定的環境變數名稱：`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX`、`RAGIC_FIELD_SYNC_KEY` 與 `RAGIC_FIELD_SESSION_STATUS`。課次日期、簽到時間、最後同步時間應建立為文字欄位；課次日期保存 `YYYY-MM-DD`，簽到時間與最後同步時間保存 `YYYY-MM-DD HH:MM:SS`。Session 狀態保存來源系統的 `active`、`closed`、`expired`、`voided` 值。

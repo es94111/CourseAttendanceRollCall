@@ -47,6 +47,7 @@ export async function POST(request: Request) {
       })
       return { leave, record }
     })
+    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     await writeAuditLog({
       eventType: "leave_record_add",
       actorId: guard.user.id,
@@ -54,7 +55,6 @@ export async function POST(request: Request) {
       target: { leaveRecordId: leave.id, attendanceRecordId: record.id },
       reason: parsed.data.reason
     })
-    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json({ message: "請假記錄已新增" }, { status: 201 })
   } catch (cause) {
     return handleRouteError(cause)

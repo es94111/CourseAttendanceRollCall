@@ -7,8 +7,8 @@ const ragicEnvironmentNames = [
   "RAGIC_BASE_URL",
   "RAGIC_API_KEY",
   "RAGIC_ACCOUNT",
-  "RAGIC_TAB_ID",
-  "RAGIC_SHEET_ID",
+  "RAGIC_TAB_FOLDER",
+  "RAGIC_SHEET_INDEX",
   "RAGIC_API_VERSION",
   "RAGIC_TIMEOUT_MS",
   "RAGIC_FIELD_COURSE_NAME",
@@ -18,10 +18,11 @@ const ragicEnvironmentNames = [
   "RAGIC_FIELD_STUDENT_CODE",
   "RAGIC_FIELD_STUDENT_NAME",
   "RAGIC_FIELD_SESSION_DATE",
+  "RAGIC_FIELD_SESSION_STATUS",
   "RAGIC_FIELD_STATUS",
   "RAGIC_FIELD_ATTENDED_AT",
   "RAGIC_FIELD_IS_MANUAL",
-  "RAGIC_FIELD_EXTERNAL_KEY",
+  "RAGIC_FIELD_SYNC_KEY",
   "RAGIC_FIELD_LAST_SYNCED_AT"
 ]
 
@@ -33,11 +34,11 @@ beforeEach(() => {
   process.env.RAGIC_BASE_URL = "https://www.ragic.com"
   process.env.RAGIC_API_KEY = "test-ragic-api-key"
   process.env.RAGIC_ACCOUNT = "demo"
-  process.env.RAGIC_TAB_ID = "attendance"
-  process.env.RAGIC_SHEET_ID = "1"
+  process.env.RAGIC_TAB_FOLDER = "attendance"
+  process.env.RAGIC_SHEET_INDEX = "1"
   process.env.RAGIC_API_VERSION = "2025-01-01"
   process.env.RAGIC_TIMEOUT_MS = "1000"
-  for (let fieldId = 1; fieldId <= 12; fieldId += 1) {
+  for (let fieldId = 1; fieldId <= 13; fieldId += 1) {
     const name = ragicEnvironmentNames[8 + fieldId - 1]
     if (name) process.env[name] = String(1000000 + fieldId)
   }
@@ -57,7 +58,7 @@ describe("Ragic API client", () => {
   it("finds an existing external key and updates the same record", async () => {
     const fetchMock = vi.fn()
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ "42": { _ragicId: 42, "1000011": "session:student" } }), {
+      new Response(JSON.stringify({ "42": { _ragicId: 42, "1000012": "session:student" } }), {
         status: 200
       })
     )
@@ -71,7 +72,7 @@ describe("Ragic API client", () => {
     expect(result).toEqual({ recordId: "42", created: false })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const firstRequest = fetchMock.mock.calls[0]
-    expect(String(firstRequest[0])).toContain("where=1000011%2Ceq%2Csession%3Astudent")
+    expect(String(firstRequest[0])).toContain("where=1000012%2Ceq%2Csession%3Astudent")
     expect(firstRequest[1].headers.Authorization).toBe("Basic test-ragic-api-key")
     expect(fetchMock.mock.calls[1][1].method).toBe("PATCH")
     expect(fetchMock.mock.calls[1][1].body).toBe(JSON.stringify({ "1000001": "value" }))
@@ -95,15 +96,20 @@ describe("Ragic API client", () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain("/demo/attendance/1")
   })
 
+  it("rejects a non-Ragic API host", () => {
+    process.env.RAGIC_BASE_URL = "https://example.com"
+    expect(() => getRagicConfig()).toThrow("Ragic 官方網域")
+  })
+
   it("does not include the API key in configuration errors", () => {
-    delete process.env.RAGIC_FIELD_EXTERNAL_KEY
+    delete process.env.RAGIC_FIELD_SYNC_KEY
     try {
       getRagicConfig()
       throw new Error("expected getRagicConfig to throw")
     } catch (cause) {
       expect(cause).toBeInstanceOf(Error)
       const message = (cause as Error).message
-      expect(message).toContain("RAGIC_FIELD_EXTERNAL_KEY")
+      expect(message).toContain("RAGIC_FIELD_SYNC_KEY")
       expect(message).not.toContain("test-ragic-api-key")
     }
   })
@@ -115,8 +121,8 @@ describe("Ragic attendance mapping", () => {
     baseUrl: "https://www.ragic.com",
     apiKey: "not-used-in-mapping",
     account: "demo",
-    tabId: "attendance",
-    sheetId: "1",
+    tabFolder: "attendance",
+    sheetIndex: "1",
     apiVersion: "2025-01-01",
     timeoutMs: 1000,
     freeRecordLimit: 1000,
@@ -124,15 +130,16 @@ describe("Ragic attendance mapping", () => {
       courseName: "1",
       courseId: "2",
       sessionId: "3",
-      studentId: "4",
-      studentCode: "5",
-      studentName: "6",
-      sessionDate: "7",
-      status: "8",
-      attendedAt: "9",
-      isManual: "10",
-      externalKey: "11",
-      lastSyncedAt: "12"
+      sessionStatus: "4",
+      studentId: "5",
+      studentCode: "6",
+      studentName: "7",
+      sessionDate: "8",
+      status: "9",
+      attendedAt: "10",
+      isManual: "11",
+      externalKey: "12",
+      lastSyncedAt: "13"
     }
   }
 
@@ -141,6 +148,7 @@ describe("Ragic attendance mapping", () => {
       courseName: "數位光學",
       courseId: "course-1",
       sessionId: "session-1",
+      sessionStatus: "closed",
       studentId: "student-1",
       studentCode: "312001",
       studentName: "王小明",
@@ -157,19 +165,20 @@ describe("Ragic attendance mapping", () => {
   it("uses Taiwan local time and clears attendedAt for absent records", () => {
     const values = toRagicFieldValues(snapshot({ status: "absent" }), config)
 
-    expect(values["7"]).toBe("2026-09-15")
-    expect(values["8"]).toBe("缺席")
-    expect(values["9"]).toBe("")
-    expect(values["12"]).toBe("2026-09-15 00:31:00")
+    expect(values["8"]).toBe("2026-09-15")
+    expect(values["4"]).toBe("closed")
+    expect(values["9"]).toBe("缺席")
+    expect(values["10"]).toBe("")
+    expect(values["13"]).toBe("2026-09-15 00:31:00")
   })
 
   it("keeps the actual attendedAt for late check-ins and clears it for leave", () => {
     const lateValues = toRagicFieldValues(snapshot({ status: "late" }), config)
     const leaveValues = toRagicFieldValues(snapshot({ status: "leave" }), config)
 
-    expect(lateValues["8"]).toBe("遲到")
-    expect(lateValues["9"]).toBe("2026-09-15 00:30:00")
-    expect(leaveValues["8"]).toBe("請假")
-    expect(leaveValues["9"]).toBe("")
+    expect(lateValues["9"]).toBe("遲到")
+    expect(lateValues["10"]).toBe("2026-09-15 00:30:00")
+    expect(leaveValues["9"]).toBe("請假")
+    expect(leaveValues["10"]).toBe("")
   })
 })

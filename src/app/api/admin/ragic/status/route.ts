@@ -4,14 +4,16 @@ import {
   getRagicCapacity,
   getRagicConfig,
   isRagicEnabled,
+  isRagicWorkerConfigured,
   safeRagicErrorMessage
 } from "@/lib/ragic"
+import { toTaipeiDateTime } from "@/lib/time"
 
-export async function GET(request: Request) {
+export async function GET(_request: Request) {
   const guard = await requireAdmin()
   if ("response" in guard) return guard.response
   try {
-    const url = new URL(request.url)
+    const url = new URL(_request.url)
     const sessionId = url.searchParams.get("sessionId") || undefined
     const courseId = url.searchParams.get("courseId") || undefined
     const where = {
@@ -29,9 +31,19 @@ export async function GET(request: Request) {
     const counts = { pending: 0, syncing: 0, success: 0, failed: 0 }
     for (const job of jobs) counts[job.status] += 1
 
+    let ragicConfigured = false
+    if (isRagicEnabled()) {
+      try {
+        getRagicConfig()
+        ragicConfigured = true
+      } catch {
+        ragicConfigured = false
+      }
+    }
+
     let capacity = null
     let capacityError: string | null = null
-    if (isRagicEnabled()) {
+    if (isRagicEnabled() && ragicConfigured) {
       try {
         capacity = await getRagicCapacity()
       } catch (cause) {
@@ -39,21 +51,17 @@ export async function GET(request: Request) {
       }
     }
 
-    let configured = false
-    if (isRagicEnabled()) {
-      try {
-        getRagicConfig()
-        configured = true
-      } catch {
-        configured = false
-      }
-    }
+    const reachable = isRagicEnabled() && ragicConfigured && capacityError === null
+    const workerConfigured = isRagicEnabled() && isRagicWorkerConfigured()
+    const configured = ragicConfigured && workerConfigured
 
     return json({
       enabled: isRagicEnabled(),
       configured,
+      reachable,
+      workerConfigured,
       counts,
-      lastSuccessfulSync: latestJob?.syncedAt?.toISOString() ?? null,
+      lastSuccessfulSync: toTaipeiDateTime(latestJob?.syncedAt),
       capacity,
       capacityError
     })

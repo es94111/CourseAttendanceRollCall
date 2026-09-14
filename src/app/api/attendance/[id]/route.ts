@@ -21,6 +21,7 @@ export async function PUT(request: Request, props: any) {
         where: { id: params.id },
         data: { status: parsed.data.status, attendedAt, isManual: true }
       })
+      await safelyEnqueueRagicSync(record.sessionId, record.studentId)
       await writeAuditLog({
         eventType: "manual_attendance_override",
         actorId: guard.user.id,
@@ -34,7 +35,6 @@ export async function PUT(request: Request, props: any) {
         newValue: record,
         reason: parsed.data.reason
       })
-      await safelyEnqueueRagicSync(record.sessionId, record.studentId)
       return json(record)
     }
     if (!parsed.data.sessionId || !parsed.data.studentId) {
@@ -68,6 +68,7 @@ export async function PUT(request: Request, props: any) {
           parsed.data.status === "on_time" || parsed.data.status === "late" ? new Date() : null
       }
     })
+    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     await writeAuditLog({
       eventType: "manual_attendance_override",
       actorId: guard.user.id,
@@ -81,7 +82,6 @@ export async function PUT(request: Request, props: any) {
       newValue: record,
       reason: parsed.data.reason
     })
-    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json(record)
   } catch (cause) {
     return handleRouteError(cause)

@@ -10,7 +10,7 @@ import {
 } from "@/lib/ragic"
 import { attendanceStatusLabel } from "@/lib/status-label"
 import { toTaipeiDate, toTaipeiDateTime } from "@/lib/time"
-import type { AttendanceStatus, RagicSyncStatus } from "@/types"
+import type { AttendanceStatus, RagicSyncStatus, SessionStatus } from "@/types"
 
 const ENTITY_TYPE = "attendance"
 const SYSTEM_ACTOR_EMAIL = "system"
@@ -20,6 +20,7 @@ export interface RagicAttendanceSnapshot {
   courseName: string
   courseId: string
   sessionId: string
+  sessionStatus: SessionStatus
   studentId: string
   studentCode: string
   studentName: string
@@ -60,6 +61,7 @@ export function toRagicFieldValues(
     [fields.courseName]: snapshot.courseName,
     [fields.courseId]: snapshot.courseId,
     [fields.sessionId]: snapshot.sessionId,
+    [fields.sessionStatus]: snapshot.sessionStatus,
     [fields.studentId]: snapshot.studentId,
     [fields.studentCode]: snapshot.studentCode,
     [fields.studentName]: snapshot.studentName,
@@ -134,7 +136,7 @@ export async function finalizeSessionRagicSync(sessionId: string) {
 }
 
 export function isFinalizableSessionStatus(status: string) {
-  return status === "closed" || status === "expired"
+  return status === "closed" || status === "expired" || status === "voided"
 }
 
 export async function safelyFinalizeSessionRagicSync(sessionId: string) {
@@ -143,6 +145,33 @@ export async function safelyFinalizeSessionRagicSync(sessionId: string) {
     return await finalizeSessionRagicSync(sessionId)
   } catch (cause) {
     logger.error("ragic_session_sync_enqueue_error", {
+      sessionId,
+      error: safeRagicErrorMessage(cause)
+    })
+    return { queued: 0 }
+  }
+}
+
+export async function enqueueExistingSessionRagicSync(sessionId: string) {
+  if (!isRagicEnabled()) return { queued: 0 }
+  const jobs = await prisma.ragicSyncJob.findMany({
+    where: { sessionId },
+    select: { studentId: true }
+  })
+  let queued = 0
+  for (const job of jobs) {
+    await enqueueRagicSync(sessionId, job.studentId)
+    queued += 1
+  }
+  return { queued }
+}
+
+export async function safelyEnqueueExistingSessionRagicSync(sessionId: string) {
+  if (!isRagicEnabled()) return { queued: 0 }
+  try {
+    return await enqueueExistingSessionRagicSync(sessionId)
+  } catch (cause) {
+    logger.error("ragic_existing_session_sync_enqueue_error", {
       sessionId,
       error: safeRagicErrorMessage(cause)
     })
@@ -287,6 +316,7 @@ export async function loadRagicAttendanceSnapshot(
     courseName: session.course.name,
     courseId: session.courseId,
     sessionId,
+    sessionStatus: session.status,
     studentId,
     studentCode: student.studentCode ?? "",
     studentName: student.name,
