@@ -1,6 +1,7 @@
 import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { safelyResyncStudentRagicSync } from "@/lib/ragic-sync"
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
@@ -33,6 +34,8 @@ export async function DELETE(request: Request, props: any) {
         data: { ipAddress: null, ipCountry: null, ipCountryName: null, userAgent: null }
       })
     })
+    // 匿名化後 Ragic 仍留有舊姓名，重新排入同步讓副本跟上（未設定 Ragic 時為 no-op）。
+    await safelyResyncStudentRagicSync(params.id)
     await writeAuditLog({
       eventType: "delete_student_data",
       actorId: guard.user.id,

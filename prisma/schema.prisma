@@ -47,6 +47,16 @@ enum AuditEventType {
   system_setting_update
   student_email_bind
   student_email_unbind
+  ragic_sync
+  ragic_sync_failed
+  ragic_manual_resync
+}
+
+enum RagicSyncStatus {
+  pending
+  syncing
+  success
+  failed
 }
 
 model User {
@@ -121,6 +131,7 @@ model Student {
   enrollments CourseEnrollment[]
   records AttendanceRecord[]
   leaveRecords LeaveRecord[]
+  ragicSyncJobs RagicSyncJob[]
 
   @@index([googleEmail])
   @@map("students")
@@ -173,6 +184,7 @@ model AttendanceSession {
   creator User? @relation("CreatedByAdmin", fields: [createdBy], references: [id], onDelete: SetNull)
   records AttendanceRecord[]
   leaveRecords LeaveRecord[]
+  ragicSyncJobs RagicSyncJob[]
 
   @@index([courseId, status])
   @@map("attendance_sessions")
@@ -194,6 +206,7 @@ model AttendanceRecord {
 
   session AttendanceSession @relation(fields: [sessionId], references: [id])
   student Student @relation(fields: [studentId], references: [id])
+  ragicSyncJobs RagicSyncJob[]
 
   @@unique([sessionId, studentId])
   @@index([sessionId, attendedAt])
@@ -212,6 +225,34 @@ model LeaveRecord {
   session AttendanceSession @relation(fields: [sessionId], references: [id])
 
   @@map("leave_records")
+}
+
+model RagicSyncJob {
+  id                 String          @id @default(cuid())
+  entityType         String          @default("attendance")
+  externalKey        String
+  attendanceRecordId String?
+  sessionId          String
+  studentId          String
+  status             RagicSyncStatus @default(pending)
+  attempts           Int             @default(0)
+  permanentFailure   Boolean         @default(false)
+  ragicRecordId      String?
+  lastError          String?         @db.Text
+  lastAttemptAt      DateTime?
+  syncedAt           DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  session          AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student          Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+
+  @@unique([entityType, externalKey])
+  @@index([status, createdAt])
+  @@index([sessionId, status])
+  @@index([studentId, status])
+  @@map("ragic_sync_jobs")
 }
 
 model AuditLog {

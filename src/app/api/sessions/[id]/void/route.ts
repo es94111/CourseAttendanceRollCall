@@ -2,6 +2,7 @@ import { z } from "zod"
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
@@ -20,6 +21,7 @@ export async function POST(request: Request, props: any) {
       where: { id: params.id },
       data: { status: "voided", voidReason: parsed.data.reason }
     })
+    await safelyFinalizeSessionRagicSync(params.id)
     await writeAuditLog({
       eventType: "void_session",
       actorId: guard.user.id,

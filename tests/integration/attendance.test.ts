@@ -214,6 +214,64 @@ describe("POST /api/attendance — duplicate semantics (FR-013)", () => {
     expect(body.message).toBe("已完成點名")
     expect(body.duplicate).toBe(true)
   })
+
+  it("hides attendedAt for a leave record that kept an earlier check-in time (pre-check path)", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue({
+      id: "rec-1",
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "leave",
+      // 請假核准不再清除簽到時間（保留稽核痕跡），因此回應必須依 status 收斂顯示。
+      attendedAt: minutesAgo(5)
+    })
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.status).toBe("leave")
+    expect(body.attendedAt).toBeNull()
+  })
+
+  it("hides attendedAt for a leave record returned by the P2002 fallback", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: "rec-winner",
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "leave",
+      attendedAt: minutesAgo(5),
+      session: { course: { name: "測試課程" } }
+    })
+    prismaMock.attendanceRecord.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
+    )
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.duplicate).toBe(true)
+    expect(body.attendedAt).toBeNull()
+  })
+
+  it("still returns attendedAt for a checked-in duplicate", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue({
+      id: "rec-1",
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "late",
+      attendedAt: minutesAgo(5)
+    })
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.attendedAt).toEqual(expect.any(String))
+  })
 })
 
 describe("POST /api/attendance — rejection paths", () => {

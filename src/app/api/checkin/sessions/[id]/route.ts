@@ -5,6 +5,7 @@ import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
 import { hasTrustedRequestOrigin } from "@/lib/request-security"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
+import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { toTaipeiIso } from "@/lib/time"
 
 export async function GET(_request: Request, props: any) {
@@ -48,7 +49,9 @@ export async function GET(_request: Request, props: any) {
       attendance: record
         ? {
             status: record.status,
-            attendedAt: toTaipeiIso(record.attendedAt)
+            attendedAt: isCheckedInAttendanceStatus(record.status)
+              ? toTaipeiIso(record.attendedAt)
+              : null
           }
         : null
     })

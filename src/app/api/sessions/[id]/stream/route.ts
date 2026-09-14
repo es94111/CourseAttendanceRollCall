@@ -13,7 +13,12 @@ async function attendanceCountEvent(sessionId: string) {
     where: { id: sessionId },
     include: {
       course: { include: { enrollments: true } },
-      records: { include: { student: true }, orderBy: { attendedAt: "desc" }, take: 1 }
+      records: {
+        where: { status: { in: ["on_time", "late"] } },
+        include: { student: true },
+        orderBy: { attendedAt: "desc" },
+        take: 1
+      }
     }
   })
   if (!detail) return null

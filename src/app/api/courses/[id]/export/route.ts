@@ -2,6 +2,7 @@ import { error, handleRouteError, requireAdmin } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { attendanceRowsToCsv } from "@/lib/csv"
 import { prisma } from "@/lib/prisma"
+import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 export async function GET(request: Request, props: any) {
@@ -53,7 +54,9 @@ export async function GET(request: Request, props: any) {
           student,
           session,
           status: record?.status ?? "absent",
-          attendedAt: record?.attendedAt ?? null,
+          attendedAt: isCheckedInAttendanceStatus(record?.status)
+            ? (record?.attendedAt ?? null)
+            : null,
           ipAddress: record?.ipAddress ?? null,
           ipCountry: record?.ipCountry ?? null,
           ipCountryName: record?.ipCountryName ?? null,

@@ -70,8 +70,18 @@ npm run dev
 | `ADMIN_EMAILS` | ✅ | 首次登入即指派為管理員的 Email 白名單，逗號分隔 | `admin@school.edu,dept@school.edu` |
 | `TZ` | 建議 | 應用程式時區，固定為 `Asia/Taipei` | 預設由 Dockerfile 設好 |
 | `AUTH_TRUST_HOST` | 選填 | 反向代理後若需顯式信任 host，可設 `true`；本專案已在 `src/lib/auth.ts` 設 `trustHost: true`，通常不需另外設定 | `true` |
+| `RAGIC_ENABLED` | 選填 | 啟用 PostgreSQL → Ragic 單向同步 | `false` |
+| `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
+| `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
+| `RAGIC_WORKER_TOKEN` | 啟用 Ragic 時必填 | Web service 驗證 Railway Worker 的 Bearer Token；不可與 Ragic API Key 共用 | 使用隨機長字串 |
+| `RAGIC_WORKER_BATCH_SIZE` | 選填 | Worker 每次最多處理的同步工作數，範圍 `1–100` | `25` |
+| `RAGIC_API_VERSION` | 選填 | Ragic Web service API 版本；未設定時使用 `2025-01-01` | 官方建議的日期版本 |
+| `RAGIC_TIMEOUT_MS` | 選填 | 單次 Ragic API 呼叫的 timeout（毫秒）；Worker 端排程另設 10 分鐘上限 | `8000` |
 
 完整範本見 [.env.example](./.env.example)。
+
+啟用前請在 [Ragic 官方 Cloud](https://www.ragic.com/intl/zh-TW/home) 建立專用 Service Account，
+再填入該帳號產生的 API Key。 `RAGIC_BASE_URL`、Account、Tab Folder、Sheet Index 與所有 Field ID 必須填入實際帳號／表單取得的值，程式不提供猜測值。
 
 > ⚠️ **安全提醒**：`NEXTAUTH_SECRET`、`QR_SECRET`、`GOOGLE_CLIENT_SECRET` 切勿提交至 Git，部署時透過 CI Secrets 或部署平台環境變數注入。
 
@@ -165,6 +175,34 @@ compose 內建：
 Railway 會以服務的 outbound traffic 判斷閒置。應用程式已關閉 Next.js telemetry、讓 PostgreSQL pool 在 5 秒閒置後釋放連線，並在沒有 active Session 時不建立 SSE 輪詢；停止流量後通常需等待約 5～10 分鐘才會顯示 Sleeping。啟用 Serverless 本身不能由應用程式程式碼代替，且每次啟用後都需要重新部署。
 
 若 Railway 服務尚未使用 `railway.json`，也可在 Variables 新增 `RAILWAY_DOCKERFILE_PATH=docker/Dockerfile`，再重新部署。部署記錄應可看到使用 Dockerfile 建置，而非只使用 Railpack 的 `npm start`。
+
+#### Ragic 持久化同步 Worker
+
+Ragic 是線上雲端服務；Web service 不應在學生點名 request 內等待 Ragic API。啟用 Ragic 後，請在 Railway 建立第二個使用相同 repository／Dockerfile 的 service，作為短暫執行後結束的同步 Worker：
+
+1. 在主要 Web service 設定 `RAGIC_ENABLED=true`、`RAGIC_WORKER_TOKEN` 與 `RAGIC_WORKER_BATCH_SIZE=25`。
+2. 建立第二個 Railway service，使用同一個 `docker/Dockerfile`，但將 Start Command 設為 `node scripts/ragic-sync-cron.mjs`。
+3. Worker service 設定：
+
+   ```env
+   RAGIC_WORKER_URL=https://<Web-service-domain>/api/internal/ragic/worker
+   RAGIC_WORKER_TOKEN=<與 Web service 完全相同的隨機 Token>
+   ```
+
+4. 在 Worker service 的 Railway `Cron Schedule` 設為 `*/5 * * * *`。Railway Cron 使用 UTC、最短間隔為 5 分鐘；每次執行會呼叫內部 Worker API，完成一批資料後結束。
+5. Worker service 不需要公開網域；但 `RAGIC_WORKER_URL` 必須能從 Worker service 連線到 Web service。不要把 `RAGIC_API_KEY` 放入 Worker script 或瀏覽器。
+
+即使 Worker 暫時停止、Ragic API timeout 或 Ragic 達到免費版上限，待同步工作仍保留在 PostgreSQL 的 `RagicSyncJob`，下次排程或管理員重新同步時可再次處理；學生點名流程不會因此失敗。
+
+Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。每筆工作最多呼叫 Ragic API 2–3 次，批次 25 筆在 Ragic 回應偏慢時可能超過 90 秒，因此不要縮短這個上限。排程重疊是安全的：Worker 以 `status in (pending, failed)` 的條件式更新搶佔工作，同一筆工作只會被處理一次；若 Worker 在處理途中中斷，工作會在 30 分鐘後被視為逾時並重新排入重試（這個門檻大於上面 10 分鐘的等待上限，避免誤殺還在跑的批次而造成重複同步）。
+
+重試政策：可重試的錯誤（timeout、網路錯誤、HTTP 5xx／408／425／429）會自動重試，最多 `5` 次；Ragic 明確拒絕的錯誤（HTTP 400／402／409、Sync Key 重複）會標記為永久失敗並停止自動重試，需管理員修正 Ragic 表單或資料後，於管理後台按「重新同步失敗資料」才會再次送出。
+
+管理後台「Ragic 同步」面板會顯示成功／待同步／同步中／失敗數量、失敗清單（學生、課次、錯誤訊息、已嘗試次數、永久失敗或可重試），以及可用於目前學期的日期範圍同步。
+
+#### Ragic 與計畫書欄位對應
+
+程式使用計畫書指定的環境變數名稱：`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX`、`RAGIC_FIELD_SYNC_KEY` 與 `RAGIC_FIELD_SESSION_STATUS`。課次日期、簽到時間、最後同步時間必須建立為 Ragic **文字欄位**：Ragic 的 date／datetime 欄位只接受 `yyyy/MM/dd HH:mm:ss` 格式，使用文字欄位才能固定顯示 `YYYY-MM-DD` 與 `YYYY-MM-DD HH:MM:SS`。Session 狀態保存來源系統的 `active`、`closed`、`expired`、`voided` 值。
 
 ### 方法三：自建 image 部署到 VPS／雲端
 

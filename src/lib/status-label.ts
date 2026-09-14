@@ -10,6 +10,14 @@ export function attendanceStatusLabel(status: string | null | undefined) {
   return status && status in labels ? labels[status as AttendanceStatus] : (status ?? "-")
 }
 
+/**
+ * 只有實際完成簽到的狀態才具有「簽到時間」語意；請假與缺席的紀錄仍可能在
+ * 資料庫保留先前的簽到時間，畫面與匯出必須據此隱藏，避免顯示誤導的時間。
+ */
+export function isCheckedInAttendanceStatus(status: string | null | undefined) {
+  return status === "on_time" || status === "late"
+}
+
 export function sessionStatusLabel(status: string | null | undefined) {
   const labels: Record<SessionStatus, string> = {
     active: "進行中",

@@ -20,6 +20,11 @@ export type AuditEventType =
   | "system_setting_update"
   | "student_email_bind"
   | "student_email_unbind"
+  | "ragic_sync"
+  | "ragic_sync_failed"
+  | "ragic_manual_resync"
+
+export type RagicSyncStatus = "pending" | "syncing" | "success" | "failed"
 
 export interface ApiError {
   error: string

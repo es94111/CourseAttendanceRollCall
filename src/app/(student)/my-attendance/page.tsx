@@ -4,6 +4,7 @@ import { calculateStats } from "@/lib/attendance-stats"
 import { auth } from "@/lib/auth"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
+import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 
 export default async function MyAttendancePage() {
   const session = await auth()
@@ -36,8 +37,9 @@ export default async function MyAttendancePage() {
                 timeZone: "Asia/Taipei"
               }),
               status: record?.status ?? "absent",
-              attendedAt:
-                record?.attendedAt?.toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) ?? null
+              attendedAt: isCheckedInAttendanceStatus(record?.status)
+                ? (record?.attendedAt?.toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) ?? null)
+                : null
             }
           })
           .sort((a, b) => b.date.localeCompare(a.date))

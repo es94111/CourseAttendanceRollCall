@@ -1,6 +1,7 @@
 import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { safelyEnqueueExistingSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function POST(_request: Request, props: any) {
   const params = await props.params
@@ -32,6 +33,7 @@ export async function POST(_request: Request, props: any) {
         ...(autoExpireExpired ? { autoExpireMinutes: null } : {})
       }
     })
+    await safelyEnqueueExistingSessionRagicSync(params.id)
     await writeAuditLog({
       eventType: "session_reopened",
       actorId: guard.user.id,

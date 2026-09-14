@@ -2,9 +2,11 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { AttendanceTable } from "@/components/admin/AttendanceTable"
 import { QRCodeDisplay } from "@/components/admin/QRCodeDisplay"
+import { RagicSessionPanel } from "@/components/admin/RagicSessionPanel"
 import { SessionControls } from "@/components/admin/SessionControls"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { prisma } from "@/lib/prisma"
+import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 
 export default async function SessionPage(props: any) {
   const params = await props.params
@@ -31,7 +33,9 @@ export default async function SessionPage(props: any) {
     id: record.id,
     studentId: record.studentId,
     status: record.status,
-    attendedAt: record.attendedAt?.toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) ?? null,
+    attendedAt: isCheckedInAttendanceStatus(record.status)
+      ? (record.attendedAt?.toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) ?? null)
+      : null,
     ipAddress: record.ipAddress,
     ipCountry: record.ipCountry,
     ipCountryName: record.ipCountryName,
@@ -81,6 +85,7 @@ export default async function SessionPage(props: any) {
           autoExpireMinutes={session.autoExpireMinutes}
         />
       </div>
+      <RagicSessionPanel sessionId={session.id} sessionStatus={session.status} />
       <section className="panel data-panel">
         <div className="panel-header">
           <div>

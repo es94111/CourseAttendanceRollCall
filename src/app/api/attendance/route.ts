@@ -5,8 +5,10 @@ import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
+import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import { attendanceStatus, expireSessionIfNeeded } from "@/lib/session-expiry"
+import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { getIpShareLimit } from "@/lib/system-settings"
 import { toTaipeiIso } from "@/lib/time"
 import { attendanceSchema } from "@/lib/validation"
@@ -99,10 +101,14 @@ export async function POST(request: Request) {
       where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } }
     })
     if (existing) {
+      await safelyEnqueueRagicSync(session.id, student.id)
       return json({
         message: "已完成點名",
         status: existing.status,
-        attendedAt: toTaipeiIso(existing.attendedAt),
+        // 請假／缺席的紀錄可能保留先前的 attendedAt，顯示端一律依 status 決定是否揭露。
+        attendedAt: isCheckedInAttendanceStatus(existing.status)
+          ? toTaipeiIso(existing.attendedAt)
+          : null,
         courseName: session.course.name,
         duplicate: true
       })
@@ -188,6 +194,7 @@ export async function POST(request: Request) {
         userAgent: request.headers.get("user-agent")
       }
     })
+    await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json({
       message: "點名成功",
       status: record.status,
@@ -214,10 +221,13 @@ export async function POST(request: Request) {
           include: { session: { include: { course: true } } }
         })
         if (record) {
+          await safelyEnqueueRagicSync(record.sessionId, record.studentId)
           return json({
             message: "已完成點名",
             status: record.status,
-            attendedAt: toTaipeiIso(record.attendedAt),
+            attendedAt: isCheckedInAttendanceStatus(record.status)
+              ? toTaipeiIso(record.attendedAt)
+              : null,
             courseName: record.session.course.name,
             duplicate: true
           })

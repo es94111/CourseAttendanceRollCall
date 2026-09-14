@@ -101,3 +101,36 @@ export const connectionAccessRulesSchema = z.object({
     )
     .max(500, "連線規則數量過多")
 })
+
+export const ragicSyncSchema = z
+  .object({
+    scope: z.enum(["session", "failed", "course", "range"]).default("failed"),
+    sessionId: z.string().trim().max(MAX_ID_LENGTH).optional(),
+    courseId: z.string().trim().max(MAX_ID_LENGTH).optional(),
+    startDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "開始日期格式錯誤")
+      .optional(),
+    endDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "結束日期格式錯誤")
+      .optional()
+  })
+  .superRefine((data, context) => {
+    if (data.scope === "session" && !data.sessionId) {
+      context.addIssue({ code: "custom", path: ["sessionId"], message: "請提供 Session ID" })
+    }
+    if (data.scope === "course" && !data.courseId) {
+      context.addIssue({ code: "custom", path: ["courseId"], message: "請提供 Course ID" })
+    }
+    if (data.scope === "range" && (!data.startDate || !data.endDate)) {
+      context.addIssue({
+        code: "custom",
+        path: ["startDate"],
+        message: "指定日期範圍需要開始日期與結束日期"
+      })
+    }
+    if (data.startDate && data.endDate && data.startDate > data.endDate) {
+      context.addIssue({ code: "custom", path: ["endDate"], message: "結束日期不可早於開始日期" })
+    }
+  })
