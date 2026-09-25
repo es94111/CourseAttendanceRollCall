@@ -35,7 +35,7 @@
 
 ### 必要環境
 
-- Node.js 20 LTS 以上
+- Node.js 24 LTS 以上（Next.js 16 要求）
 - PostgreSQL（建議透過 Docker 啟動）
 - Google Cloud Console 取得的 OAuth 2.0 Client ID／Secret
 
@@ -141,7 +141,7 @@ specs/                  # Spec-Driven Development 文件
 
 - **多階段建置**：`deps`（裝套件）→ `builder`（`prisma generate` + `next build`）→ `runner`（執行階段，僅保留 standalone 產物與 Prisma CLI）
 - **Next.js standalone output**：image 體積最小化，runner 不含 source code
-- **啟動時自動 migrate**：容器 ENTRYPOINT 會先執行 `prisma migrate deploy`，再啟動 `node server.js`。schema 過舊時容器會啟動失敗，避免在不一致狀態下提供服務
+- **啟動時自動 migrate**：應用程式啟動時（Next.js instrumentation hook，`src/instrumentation.ts`）會先執行 `prisma migrate deploy`，再開始提供服務。schema 過舊時容器會啟動失敗，避免在不一致狀態下提供服務
 - **日誌持久化**：應用程式 winston logs 寫入 `/app/logs`，需掛載 Volume 才能跨容器重啟保留
 
 ### 方法一：本地 docker-compose（開發／測試）
@@ -267,7 +267,7 @@ docker run -d \
   ghcr.io/<owner>/course-attendance-rollcall:latest
 ```
 
-### 方法三：CI/CD 自動建置與推送
+### 方法四：CI/CD 自動建置與推送
 
 `.github/workflows/docker-ci.yml` 已設定：
 - PR／push 觸發測試與 typecheck
