@@ -9,7 +9,9 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # postgres:18 起 PGDATA 位於 /var/lib/postgresql/<version>/docker，
+      # 需掛載上層 /var/lib/postgresql，掛舊路徑會使 entrypoint 拒絕啟動
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d rollcall"]
       interval: 5s
