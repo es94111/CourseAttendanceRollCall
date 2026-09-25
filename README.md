@@ -287,10 +287,14 @@ docker run -d \
 
 | 部署方式 | 持久化路徑 |
 |---------|-----------|
-| 本地 `docker-compose.yml` | named volume `postgres_data` → 容器內 `/var/lib/postgresql/data` |
+| 本地 `docker-compose.yml` | named volume `postgres_data` → 容器內 `/var/lib/postgresql`（PG18 起 `PGDATA` 為其下的 `<version>/docker` 子目錄） |
 | Zeabur 內建 PostgreSQL 服務 | 由 Zeabur 自動掛載 PVC，無需手動設定 |
-| 自管 VPS | 自行掛載 host 目錄，例如 `-v /data/rollcall-pg:/var/lib/postgresql/data` |
+| 自管 VPS | 自行掛載 host 目錄，例如 `-v /data/rollcall-pg:/var/lib/postgresql` |
 | 外部 DB（Supabase／Neon／RDS 等） | 依該服務的備份／持久化機制 |
+
+> ⚠️ **PostgreSQL 18 掛載路徑**：`postgres:18` 將 `PGDATA` 移至 `/var/lib/postgresql/<version>/docker`，掛載點必須是其上層的 `/var/lib/postgresql`。若掛在舊的 `/var/lib/postgresql/data`，entrypoint 會偵測到非預期的資料目錄並**直接拒絕啟動**。
+>
+> 若你的 volume 仍留有 PostgreSQL 16 以前寫入的資料（`/var/lib/postgresql` 下直接是 `PG_VERSION`、`base/` 等），修正掛載路徑後**仍不會啟動**，也**不會**被靜默重新初始化或覆蓋。這類環境請先備份該 volume，再以 `pg_upgrade` 升級或另建新 volume 重新匯入資料。
 
 #### 2. 應用程式日誌檔（稽核雙軌之一）
 

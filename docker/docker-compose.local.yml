@@ -9,8 +9,3 @@ services:
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       IPINFO_TOKEN: ${IPINFO_TOKEN:-}
-  db:
-    # postgres:18 image 把 PGDATA 移到 /var/lib/postgresql/<version>/docker，
-    # mount 需覆蓋到 /var/lib/postgresql 才能正確初始化
-    volumes: !reset
-      - postgres_data:/var/lib/postgresql
