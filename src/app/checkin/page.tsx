@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation"
 import { getSession, signIn } from "next-auth/react"
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
+import { QRCodeRescanner } from "@/components/student/QRCodeRescanner"
 import { attendanceStatusLabel } from "@/lib/status-label"
 import { parseTokenSlot } from "@/lib/token-slot"
 
@@ -37,6 +38,7 @@ function CheckinContent() {
   const [checkinInfo, setCheckinInfo] = useState<CheckinInfo | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [autoSubmitted, setAutoSubmitted] = useState(false)
+  const [isScannerOpen, setIsScannerOpen] = useState(false)
   // token 無法解析（slot === null）與倒數未就緒（remaining === null）都不算過期，
   // 前者屬於「資料不完整／無法辨識」，後者屬於「尚未就緒」，各自有獨立畫面。
   const expired = remaining !== null && remaining <= 0
@@ -169,6 +171,12 @@ function CheckinContent() {
       ? 0
       : Math.max(0, Math.min(100, (totalRemaining / totalForProgress) * 100))
   const inGracePeriod = expired && (acceptedRemaining ?? 0) > 0
+  const shouldOfferRescan =
+    result?.kind !== "success" &&
+    (!hasCheckinParams ||
+      !slot ||
+      (expired && (acceptedRemaining ?? 0) <= 0) ||
+      (result?.kind === "error" && /QR|失效|過期/.test(result.detail)))
 
   return (
     <main className="min-h-dvh grid place-items-start sm:place-items-center px-4 py-6 bg-linear-to-b from-primary-50 via-paper to-paper">
@@ -284,10 +292,20 @@ function CheckinContent() {
             </div>
           )}
           <div className="mt-5 grid gap-2">
+            {shouldOfferRescan && (
+              <button
+                className="btn accent"
+                onClick={() => setIsScannerOpen(true)}
+                style={{ minHeight: 48, fontSize: "1rem", width: "100%" }}
+                type="button"
+              >
+                開啟相機重新掃描 QR Code
+              </button>
+            )}
             {result?.kind !== "success" && (
               <>
                 <button
-                  className="btn accent"
+                  className={shouldOfferRescan ? "btn secondary" : "btn accent"}
                   type="button"
                   disabled={!hasCheckinParams || isSubmitting}
                   onClick={submit}
@@ -329,6 +347,7 @@ function CheckinContent() {
               <p style={{ margin: 0 }}>{result.detail}</p>
             </div>
           )}
+          {isScannerOpen && <QRCodeRescanner onClose={() => setIsScannerOpen(false)} />}
         </section>
 
         <p

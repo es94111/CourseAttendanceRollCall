@@ -1,6 +1,22 @@
 {
-  "currentVersion": "0.9.2",
+  "currentVersion": "0.9.3",
   "releases": [
+    {
+      "version": "0.9.3",
+      "date": "2026-10-02",
+      "title": "點名頁新增相機重新掃描 QR Code",
+      "type": "new",
+      "changes": [
+        {
+          "tag": "new",
+          "text": "點名 QR Code 失效或無法辨識時，學生可直接在點名頁開啟相機掃描老師目前顯示的 QR Code，並自動載入更新後的點名頁。"
+        },
+        {
+          "tag": "improved",
+          "text": "更新網站框架、程式碼檢查、型別定義、CSV 與測試工具等相依套件至最新相容版本。"
+        }
+      ]
+    },
     {
       "version": "0.9.2",
       "date": "2026-10-02",
