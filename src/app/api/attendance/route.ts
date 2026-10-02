@@ -58,11 +58,15 @@ export async function POST(request: Request) {
     const userEmail = normalizeEmail(guard.user.email)
     if (!userEmail) return error("Google 帳號缺少 Email，無法點名", 400)
     let matchedByName = false
+    // Resolve by the current Google email first. A userId can remain attached
+    // to an older roster entry, and an unordered OR query may return that row
+    // even when the email points to the student's current roster entry.
     student = await prisma.student.findFirst({
-      where: {
-        OR: [{ userId: guard.user.id }, { googleEmail: { equals: userEmail, mode: "insensitive" } }]
-      }
+      where: { googleEmail: { equals: userEmail, mode: "insensitive" } }
     })
+    if (!student) {
+      student = await prisma.student.findFirst({ where: { userId: guard.user.id } })
+    }
     if (!student) {
       // Deliberate design: admins may not preset googleEmail, so allow binding
       // by matching the Google account's display name against unbound roster

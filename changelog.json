@@ -1,6 +1,18 @@
 {
-  "currentVersion": "0.9.1",
+  "currentVersion": "0.9.2",
   "releases": [
+    {
+      "version": "0.9.2",
+      "date": "2026-10-02",
+      "title": "修正部分學生點名失敗",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "學生點名時優先依目前登入的 Google Email 對應名冊，避免舊帳號 ID 與 Email 指向不同學生時錯認資料而點名失敗；點名頁的既有簽到狀態也改用相同比對順序。"
+        }
+      ]
+    },
     {
       "version": "0.9.1",
       "date": "2026-09-25",

@@ -25,16 +25,14 @@ export async function GET(_request: Request, props: any) {
 
     const userSession = await auth()
     const userEmail = normalizeEmail(userSession?.user?.email)
-    const student = userEmail
+    let student = userEmail
       ? await prisma.student.findFirst({
-          where: {
-            OR: [
-              { userId: userSession?.user?.id },
-              { googleEmail: { equals: userEmail, mode: "insensitive" } }
-            ]
-          }
+          where: { googleEmail: { equals: userEmail, mode: "insensitive" } }
         })
       : null
+    if (!student && userSession?.user?.id) {
+      student = await prisma.student.findFirst({ where: { userId: userSession.user.id } })
+    }
     const record = student
       ? await prisma.attendanceRecord.findUnique({
           where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } }
