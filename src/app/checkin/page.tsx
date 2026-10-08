@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation"
 import { getSession, signIn } from "next-auth/react"
 import { Suspense, useEffect, useMemo, useState } from "react"
+import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
 import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
 import { QRCodeRescanner } from "@/components/student/QRCodeRescanner"
 import { attendanceStatusLabel } from "@/lib/status-label"
@@ -33,6 +34,9 @@ function CheckinContent() {
     kind: "info" | "success" | "error"
     title: string
     detail: string
+    // 來自伺服器 ErrorEvent 代碼（見 src/lib/error-codes.ts）；僅於伺服器實際
+    // 回應錯誤時才有值，純前端判斷（例如 QR 參數不完整）不會有代碼可對應。
+    code?: string
   } | null>(null)
   const [currentEmail, setCurrentEmail] = useState<string | null>(null)
   const [checkinInfo, setCheckinInfo] = useState<CheckinInfo | null>(null)
@@ -112,7 +116,8 @@ function CheckinContent() {
         setResult({
           kind: "info",
           title: "需要登入",
-          detail: "請先使用 Google 帳號登入，再提交點名。"
+          detail: "請先使用 Google 帳號登入，再提交點名。",
+          code: body.code
         })
         login()
         return
@@ -124,7 +129,12 @@ function CheckinContent() {
               title: body.message ?? "點名成功",
               detail: buildCompletionDetail(body.status, body.attendedAt)
             }
-          : { kind: "error", title: "點名失敗", detail: body.error ?? "請重新掃描 QR Code" }
+          : {
+              kind: "error",
+              title: "點名失敗",
+              detail: body.error ?? "請重新掃描 QR Code",
+              code: body.code
+            }
       )
       if (response.ok) {
         setCheckinInfo((current) => ({
@@ -345,6 +355,7 @@ function CheckinContent() {
             <div className={`status-card ${result.kind}`}>
               <strong>{result.title}</strong>
               <p style={{ margin: 0 }}>{result.detail}</p>
+              {result.code && <ErrorCodeBadge code={result.code} />}
             </div>
           )}
           {isScannerOpen && <QRCodeRescanner onClose={() => setIsScannerOpen(false)} />}

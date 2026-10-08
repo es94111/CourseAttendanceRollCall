@@ -20,6 +20,9 @@ const prismaMock = vi.hoisted(() => ({
   },
   course: {
     findUnique: vi.fn()
+  },
+  errorEvent: {
+    create: vi.fn(async () => ({}))
   }
 }))
 

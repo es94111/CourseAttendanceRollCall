@@ -770,6 +770,26 @@ tbody tr:last-child td {
   color: #1e3a8a;
 }
 
+/* 錯誤代碼小標籤：在學生／管理員畫面上以等寬字體標示穩定錯誤代碼 */
+.code-chip {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+.error-code-chip {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+}
+
+.badge.critical {
+  background: var(--color-danger-soft);
+  color: #7f1d1d;
+  border-color: var(--color-danger);
+  font-weight: 700;
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

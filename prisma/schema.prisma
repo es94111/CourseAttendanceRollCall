@@ -59,6 +59,43 @@ enum RagicSyncStatus {
   failed
 }
 
+// 錯誤事件嚴重性，對應常見錯誤追蹤工具（如 Sentry）分級，供管理後台排序與篩選。
+enum ErrorSeverity {
+  info
+  warning
+  error
+  critical
+}
+
+// 穩定的錯誤代碼目錄（類似 Stripe／AWS API 的 error code），讓學生與管理員
+// 可用同一組代碼溝通問題，不必逐字比對中文訊息。新增代碼時請同步更新
+// src/lib/error-codes.ts 的中文說明與嚴重性設定。
+enum ErrorEventCode {
+  VALIDATION_ERROR
+  UNSUPPORTED_MEDIA_TYPE
+  PAYLOAD_TOO_LARGE
+  AUTH_REQUIRED
+  FORBIDDEN
+  ORIGIN_UNTRUSTED
+  CONNECTION_BLOCKED
+  ACCOUNT_MISMATCH
+  DOMAIN_NOT_ALLOWED
+  TURNSTILE_FAILED
+  SESSION_NOT_FOUND
+  SESSION_CLOSED
+  TOKEN_INVALID
+  GOOGLE_EMAIL_MISSING
+  STUDENT_NOT_LINKED
+  STUDENT_ACCOUNT_MISMATCH
+  STUDENT_ALREADY_BOUND
+  NOT_ENROLLED
+  IP_SHARE_LIMIT_EXCEEDED
+  NOT_FOUND
+  CONFLICT
+  RATE_LIMITED
+  INTERNAL_ERROR
+}
+
 model User {
   id            String    @id @default(cuid())
   name          String?
@@ -271,6 +308,37 @@ model AuditLog {
   @@index([eventType, createdAt])
   @@index([actorEmail, createdAt])
   @@map("audit_logs")
+}
+
+// 記錄學生／系統端實際發生的錯誤事件（例如點名失敗、連線遭封鎖），
+// 與 AuditLog（管理員主動操作留痕）互補：此表回答「使用者遇到了什麼錯誤、為什麼」。
+// 刻意不對 courseId/sessionId/studentId/userId 建立外鍵（與 AuditLog.target 的設計一致），
+// 讓刪除課程／學生個資時不受錯誤紀錄牽制，仍保留足以稽核的純文字識別資訊。
+model ErrorEvent {
+  id         String         @id @default(cuid())
+  code       ErrorEventCode
+  severity   ErrorSeverity  @default(error)
+  httpStatus Int
+  message    String
+  path       String?
+  method     String?
+  courseId   String?
+  sessionId  String?
+  studentId  String?
+  userId     String?
+  userEmail  String?
+  ipAddress  String?
+  ipCountry  String?
+  userAgent  String?        @db.Text
+  context    Json?
+  createdAt  DateTime       @default(now())
+
+  @@index([code, createdAt])
+  @@index([severity, createdAt])
+  @@index([sessionId, createdAt])
+  @@index([studentId, createdAt])
+  @@index([createdAt])
+  @@map("error_events")
 }
 
 model AllowedEmailDomain {

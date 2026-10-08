@@ -4,6 +4,7 @@ import Google from "next-auth/providers/google"
 import { extractEmailDomain } from "@/lib/auth-domain"
 import { resolveSignInRole } from "@/lib/auth-role"
 import { normalizeEmail } from "@/lib/email"
+import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
 
 async function loadAllowedEmailDomains(): Promise<string[]> {
@@ -51,6 +52,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             providerAccountId: account.providerAccountId
           }
         })
+        await recordErrorEvent({
+          code: "ACCOUNT_MISMATCH",
+          httpStatus: 400,
+          message: "Google 帳號連結異常，系統已清除錯誤連結",
+          path: "/login",
+          method: "POST",
+          userEmail,
+          detail: { profileEmail }
+        })
         return "/login?error=account-mismatch"
       }
       const allowedDomains = await loadAllowedEmailDomains()
@@ -65,6 +75,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
               }
             })
           }
+          await recordErrorEvent({
+            code: "DOMAIN_NOT_ALLOWED",
+            httpStatus: 403,
+            message: "此 Google 網域不被允許登入",
+            path: "/login",
+            method: "POST",
+            userEmail,
+            detail: { domain, allowedDomains }
+          })
           return "/login?error=domain-not-allowed"
         }
       }
