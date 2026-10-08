@@ -14,6 +14,7 @@ type IconName =
   | "history"
   | "archive"
   | "cloud"
+  | "alert"
 
 interface NavItem {
   href: string
@@ -47,6 +48,7 @@ const ADMIN_ITEMS: NavItem[] = [
     icon: "mail"
   },
   { href: "/audit-logs", label: "稽核日誌", description: "系統操作紀錄", icon: "history" },
+  { href: "/error-logs", label: "錯誤紀錄", description: "學生與系統錯誤代碼", icon: "alert" },
   { href: "/ragic", label: "Ragic 同步", description: "出缺席副本與重試", icon: "cloud" },
   { href: "/courses/archived", label: "封存課程", description: "唯讀歷史課程", icon: "archive" }
 ]
@@ -208,6 +210,14 @@ function NavIcon({ name }: { name: IconName }) {
       <svg {...common} aria-hidden>
         <path d="M7.5 18.5h9a4.5 4.5 0 0 0 .7-8.95A5.5 5.5 0 0 0 6.7 11.2 3.7 3.7 0 0 0 7.5 18.5Z" />
         <path d="M12 9v6M9.5 12.5 12 15l2.5-2.5" />
+      </svg>
+    )
+  }
+  if (name === "alert") {
+    return (
+      <svg {...common} aria-hidden>
+        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+        <path d="M12 9v4M12 17h.01" />
       </svg>
     )
   }

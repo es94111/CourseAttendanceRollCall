@@ -1,10 +1,23 @@
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { LoginForm } from "@/components/auth/LoginForm"
+import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
 import { signIn } from "@/lib/auth"
+import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import { getTurnstileSiteKey, isTurnstileEnabled, verifyTurnstileToken } from "@/lib/turnstile"
+import type { ErrorEventCode } from "@/types"
+
+// 將 /login?error= 的查詢字串對應回穩定的錯誤代碼，供畫面顯示給學生／管理員。
+// 「connection-blocked」已在 checkConnectionAccess 內部以 CONNECTION_BLOCKED 記錄，
+// 這裡僅需對應顯示用的代碼，不重複寫入。
+const LOGIN_ERROR_CODES: Record<string, ErrorEventCode> = {
+  "account-mismatch": "ACCOUNT_MISMATCH",
+  "connection-blocked": "CONNECTION_BLOCKED",
+  "turnstile-failed": "TURNSTILE_FAILED",
+  "domain-not-allowed": "DOMAIN_NOT_ALLOWED"
+}
 
 export default async function LoginPage({
   searchParams
@@ -13,6 +26,7 @@ export default async function LoginPage({
 }) {
   const params = await searchParams
   const error = params?.error
+  const errorCode = error ? LOGIN_ERROR_CODES[error] : undefined
   const turnstileEnabled = isTurnstileEnabled()
   const turnstileSiteKey = getTurnstileSiteKey()
   const allowedDomains = (
@@ -24,9 +38,18 @@ export default async function LoginPage({
     if (isTurnstileEnabled()) {
       const tokenValue = formData.get("cf-turnstile-response")
       const token = typeof tokenValue === "string" ? tokenValue : null
-      const { ipAddress } = getClientIpMetadata(await headers())
+      const { ipAddress, ipCountry } = getClientIpMetadata(await headers())
       const result = await verifyTurnstileToken(token, ipAddress)
       if (!result.success) {
+        await recordErrorEvent({
+          code: "TURNSTILE_FAILED",
+          httpStatus: 400,
+          message: "機器人驗證未通過",
+          path: "/login",
+          method: "POST",
+          ipAddress,
+          ipCountry
+        })
         redirect("/login?error=turnstile-failed")
       }
     }
@@ -72,6 +95,7 @@ export default async function LoginPage({
             <div className="status-card error">
               <strong>Google 帳號連結異常</strong>
               <p style={{ margin: 0 }}>系統已清除錯誤連結，請重新選擇正確的 Google 帳號登入。</p>
+              {errorCode && <ErrorCodeBadge code={errorCode} />}
             </div>
           )}
           {error === "connection-blocked" && (
@@ -80,12 +104,14 @@ export default async function LoginPage({
               <p style={{ margin: 0 }}>
                 你的網路位置不在系統允許的範圍內，若有疑問請聯絡課程管理員。
               </p>
+              {errorCode && <ErrorCodeBadge code={errorCode} />}
             </div>
           )}
           {error === "turnstile-failed" && (
             <div className="status-card error">
               <strong>機器人驗證未通過</strong>
               <p style={{ margin: 0 }}>請重新完成 Cloudflare 驗證後再試一次。</p>
+              {errorCode && <ErrorCodeBadge code={errorCode} />}
             </div>
           )}
           {error === "domain-not-allowed" && (
@@ -96,6 +122,7 @@ export default async function LoginPage({
                   ? `本系統僅允許 ${allowedDomains.map((domain) => `@${domain}`).join("、")} 的 Google 帳號登入，請改用授權網域登入。`
                   : "本系統限制 Google 網域，請聯絡管理員確認你的帳號可登入。"}
               </p>
+              {errorCode && <ErrorCodeBadge code={errorCode} />}
             </div>
           )}
 

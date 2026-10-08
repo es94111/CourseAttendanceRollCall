@@ -10,18 +10,34 @@ import { toTaipeiIso } from "@/lib/time"
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
+  const requestMeta = {
+    path: `/api/checkin/sessions/${params.id}`,
+    method: "GET",
+    sessionId: params.id
+  }
   if (!hasTrustedRequestOrigin(_request.headers)) {
-    return error("請求來源驗證失敗", 403)
+    return error("請求來源驗證失敗", 403, { ...requestMeta, code: "ORIGIN_UNTRUSTED" })
   }
   const access = await checkConnectionAccess(_request.headers, `/api/checkin/sessions/${params.id}`)
-  if (!access.allowed) return error(access.reason ?? "此連線來源已被封鎖", 403)
+  if (!access.allowed)
+    // access.reason 可能包含環境變數名稱或命中的封鎖規則內容，僅記錄於 detail
+    // 供管理後台查看，回給學生的訊息固定為通用措辭。
+    return error("此連線來源已被封鎖，請聯絡課程管理員", 403, {
+      ...requestMeta,
+      code: "CONNECTION_BLOCKED",
+      ipAddress: access.identity.ipAddress,
+      ipCountry: access.identity.ipCountry,
+      userAgent: access.identity.userAgent,
+      detail: { internalReason: access.reason }
+    })
   try {
     await expireSessionIfNeeded(params.id)
     const session = await prisma.attendanceSession.findUnique({
       where: { id: params.id },
       include: { course: true }
     })
-    if (!session) return error("點名 Session 不存在", 404)
+    if (!session)
+      return error("點名 Session 不存在", 404, { ...requestMeta, code: "SESSION_NOT_FOUND" })
 
     const userSession = await auth()
     const userEmail = normalizeEmail(userSession?.user?.email)
@@ -54,6 +70,6 @@ export async function GET(_request: Request, props: any) {
         : null
     })
   } catch (cause) {
-    return handleRouteError(cause)
+    return handleRouteError(cause, requestMeta)
   }
 }

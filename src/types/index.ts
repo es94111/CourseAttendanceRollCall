@@ -26,8 +26,36 @@ export type AuditEventType =
 
 export type RagicSyncStatus = "pending" | "syncing" | "success" | "failed"
 
+export type ErrorSeverity = "info" | "warning" | "error" | "critical"
+
+export type ErrorEventCode =
+  | "VALIDATION_ERROR"
+  | "UNSUPPORTED_MEDIA_TYPE"
+  | "PAYLOAD_TOO_LARGE"
+  | "AUTH_REQUIRED"
+  | "FORBIDDEN"
+  | "ORIGIN_UNTRUSTED"
+  | "CONNECTION_BLOCKED"
+  | "ACCOUNT_MISMATCH"
+  | "DOMAIN_NOT_ALLOWED"
+  | "TURNSTILE_FAILED"
+  | "SESSION_NOT_FOUND"
+  | "SESSION_CLOSED"
+  | "TOKEN_INVALID"
+  | "GOOGLE_EMAIL_MISSING"
+  | "STUDENT_NOT_LINKED"
+  | "STUDENT_ACCOUNT_MISMATCH"
+  | "STUDENT_ALREADY_BOUND"
+  | "NOT_ENROLLED"
+  | "IP_SHARE_LIMIT_EXCEEDED"
+  | "NOT_FOUND"
+  | "CONFLICT"
+  | "RATE_LIMITED"
+  | "INTERNAL_ERROR"
+
 export interface ApiError {
   error: string
+  code?: ErrorEventCode
 }
 
 export interface CourseResponse {

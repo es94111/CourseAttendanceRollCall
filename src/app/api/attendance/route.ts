@@ -18,6 +18,16 @@ export async function POST(request: Request) {
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, attendanceSchema)
   if ("response" in parsed) return parsed.response
+  // 共用的錯誤情境欄位：每個 error() 呼叫都會補上目前已知的資訊，
+  // 讓管理後台「錯誤紀錄」頁面能看出是哪個 Session／學生／裝置發生問題。
+  const requestMeta = {
+    path: "/api/attendance",
+    method: "POST",
+    sessionId: parsed.data.sessionId,
+    userId: guard.user.id,
+    userEmail: guard.user.email
+  }
+  const userAgent = request.headers.get("user-agent")
   // Hoisted so the P2002 fallback in the catch block can re-read the winning
   // record when a concurrent duplicate submission loses the unique race.
   let student: {
@@ -33,7 +43,8 @@ export async function POST(request: Request) {
       where: { id: parsed.data.sessionId },
       include: { course: true }
     })
-    if (!session) return error("點名 Session 不存在", 404)
+    if (!session)
+      return error("點名 Session 不存在", 404, { ...requestMeta, code: "SESSION_NOT_FOUND" })
     const tokenResult = verifyToken(
       parsed.data.token,
       session.gracePeriodSeconds,
@@ -41,9 +52,23 @@ export async function POST(request: Request) {
       session.qrCodeValiditySeconds
     )
     if (!tokenResult.valid || tokenResult.sessionId !== parsed.data.sessionId) {
-      return error("點名連結已失效，請重新掃描最新的 QR Code", 400)
+      return error("點名連結已失效，請重新掃描最新的 QR Code", 400, {
+        ...requestMeta,
+        code: "TOKEN_INVALID",
+        courseId: session.courseId,
+        detail: {
+          qrCodeValiditySeconds: session.qrCodeValiditySeconds,
+          gracePeriodSeconds: session.gracePeriodSeconds
+        }
+      })
     }
-    if (session.status !== "active") return error("Session 已關閉", 403)
+    if (session.status !== "active")
+      return error("Session 已關閉", 403, {
+        ...requestMeta,
+        code: "SESSION_CLOSED",
+        courseId: session.courseId,
+        detail: { sessionStatus: session.status }
+      })
     const clientIp = getClientIpMetadata(request.headers)
     const ipinfo = await lookupIpinfo(clientIp.ipAddress)
     const ipCountry = ipinfo.ipCountry ?? clientIp.ipCountry
@@ -54,9 +79,27 @@ export async function POST(request: Request) {
       ipAsn: ipinfo.ipAsn,
       ipAsnName: ipinfo.ipAsnName
     })
-    if (!access.allowed) return error(access.reason ?? "此連線來源不允許點名", 403)
+    if (!access.allowed)
+      // access.reason 可能包含環境變數名稱或命中的封鎖規則內容，僅記錄於 detail
+      // 供管理後台查看，回給學生的訊息固定為通用措辭。
+      return error("此連線來源不允許點名，請聯絡課程管理員", 403, {
+        ...requestMeta,
+        code: "CONNECTION_BLOCKED",
+        courseId: session.courseId,
+        ipAddress: clientIp.ipAddress,
+        ipCountry,
+        userAgent,
+        detail: { internalReason: access.reason }
+      })
     const userEmail = normalizeEmail(guard.user.email)
-    if (!userEmail) return error("Google 帳號缺少 Email，無法點名", 400)
+    if (!userEmail)
+      return error("Google 帳號缺少 Email，無法點名", 400, {
+        ...requestMeta,
+        code: "GOOGLE_EMAIL_MISSING",
+        courseId: session.courseId,
+        ipAddress: clientIp.ipAddress,
+        ipCountry
+      })
     let matchedByName = false
     // Resolve by the current Google email first. A userId can remain attached
     // to an older roster entry, and an unordered OR query may return that row
@@ -90,16 +133,34 @@ export async function POST(request: Request) {
       }
     }
     if (!student) {
-      return error("Google 帳號尚未綁定學生資料，請聯絡課程管理員", 404)
+      return error("Google 帳號尚未綁定學生資料，請聯絡課程管理員", 404, {
+        ...requestMeta,
+        code: "STUDENT_NOT_LINKED",
+        courseId: session.courseId,
+        ipAddress: clientIp.ipAddress,
+        ipCountry
+      })
     }
     if (student.googleEmail && normalizeEmail(student.googleEmail) !== userEmail) {
-      return error("Google 帳號與學生資料不一致，請聯絡課程管理員", 409)
+      return error("Google 帳號與學生資料不一致，請聯絡課程管理員", 409, {
+        ...requestMeta,
+        code: "STUDENT_ACCOUNT_MISMATCH",
+        courseId: session.courseId,
+        studentId: student.id,
+        detail: { studentGoogleEmail: student.googleEmail }
+      })
     }
 
     const enrollment = await prisma.courseEnrollment.findUnique({
       where: { studentId_courseId: { studentId: student.id, courseId: session.courseId } }
     })
-    if (!enrollment) return error("學生未選修此課程", 404)
+    if (!enrollment)
+      return error("學生未選修此課程", 404, {
+        ...requestMeta,
+        code: "NOT_ENROLLED",
+        courseId: session.courseId,
+        studentId: student.id
+      })
 
     const existing = await prisma.attendanceRecord.findUnique({
       where: { sessionId_studentId: { sessionId: session.id, studentId: student.id } }
@@ -127,7 +188,15 @@ export async function POST(request: Request) {
         }
       })
       if (recentSameIp >= ipShareLimit) {
-        return error("此連線已為多位學生簽到，請改由本人裝置完成點名", 429)
+        return error("此連線已為多位學生簽到，請改由本人裝置完成點名", 429, {
+          ...requestMeta,
+          code: "IP_SHARE_LIMIT_EXCEEDED",
+          courseId: session.courseId,
+          studentId: student.id,
+          ipAddress: clientIp.ipAddress,
+          ipCountry,
+          detail: { ipShareLimit, recentSameIp }
+        })
       }
     }
     let shouldWriteBindAudit = false
@@ -150,7 +219,12 @@ export async function POST(request: Request) {
         data: { userId: guard.user.id, googleEmail: userEmail }
       })
       if (claimed.count !== 1) {
-        return error("學生資料已綁定其他帳號，請聯絡課程管理員", 409)
+        return error("學生資料已綁定其他帳號，請聯絡課程管理員", 409, {
+          ...requestMeta,
+          code: "STUDENT_ALREADY_BOUND",
+          courseId: session.courseId,
+          studentId: student.id
+        })
       }
       shouldWriteBindAudit = true
     }
@@ -237,9 +311,9 @@ export async function POST(request: Request) {
           })
         }
       } catch (fallbackCause) {
-        return handleRouteError(fallbackCause)
+        return handleRouteError(fallbackCause, requestMeta)
       }
     }
-    return handleRouteError(cause)
+    return handleRouteError(cause, requestMeta)
   }
 }

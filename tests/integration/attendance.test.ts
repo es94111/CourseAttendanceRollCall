@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { POST } from "@/app/api/attendance/route"
+import { evaluateConnectionAccess } from "@/lib/connection-access"
 import { generateToken } from "@/lib/hmac"
 
 // Route-level integration tests for the check-in critical path.
@@ -27,6 +28,9 @@ const prismaMock = vi.hoisted(() => ({
   },
   systemSetting: {
     findUnique: vi.fn()
+  },
+  errorEvent: {
+    create: vi.fn(async () => ({}))
   }
 }))
 
@@ -287,6 +291,8 @@ describe("POST /api/attendance — rejection paths", () => {
     const body = await response.json()
     // 訊息需以學生可執行的措辭呈現（重新掃描），而非揭露 Token 技術細節。
     expect(body.error).toContain("重新掃描")
+    // 學生畫面與管理後台「錯誤紀錄」頁面需靠穩定代碼溝通，而非逐字比對中文訊息。
+    expect(body.code).toBe("TOKEN_INVALID")
   })
 
   it("rejects a valid token bound to a different session", async () => {
@@ -303,6 +309,17 @@ describe("POST /api/attendance — rejection paths", () => {
     expect(response.status).toBe(403)
     const body = await response.json()
     expect(body.error).toContain("Session 已關閉")
+    expect(body.code).toBe("SESSION_CLOSED")
+    // 每個錯誤回應都應同步記錄一筆 ErrorEvent，供管理後台「錯誤紀錄」頁面查詢。
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          code: "SESSION_CLOSED",
+          httpStatus: 403,
+          sessionId: SESSION_ID
+        })
+      })
+    )
   })
 
   it("rejects a student not enrolled in the course", async () => {
@@ -315,5 +332,36 @@ describe("POST /api/attendance — rejection paths", () => {
     expect(response.status).toBe(404)
     const body = await response.json()
     expect(body.error).toBe("學生未選修此課程")
+    expect(body.code).toBe("NOT_ENROLLED")
+  })
+
+  it("never leaks the internal connection-access reason (env var names, matched rule values) to the student", async () => {
+    stubHappyPath()
+    // 模擬實際會發生的內部原因：提及環境變數名稱，絕不能原樣回給使用者。
+    vi.mocked(evaluateConnectionAccess).mockResolvedValueOnce({
+      allowed: false,
+      reason:
+        "無法識別此連線的來源 IP，無法套用連線來源規則，請檢查 TRUSTED_PROXY_MODE 與反向代理設定",
+      rule: null
+    })
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(403)
+    const body = await response.json()
+    expect(body.code).toBe("CONNECTION_BLOCKED")
+    expect(body.error).toBe("此連線來源不允許點名，請聯絡課程管理員")
+    expect(body.error).not.toContain("TRUSTED_PROXY_MODE")
+    // 真正原因只允許寫進 ErrorEvent 的 context（管理後台限定），不可外流到回應內容。
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          code: "CONNECTION_BLOCKED",
+          context: expect.objectContaining({
+            internalReason: expect.stringContaining("TRUSTED_PROXY_MODE")
+          })
+        })
+      })
+    )
   })
 })
