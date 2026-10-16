@@ -39,7 +39,8 @@ if (process.env.NODE_ENV !== "production") {
 function reportTransportFailure(scope: string) {
   return (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : String(cause)
-    console.error(`[logger] ${scope} transport error:`, message)
+    // 固定格式字串：不把變數併入 console 的格式字串，避免格式符號影響輸出。
+    console.error("[logger] transport error:", scope, message)
   }
 }
 
