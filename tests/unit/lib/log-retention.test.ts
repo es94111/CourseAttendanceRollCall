@@ -58,6 +58,7 @@ describe("purgeExpiredLogs", () => {
     expect(mocks.createAudit).toHaveBeenCalledWith({
       data: {
         eventType: "log_retention_cleanup",
+        actorId: null,
         actorEmail: "system:log-retention",
         target: {
           auditDeleted: 3,
@@ -65,7 +66,10 @@ describe("purgeExpiredLogs", () => {
           auditCutoff: auditCutoff.toISOString(),
           errorCutoff: errorCutoff.toISOString(),
           batchSize: 1000
-        }
+        },
+        oldValue: undefined,
+        newValue: undefined,
+        reason: null
       }
     })
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {

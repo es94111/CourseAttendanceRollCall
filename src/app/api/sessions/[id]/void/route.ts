@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
@@ -17,18 +17,21 @@ export async function POST(request: Request, props: any) {
     const session = await prisma.attendanceSession.findUnique({ where: { id: params.id } })
     if (!session) return error("點名 Session 不存在", 404)
     if (session.status === "active") return error("進行中的 Session 需先關閉後才能作廢", 400)
-    await prisma.attendanceSession.update({
-      where: { id: params.id },
-      data: { status: "voided", voidReason: parsed.data.reason }
+    // 作廢與稽核同一交易：稽核失敗時場次不會被作廢。
+    await withAuditTransaction(async (tx, audit) => {
+      await tx.attendanceSession.update({
+        where: { id: params.id },
+        data: { status: "voided", voidReason: parsed.data.reason }
+      })
+      await audit({
+        eventType: "void_session",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { sessionId: params.id, courseId: session.courseId },
+        reason: parsed.data.reason
+      })
     })
     await safelyFinalizeSessionRagicSync(params.id)
-    await writeAuditLog({
-      eventType: "void_session",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { sessionId: params.id, courseId: session.courseId },
-      reason: parsed.data.reason
-    })
     return json({ message: "Session 已作廢" })
   } catch (cause) {
     return handleRouteError(cause)

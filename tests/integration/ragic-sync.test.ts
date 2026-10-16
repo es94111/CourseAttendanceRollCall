@@ -13,7 +13,9 @@ const prismaMock = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
-vi.mock("@/lib/audit", () => ({ writeAuditLog: vi.fn(async () => ({})) }))
+vi.mock("@/lib/audit", () => ({
+  writeAuditLogBestEffort: vi.fn(async () => ({}))
+}))
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn(), info: vi.fn() } }))
 
 import {

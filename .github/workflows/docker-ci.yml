@@ -64,10 +64,10 @@ jobs:
       - name: Run unit tests
         run: npm test -- tests/unit/lib
 
-      - name: Verify log retention against PostgreSQL
+      - name: Verify log retention and audit reliability against PostgreSQL
         env:
           RETENTION_TEST_DATABASE_URL: postgresql://retention_test:retention_test@localhost:5432/retention_test
-        run: npm test -- tests/integration/log-retention.test.ts tests/integration/log-retention-cron.test.ts tests/integration/log-retention-db.test.ts
+        run: npm test -- tests/integration/log-retention.test.ts tests/integration/log-retention-cron.test.ts tests/integration/log-retention-db.test.ts tests/integration/audit-reliability-db.test.ts
 
       - name: Typecheck
         run: npx tsc --noEmit

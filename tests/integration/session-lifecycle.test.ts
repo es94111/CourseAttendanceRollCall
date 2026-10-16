@@ -21,9 +21,13 @@ const prismaMock = vi.hoisted(() => ({
   course: {
     findUnique: vi.fn()
   },
+  auditLog: {
+    create: vi.fn(async (_args: unknown) => ({}))
+  },
   errorEvent: {
     create: vi.fn(async () => ({}))
-  }
+  },
+  $transaction: vi.fn((...args: unknown[]): Promise<unknown> => Promise.resolve(args))
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
@@ -39,7 +43,17 @@ vi.mock("@/lib/connection-access", () => ({
   checkConnectionAccess: vi.fn(async () => ({ allowed: true, reason: null, rule: null })),
   evaluateConnectionAccess: vi.fn(async () => ({ allowed: true, reason: null, rule: null }))
 }))
-vi.mock("@/lib/audit", () => ({ writeAuditLog: vi.fn(async () => ({})) }))
+// 稽核比照實際實作：經過同一個交易用戶端寫入，讓測試能驗證異動與稽核一起提交。
+vi.mock("@/lib/audit", () => ({
+  withAuditTransaction: (
+    run: (tx: unknown, audit: (input: unknown) => Promise<unknown>) => Promise<unknown>,
+    options?: unknown
+  ) =>
+    prismaMock.$transaction(
+      (tx: typeof prismaMock) => run(tx, (input) => tx.auditLog.create({ data: input as never })),
+      options
+    )
+}))
 vi.mock("@/lib/qrcode", () => ({
   generateQRCodeDataURL: vi.fn(async () => "data:image/png;base64,x"),
   buildCheckinUrl: vi.fn(() => "http://localhost:3000/checkin")
@@ -110,6 +124,9 @@ async function callPost(handler: SessionRouteHandler, request: Request, props: u
 
 beforeEach(() => {
   vi.clearAllMocks()
+  prismaMock.$transaction.mockImplementation(async (fn) =>
+    (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
+  )
 })
 
 describe("POST /api/courses/[id]/sessions — opening rules (FR-007c)", () => {
@@ -315,6 +332,15 @@ describe("POST /api/sessions/[id]/void — void rules (FR-007)", () => {
         data: expect.objectContaining({ status: "voided", voidReason: "誤開" })
       })
     )
+    // 作廢與稽核必須在同一筆交易內完成。
+    expect(prismaMock.$transaction).toHaveBeenCalled()
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventType: "void_session",
+        target: expect.objectContaining({ sessionId: SESSION_ID }),
+        reason: "誤開"
+      })
+    })
   })
 
   it("refuses to void an active session without closing first", async () => {

@@ -32,3 +32,16 @@ if (process.env.NODE_ENV !== "production") {
   logger.add(new winston.transports.Console({ format: winston.format.simple() }))
   auditLogger.add(new winston.transports.Console({ format: winston.format.simple() }))
 }
+
+// 檔案 transport 失敗（例如目錄不可寫、磁碟已滿）時，winston 會發出 error 事件；
+// 沒有監聽器時 Node 會直接拋出未處理錯誤，反而中斷正在處理的請求。這裡一律接手，
+// 只把失敗訊息寫到標準錯誤，避免日誌本身成為服務中斷的原因。
+function reportTransportFailure(scope: string) {
+  return (cause: unknown) => {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    console.error(`[logger] ${scope} transport error:`, message)
+  }
+}
+
+logger.on("error", reportTransportFailure("app"))
+auditLogger.on("error", reportTransportFailure("audit"))

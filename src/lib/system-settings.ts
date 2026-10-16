@@ -1,3 +1,4 @@
+import type { AuditDbClient } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 
 export const IP_SHARE_LIMIT_KEY = "max_attendance_per_ip_per_session"
@@ -13,17 +14,21 @@ function envFallback(): number {
   return Number.isFinite(env) && env > 0 ? clamp(env) : 0
 }
 
-export async function getIpShareLimit(): Promise<number> {
-  const row = await prisma.systemSetting.findUnique({ where: { key: IP_SHARE_LIMIT_KEY } })
+export async function getIpShareLimit(client: AuditDbClient = prisma): Promise<number> {
+  const row = await client.systemSetting.findUnique({ where: { key: IP_SHARE_LIMIT_KEY } })
   if (!row) return envFallback()
   const parsed = Number(row.value)
   return Number.isFinite(parsed) ? clamp(parsed) : envFallback()
 }
 
-export async function setIpShareLimit(value: number): Promise<number> {
+/** 可傳入交易用戶端，讓設定寫入與稽核紀錄共用同一筆交易。 */
+export async function setIpShareLimit(
+  value: number,
+  client: AuditDbClient = prisma
+): Promise<number> {
   const safe = clamp(value)
   const stringValue = String(safe)
-  await prisma.systemSetting.upsert({
+  await client.systemSetting.upsert({
     where: { key: IP_SHARE_LIMIT_KEY },
     create: { key: IP_SHARE_LIMIT_KEY, value: stringValue },
     update: { value: stringValue }
