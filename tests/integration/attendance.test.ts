@@ -29,9 +29,13 @@ const prismaMock = vi.hoisted(() => ({
   systemSetting: {
     findUnique: vi.fn()
   },
+  auditLog: {
+    create: vi.fn(async (_args: unknown) => ({}))
+  },
   errorEvent: {
     create: vi.fn(async () => ({}))
-  }
+  },
+  $transaction: vi.fn((...args: unknown[]): Promise<unknown> => Promise.resolve(args))
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
@@ -60,7 +64,17 @@ vi.mock("@/lib/ipinfo", () => ({
     ipAsnName: null
   }))
 }))
-vi.mock("@/lib/audit", () => ({ writeAuditLog: vi.fn(async () => ({})) }))
+// 稽核比照實際實作：綁定與稽核共用同一個交易用戶端，交易失敗時整筆綁定回滾。
+vi.mock("@/lib/audit", () => ({
+  withAuditTransaction: (
+    run: (tx: unknown, audit: (input: unknown) => Promise<unknown>) => Promise<unknown>,
+    options?: unknown
+  ) =>
+    prismaMock.$transaction(
+      (tx: typeof prismaMock) => run(tx, (input) => tx.auditLog.create({ data: input as never })),
+      options
+    )
+}))
 
 const SESSION_ID = "session-1"
 const SESSION_BASE = {
@@ -123,6 +137,9 @@ async function callPost(request: Request) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  prismaMock.$transaction.mockImplementation(async (fn) =>
+    (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
+  )
 })
 
 describe("POST /api/attendance — late judgment baseline (F-1 / FR-015)", () => {
@@ -363,5 +380,77 @@ describe("POST /api/attendance — rejection paths", () => {
         })
       })
     )
+  })
+})
+
+describe("POST /api/attendance — 學生帳號綁定與稽核 (student_email_bind)", () => {
+  const UNBOUND_STUDENT = {
+    ...STUDENT,
+    googleEmail: null,
+    userId: null
+  }
+
+  function stubCheckIn(record: Record<string, unknown> = {}) {
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.create.mockResolvedValue({
+      id: "rec-1",
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "on_time",
+      attendedAt: new Date(),
+      ...record
+    })
+  }
+
+  it("binds the student and writes the audit record in the same transaction", async () => {
+    stubHappyPath()
+    prismaMock.student.findFirst.mockResolvedValue(UNBOUND_STUDENT)
+    prismaMock.student.updateMany.mockResolvedValue({ count: 1 })
+    stubCheckIn()
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(200)
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+    expect(prismaMock.student.updateMany).toHaveBeenCalledTimes(1)
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventType: "student_email_bind",
+        actorEmail: "ming@school.edu",
+        target: expect.objectContaining({ studentId: STUDENT.id, bindMethod: "email" })
+      })
+    })
+  })
+
+  it("does not bind or audit when another account already claimed the student", async () => {
+    stubHappyPath()
+    prismaMock.student.findFirst.mockResolvedValue(UNBOUND_STUDENT)
+    // 條件式更新在競態下搶輸時 count 為 0，交易應回滾並回覆 409。
+    prismaMock.student.updateMany.mockResolvedValue({ count: 0 })
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(409)
+    const body = await response.json()
+    expect(body.code).toBe("STUDENT_ALREADY_BOUND")
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled()
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
+  it("fails the check-in instead of keeping an unauthorized bind when the audit cannot be written", async () => {
+    stubHappyPath()
+    prismaMock.student.findFirst.mockResolvedValue(UNBOUND_STUDENT)
+    prismaMock.student.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.auditLog.create.mockRejectedValue(
+      Object.assign(new Error("permission denied for table audit_logs"), { code: "42501" })
+    )
+    stubCheckIn()
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(500)
+    expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1)
+    // 交易失敗後不再繼續點名，資料庫端的實際回滾由真實 PostgreSQL 測試驗證。
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
   })
 })

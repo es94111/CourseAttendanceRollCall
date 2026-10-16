@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import {
   getIpShareLimit,
   IP_SHARE_LIMIT_KEY,
@@ -29,17 +29,21 @@ export async function PUT(request: Request) {
   if ("response" in parsed) return parsed.response
   try {
     const oldValue = await getIpShareLimit()
-    const saved = await setIpShareLimit(parsed.data.value)
-    if (saved !== oldValue) {
-      await writeAuditLog({
-        eventType: "system_setting_update",
-        actorId: guard.user.id,
-        actorEmail: guard.user.email ?? "",
-        target: { key: IP_SHARE_LIMIT_KEY },
-        oldValue: { value: oldValue },
-        newValue: { value: saved }
-      })
-    }
+    // 設定值與稽核同一交易：稽核失敗時設定不會變更。
+    const saved = await withAuditTransaction(async (tx, audit) => {
+      const value = await setIpShareLimit(parsed.data.value, tx)
+      if (value !== oldValue) {
+        await audit({
+          eventType: "system_setting_update",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: { key: IP_SHARE_LIMIT_KEY },
+          oldValue: { value: oldValue },
+          newValue: { value }
+        })
+      }
+      return value
+    })
     return json({ value: saved })
   } catch (cause) {
     return handleRouteError(cause)

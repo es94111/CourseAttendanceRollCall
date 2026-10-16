@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyResyncStudentRagicSync } from "@/lib/ragic-sync"
 
@@ -23,7 +23,8 @@ export async function DELETE(request: Request, props: any) {
         if (adminCount <= 1) return error("系統至少需保留 1 位管理員，無法刪除", 409)
       }
     }
-    await prisma.$transaction(async (tx) => {
+    // 個資刪除與稽核同一交易：稽核失敗時不會留下已刪除但沒有紀錄的資料。
+    await withAuditTransaction(async (tx, audit) => {
       if (student.userId) await tx.user.delete({ where: { id: student.userId } })
       await tx.student.update({
         where: { id: params.id },
@@ -33,15 +34,15 @@ export async function DELETE(request: Request, props: any) {
         where: { studentId: params.id },
         data: { ipAddress: null, ipCountry: null, ipCountryName: null, userAgent: null }
       })
+      await audit({
+        eventType: "delete_student_data",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { studentId: params.id, studentCode: student.studentCode }
+      })
     })
     // 匿名化後 Ragic 仍留有舊姓名，重新排入同步讓副本跟上（未設定 Ragic 時為 no-op）。
     await safelyResyncStudentRagicSync(params.id)
-    await writeAuditLog({
-      eventType: "delete_student_data",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { studentId: params.id, studentCode: student.studentCode }
-    })
     return json({ message: "學生個人資料已刪除" })
   } catch (cause) {
     return handleRouteError(cause)

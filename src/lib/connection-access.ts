@@ -1,7 +1,6 @@
 import { isIP } from "node:net"
-import { writeAuditLog } from "@/lib/audit"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { lookupIpinfo, normalizeAsn } from "@/lib/ipinfo"
-import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
 
@@ -215,38 +214,31 @@ export async function recordConnectionAccessBlock(
   result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
 ) {
   if (result.allowed) return
-  try {
-    await writeAuditLog({
-      eventType: "connection_access_block",
-      actorId: null,
-      actorEmail: "system",
-      target: {
-        ipAddress: identity.ipAddress,
-        ipCountry: identity.ipCountry,
-        ipCountryName: identity.ipCountryName ?? null,
-        ipAsn: identity.ipAsn ?? null,
-        ipAsnName: identity.ipAsnName ?? null,
-        userAgent: identity.userAgent ?? null,
-        path: identity.path ?? null,
-        matchedRule: result.rule
-          ? {
-              id: result.rule.id,
-              action: result.rule.action,
-              targetType: result.rule.targetType,
-              value: result.rule.value,
-              note: result.rule.note
-            }
-          : null
-      },
-      reason: result.reason
-    })
-  } catch (cause) {
-    logger.error("connection_access_block_audit_failed", {
-      error: cause instanceof Error ? cause.message : String(cause),
-      identity,
-      reason: result.reason
-    })
-  }
+  // 已封鎖的請求本身沒有異動可回滾，因此重試後仍失敗時留下告警，不讓封鎖流程中斷。
+  await writeAuditLogBestEffort({
+    eventType: "connection_access_block",
+    actorId: null,
+    actorEmail: "system",
+    target: {
+      ipAddress: identity.ipAddress,
+      ipCountry: identity.ipCountry,
+      ipCountryName: identity.ipCountryName ?? null,
+      ipAsn: identity.ipAsn ?? null,
+      ipAsnName: identity.ipAsnName ?? null,
+      userAgent: identity.userAgent ?? null,
+      path: identity.path ?? null,
+      matchedRule: result.rule
+        ? {
+            id: result.rule.id,
+            action: result.rule.action,
+            targetType: result.rule.targetType,
+            value: result.rule.value,
+            note: result.rule.note
+          }
+        : null
+    },
+    reason: result.reason
+  })
 }
 
 export async function checkConnectionAccess(headers: Headers, path?: string | null) {

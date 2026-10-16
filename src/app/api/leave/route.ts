@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { leaveSchema } from "@/lib/validation"
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       }
     })
 
-    const { leave, record } = await prisma.$transaction(async (tx) => {
+    const { record } = await withAuditTransaction(async (tx, audit) => {
       const leave = await tx.leaveRecord.create({
         data: { ...parsed.data, createdBy: guard.user.id }
       })
@@ -56,18 +56,19 @@ export async function POST(request: Request) {
         // Ragic 端仍會依 status 送出空白的實際簽到時間。
         update: { status: "leave", isManual: true }
       })
+      // 請假紀錄與稽核同一交易：稽核失敗時整筆請假與出席列異動一起回滾。
+      await audit({
+        eventType: "leave_record_add",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { leaveRecordId: leave.id, attendanceRecordId: record.id },
+        oldValue: existingRecord,
+        newValue: record,
+        reason: parsed.data.reason
+      })
       return { leave, record }
     })
     await safelyEnqueueRagicSync(record.sessionId, record.studentId)
-    await writeAuditLog({
-      eventType: "leave_record_add",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { leaveRecordId: leave.id, attendanceRecordId: record.id },
-      oldValue: existingRecord,
-      newValue: record,
-      reason: parsed.data.reason
-    })
     return json({ message: "請假記錄已新增" }, { status: 201 })
   } catch (cause) {
     return handleRouteError(cause)

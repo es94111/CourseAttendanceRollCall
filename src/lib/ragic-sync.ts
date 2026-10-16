@@ -1,4 +1,4 @@
-import { writeAuditLog } from "@/lib/audit"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import {
@@ -425,15 +425,12 @@ async function findAttendanceRecordId(sessionId: string, studentId: string) {
 }
 
 async function safelyWriteAudit(eventType: "ragic_sync" | "ragic_sync_failed", target: unknown) {
-  try {
-    await writeAuditLog({
-      eventType,
-      actorEmail: SYSTEM_ACTOR_EMAIL,
-      target
-    })
-  } catch (cause) {
-    logger.error("ragic_audit_error", { error: safeRagicErrorMessage(cause) })
-  }
+  // 同步結果已寫入外部系統，稽核失敗不能回頭阻斷同步，但仍會重試並在失敗時明確告警。
+  await writeAuditLogBestEffort({
+    eventType,
+    actorEmail: SYSTEM_ACTOR_EMAIL,
+    target
+  })
 }
 
 export async function writeRagicManualResyncAudit(input: {
@@ -441,17 +438,12 @@ export async function writeRagicManualResyncAudit(input: {
   actorEmail: string
   target: unknown
 }) {
-  try {
-    return await writeAuditLog({
-      eventType: "ragic_manual_resync",
-      actorId: input.actorId,
-      actorEmail: input.actorEmail,
-      target: input.target
-    })
-  } catch (cause) {
-    logger.error("ragic_manual_resync_audit_error", { error: safeRagicErrorMessage(cause) })
-    return null
-  }
+  return writeAuditLogBestEffort({
+    eventType: "ragic_manual_resync",
+    actorId: input.actorId,
+    actorEmail: input.actorEmail,
+    target: input.target
+  })
 }
 
 export function ragicSyncStatusLabel(status: RagicSyncStatus) {

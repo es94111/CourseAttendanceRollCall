@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
 import { studentSchema } from "@/lib/validation"
@@ -16,29 +16,34 @@ export async function PATCH(request: Request, props: any) {
     const studentCode = parsed.data.studentCode || null
     const googleEmail = normalizeEmail(parsed.data.googleEmail)
     const userId = googleEmail && existing.googleEmail === googleEmail ? existing.userId : null
-    const student = await prisma.student.update({
-      where: { id: params.id },
-      data: {
-        studentCode,
-        name: parsed.data.name,
-        googleEmail,
-        userId
-      }
-    })
-    if ((existing.googleEmail || existing.userId) && !googleEmail) {
-      await writeAuditLog({
-        eventType: "student_email_unbind",
-        actorId: guard.user.id,
-        actorEmail: guard.user.email ?? "",
-        target: {
-          studentId: existing.id,
-          studentCode: existing.studentCode,
-          studentName: existing.name
-        },
-        oldValue: { googleEmail: existing.googleEmail, userId: existing.userId },
-        newValue: { googleEmail: null, userId: null }
+    const unbinding = Boolean((existing.googleEmail || existing.userId) && !googleEmail)
+    // 學生資料更新與解除綁定稽核同一交易：稽核失敗時更新會回滾。
+    const student = await withAuditTransaction(async (tx, audit) => {
+      const updated = await tx.student.update({
+        where: { id: params.id },
+        data: {
+          studentCode,
+          name: parsed.data.name,
+          googleEmail,
+          userId
+        }
       })
-    }
+      if (unbinding) {
+        await audit({
+          eventType: "student_email_unbind",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: {
+            studentId: existing.id,
+            studentCode: existing.studentCode,
+            studentName: existing.name
+          },
+          oldValue: { googleEmail: existing.googleEmail, userId: existing.userId },
+          newValue: { googleEmail: null, userId: null }
+        })
+      }
+      return updated
+    })
     return json(student)
   } catch (cause: any) {
     if (cause?.code === "P2002") return error("學號或 Google Email 已存在", 409)

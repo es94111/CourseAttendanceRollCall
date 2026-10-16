@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { extractEmailDomain, normalizeEmailDomain } from "@/lib/auth-domain"
 import { prisma } from "@/lib/prisma"
 import { allowedEmailDomainsSchema } from "@/lib/validation"
@@ -41,19 +41,20 @@ export async function PUT(request: Request) {
     }
 
     const oldDomains = await prisma.allowedEmailDomain.findMany({ orderBy: { domain: "asc" } })
-    await prisma.$transaction(async (tx) => {
+    // 網域清單置換與稽核同一交易：稽核失敗時不會留下沒有紀錄的名單變更。
+    await withAuditTransaction(async (tx, audit) => {
       await tx.allowedEmailDomain.deleteMany()
       if (domains.length > 0) {
         await tx.allowedEmailDomain.createMany({ data: domains })
       }
-    })
-    await writeAuditLog({
-      eventType: "allowed_email_domains_update",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { total: domains.length },
-      oldValue: oldDomains.map(({ domain, note }) => ({ domain, note })),
-      newValue: domains
+      await audit({
+        eventType: "allowed_email_domains_update",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { total: domains.length },
+        oldValue: oldDomains.map(({ domain, note }) => ({ domain, note })),
+        newValue: domains
+      })
     })
     return json({ domains })
   } catch (cause) {

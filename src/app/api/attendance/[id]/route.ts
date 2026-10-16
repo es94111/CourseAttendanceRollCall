@@ -1,6 +1,6 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { resolveManualAttendedAt } from "@/lib/attendance-time"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { manualAttendanceSchema } from "@/lib/validation"
@@ -23,24 +23,27 @@ export async function PUT(request: Request, props: any) {
         current: existing.attendedAt,
         sessionStatus: session?.status
       })
-      const record = await prisma.attendanceRecord.update({
-        where: { id: params.id },
-        data: { status: parsed.data.status, attendedAt, isManual: true }
+      const record = await withAuditTransaction(async (tx, audit) => {
+        const updated = await tx.attendanceRecord.update({
+          where: { id: params.id },
+          data: { status: parsed.data.status, attendedAt, isManual: true }
+        })
+        await audit({
+          eventType: "manual_attendance_override",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: {
+            attendanceRecordId: updated.id,
+            sessionId: updated.sessionId,
+            studentId: updated.studentId
+          },
+          oldValue: existing,
+          newValue: updated,
+          reason: parsed.data.reason
+        })
+        return updated
       })
       await safelyEnqueueRagicSync(record.sessionId, record.studentId)
-      await writeAuditLog({
-        eventType: "manual_attendance_override",
-        actorId: guard.user.id,
-        actorEmail: guard.user.email ?? "",
-        target: {
-          attendanceRecordId: record.id,
-          sessionId: record.sessionId,
-          studentId: record.studentId
-        },
-        oldValue: existing,
-        newValue: record,
-        reason: parsed.data.reason
-      })
       return json(record)
     }
     if (!parsed.data.sessionId || !parsed.data.studentId) {
@@ -63,34 +66,37 @@ export async function PUT(request: Request, props: any) {
       }
     })
     if (!enrollment) return error("學生未選修此課程", 400)
-    const record = await prisma.attendanceRecord.create({
-      data: {
-        id: params.id,
-        sessionId,
-        studentId,
-        status: parsed.data.status,
-        isManual: true,
-        attendedAt: resolveManualAttendedAt({
+    const record = await withAuditTransaction(async (tx, audit) => {
+      const created = await tx.attendanceRecord.create({
+        data: {
+          id: params.id,
+          sessionId,
+          studentId,
           status: parsed.data.status,
-          current: null,
-          sessionStatus: session.status
-        })
-      }
+          isManual: true,
+          attendedAt: resolveManualAttendedAt({
+            status: parsed.data.status,
+            current: null,
+            sessionStatus: session.status
+          })
+        }
+      })
+      await audit({
+        eventType: "manual_attendance_override",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: {
+          attendanceRecordId: created.id,
+          sessionId: created.sessionId,
+          studentId: created.studentId
+        },
+        oldValue: existing,
+        newValue: created,
+        reason: parsed.data.reason
+      })
+      return created
     })
     await safelyEnqueueRagicSync(record.sessionId, record.studentId)
-    await writeAuditLog({
-      eventType: "manual_attendance_override",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: {
-        attendanceRecordId: record.id,
-        sessionId: record.sessionId,
-        studentId: record.studentId
-      },
-      oldValue: existing,
-      newValue: record,
-      reason: parsed.data.reason
-    })
     return json(record)
   } catch (cause) {
     return handleRouteError(cause)

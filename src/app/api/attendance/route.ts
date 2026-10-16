@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
 import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
@@ -12,6 +12,14 @@ import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { getIpShareLimit } from "@/lib/system-settings"
 import { toTaipeiIso } from "@/lib/time"
 import { attendanceSchema } from "@/lib/validation"
+
+/** 學生在本流程中被其他帳號搶先綁定；用例外讓交易回滾後再回覆 409。 */
+class StudentBindingConflict extends Error {
+  constructor() {
+    super("student already bound")
+    this.name = "StudentBindingConflict"
+  }
+}
 
 export async function POST(request: Request) {
   const guard = await requireUser()
@@ -199,59 +207,65 @@ export async function POST(request: Request) {
         })
       }
     }
-    let shouldWriteBindAudit = false
     let bindMethod: "email" | "name_match" = "email"
     if (!student.userId || student.googleEmail !== userEmail) {
       bindMethod = matchedByName ? "name_match" : "email"
-      const claimed = await prisma.student.updateMany({
-        where: {
-          id: student.id,
-          AND: [
-            { OR: [{ userId: null }, { userId: guard.user.id }] },
-            {
-              OR: [
-                { googleEmail: null },
-                { googleEmail: { equals: userEmail, mode: "insensitive" } }
+      // 交易回呼內不會保留 let 變數的窄化結果，先固定成 const 供交易使用。
+      const boundStudent = student
+      // 綁定與稽核同一交易：稽核失敗時綁定會回滾，不會出現已綁定卻沒有紀錄的學生資料。
+      const bindConflict = { ...requestMeta, code: "STUDENT_ALREADY_BOUND" as const }
+      try {
+        await withAuditTransaction(async (tx, audit) => {
+          const claimed = await tx.student.updateMany({
+            where: {
+              id: boundStudent.id,
+              AND: [
+                { OR: [{ userId: null }, { userId: guard.user.id }] },
+                {
+                  OR: [
+                    { googleEmail: null },
+                    { googleEmail: { equals: userEmail, mode: "insensitive" } }
+                  ]
+                }
               ]
+            },
+            data: { userId: guard.user.id, googleEmail: userEmail }
+          })
+          if (claimed.count !== 1) throw new StudentBindingConflict()
+          await audit({
+            eventType: "student_email_bind",
+            actorId: guard.user.id,
+            actorEmail: userEmail,
+            target: {
+              studentId: boundStudent.id,
+              studentCode: boundStudent.studentCode,
+              studentName: boundStudent.name,
+              bindMethod
+            },
+            oldValue: { googleEmail: boundStudent.googleEmail, userId: boundStudent.userId },
+            newValue: {
+              googleEmail: userEmail,
+              userId: guard.user.id,
+              bindMethod,
+              ipAddress: clientIp.ipAddress,
+              ipCountry,
+              ipCountryName: ipinfo.ipCountryName,
+              userAgent: request.headers.get("user-agent")
             }
-          ]
-        },
-        data: { userId: guard.user.id, googleEmail: userEmail }
-      })
-      if (claimed.count !== 1) {
-        return error("學生資料已綁定其他帳號，請聯絡課程管理員", 409, {
-          ...requestMeta,
-          code: "STUDENT_ALREADY_BOUND",
-          courseId: session.courseId,
-          studentId: student.id
+          })
         })
+      } catch (cause) {
+        if (cause instanceof StudentBindingConflict) {
+          return error("學生資料已綁定其他帳號，請聯絡課程管理員", 409, {
+            ...bindConflict,
+            courseId: session.courseId,
+            studentId: student.id
+          })
+        }
+        throw cause
       }
-      shouldWriteBindAudit = true
     }
 
-    if (shouldWriteBindAudit) {
-      await writeAuditLog({
-        eventType: "student_email_bind",
-        actorId: guard.user.id,
-        actorEmail: userEmail,
-        target: {
-          studentId: student.id,
-          studentCode: student.studentCode,
-          studentName: student.name,
-          bindMethod
-        },
-        oldValue: { googleEmail: student.googleEmail, userId: student.userId },
-        newValue: {
-          googleEmail: userEmail,
-          userId: guard.user.id,
-          bindMethod,
-          ipAddress: clientIp.ipAddress,
-          ipCountry,
-          ipCountryName: ipinfo.ipCountryName,
-          userAgent: request.headers.get("user-agent")
-        }
-      })
-    }
     const attendedAt = new Date()
     // FR-015: officialStartTime is the sole late-judgment baseline — the admin
     // may open the QR session before or after the official class start.

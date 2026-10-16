@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { normalizeConnectionAccessRule } from "@/lib/connection-access"
 import { prisma } from "@/lib/prisma"
 import { connectionAccessRulesSchema } from "@/lib/validation"
@@ -38,7 +38,8 @@ export async function PUT(request: Request) {
     const oldRules = await prisma.connectionAccessRule.findMany({
       orderBy: [{ action: "asc" }, { targetType: "asc" }, { value: "asc" }]
     })
-    await prisma.$transaction(async (tx) => {
+    // 規則置換與稽核同一交易：稽核失敗時舊規則不會被清掉。
+    await withAuditTransaction(async (tx, audit) => {
       await tx.connectionAccessRule.deleteMany()
       if (rules.length > 0) {
         await tx.connectionAccessRule.createMany({
@@ -51,14 +52,14 @@ export async function PUT(request: Request) {
           }))
         })
       }
-    })
-    await writeAuditLog({
-      eventType: "connection_access_update",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { total: rules.length },
-      oldValue: oldRules,
-      newValue: rules
+      await audit({
+        eventType: "connection_access_update",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { total: rules.length },
+        oldValue: oldRules,
+        newValue: rules
+      })
     })
     return json({ rules })
   } catch (cause) {

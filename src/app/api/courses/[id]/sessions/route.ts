@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { toTaipeiIso } from "@/lib/time"
 import { sessionCreateSchema } from "@/lib/validation"
@@ -38,26 +38,30 @@ export async function POST(request: Request, props: any) {
       where: { courseId: params.id, status: "active" }
     })
     if (active) return error("此課程已有進行中的 Session", 409)
-    const session = await prisma.attendanceSession.create({
-      data: {
-        courseId: params.id,
-        officialStartTime: new Date(parsed.data.officialStartTime),
-        autoExpireMinutes: parsed.data.autoExpireMinutes,
-        qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds,
-        gracePeriodSeconds: parsed.data.gracePeriodSeconds,
-        createdBy: guard.user.id
-      }
-    })
-    await writeAuditLog({
-      eventType: "session_opened",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { courseId: params.id, sessionId: session.id },
-      newValue: {
-        officialStartTime: parsed.data.officialStartTime,
-        qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds,
-        gracePeriodSeconds: parsed.data.gracePeriodSeconds
-      }
+    // 開課場次與稽核同一交易：稽核失敗時不會留下沒有紀錄的場次。
+    const session = await withAuditTransaction(async (tx, audit) => {
+      const created = await tx.attendanceSession.create({
+        data: {
+          courseId: params.id,
+          officialStartTime: new Date(parsed.data.officialStartTime),
+          autoExpireMinutes: parsed.data.autoExpireMinutes,
+          qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds,
+          gracePeriodSeconds: parsed.data.gracePeriodSeconds,
+          createdBy: guard.user.id
+        }
+      })
+      await audit({
+        eventType: "session_opened",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { courseId: params.id, sessionId: created.id },
+        newValue: {
+          officialStartTime: parsed.data.officialStartTime,
+          qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds,
+          gracePeriodSeconds: parsed.data.gracePeriodSeconds
+        }
+      })
+      return created
     })
     return json(session, { status: 201 })
   } catch (cause) {

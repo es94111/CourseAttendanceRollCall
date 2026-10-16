@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
 import { sessionSettingsPatchSchema } from "@/lib/validation"
@@ -38,17 +38,21 @@ export async function PATCH(request: Request, props: any) {
     if (!existing) return error("點名 Session 不存在", 404)
     if (existing.status !== "active") return error("只能修改進行中的 Session", 403)
 
-    const session = await prisma.attendanceSession.update({
-      where: { id: params.id },
-      data: { qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds }
-    })
-    await writeAuditLog({
-      eventType: "session_settings_update",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { sessionId: params.id, courseId: existing.courseId },
-      oldValue: { qrCodeValiditySeconds: existing.qrCodeValiditySeconds },
-      newValue: { qrCodeValiditySeconds: session.qrCodeValiditySeconds }
+    // 場次設定與稽核同一交易：稽核失敗時設定不會變更。
+    const session = await withAuditTransaction(async (tx, audit) => {
+      const updated = await tx.attendanceSession.update({
+        where: { id: params.id },
+        data: { qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds }
+      })
+      await audit({
+        eventType: "session_settings_update",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { sessionId: params.id, courseId: existing.courseId },
+        oldValue: { qrCodeValiditySeconds: existing.qrCodeValiditySeconds },
+        newValue: { qrCodeValiditySeconds: updated.qrCodeValiditySeconds }
+      })
+      return updated
     })
     return json(session)
   } catch (cause) {

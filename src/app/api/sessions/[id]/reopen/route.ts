@@ -1,5 +1,5 @@
 import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
-import { writeAuditLog } from "@/lib/audit"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueExistingSessionRagicSync } from "@/lib/ragic-sync"
 
@@ -26,22 +26,26 @@ export async function POST(_request: Request, props: any) {
       session.autoExpireMinutes !== null &&
       session.createdAt.getTime() + session.autoExpireMinutes * 60_000 <= Date.now()
 
-    const updated = await prisma.attendanceSession.update({
-      where: { id: params.id },
-      data: {
-        status: "active",
-        ...(autoExpireExpired ? { autoExpireMinutes: null } : {})
-      }
+    // 重新開啟與稽核同一交易：稽核失敗時場次維持原本狀態。
+    await withAuditTransaction(async (tx, audit) => {
+      const reopened = await tx.attendanceSession.update({
+        where: { id: params.id },
+        data: {
+          status: "active",
+          ...(autoExpireExpired ? { autoExpireMinutes: null } : {})
+        }
+      })
+      await audit({
+        eventType: "session_reopened",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { sessionId: params.id, courseId: session.courseId },
+        oldValue: { status: session.status, autoExpireMinutes: session.autoExpireMinutes },
+        newValue: { status: reopened.status, autoExpireMinutes: reopened.autoExpireMinutes }
+      })
+      return reopened
     })
     await safelyEnqueueExistingSessionRagicSync(params.id)
-    await writeAuditLog({
-      eventType: "session_reopened",
-      actorId: guard.user.id,
-      actorEmail: guard.user.email ?? "",
-      target: { sessionId: params.id, courseId: session.courseId },
-      oldValue: { status: session.status, autoExpireMinutes: session.autoExpireMinutes },
-      newValue: { status: updated.status, autoExpireMinutes: updated.autoExpireMinutes }
-    })
     return json({ message: "點名已重新開啟" })
   } catch (cause) {
     return handleRouteError(cause)
