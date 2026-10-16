@@ -301,9 +301,12 @@ docker run -d \
 
 `src/lib/logger.ts` 透過 winston-daily-rotate-file 寫入 **容器內 `/app/logs/`**：
 
-- 檔名：`logs/app-YYYY-MM-DD.log`
-- 每日輪轉、單檔上限 100MB、保留 90 天
-- 同樣內容也寫入資料庫 `AuditLog` 表，但檔案軌跡為「應用程式無法刪除」的可驗證來源，建議保留
+- 一般應用程式／錯誤日誌：`logs/app-YYYY-MM-DD.log`，保留 90 天。
+- 稽核日誌：`logs/audit-YYYY-MM-DD.log`，固定記錄 info 等級，不受 `LOG_LEVEL` 調高影響；保留 732 天，確保不短於兩個曆年。
+- 每日輪轉、單檔上限 100MB；輪轉清除在寫檔時觸發，不是準時刪除的排程。
+- 稽核檔案在資料庫寫入成功後才寫出，包含已儲存的紀錄 ID 與時間，方便對帳；非同步檔案寫入與資料庫**並非原子交易**，程序中止或磁碟故障仍可能造成缺漏。
+- 舊版 `app-*` 檔案不會自動搬移，也無法補回已被 90 天輪轉刪除的歷史稽核。
+- 本機檔案可被持有寫入權限的程式或管理員刪改，**不是不可竄改來源**。正式稽核用途請另建下方外部封存。
 
 | 部署方式 | 設定方式 |
 |---------|---------|
@@ -312,6 +315,70 @@ docker run -d \
 | 自管 VPS | `docker run -v /var/log/rollcall:/app/logs ...` |
 
 > ⚠️ **Zeabur 注意**：容器檔案系統是 ephemeral，未掛 Volume 時每次 redeploy 都會清空 `/app/logs/`，雖然 `AuditLog` 表仍保留資料，但失去檔案軌跡。建議部署時就把 `/app/logs` Volume 加上。
+
+### 紀錄保存與防竄改
+
+此功能僅涵蓋稽核紀錄與錯誤紀錄，**不會清除學生、帳號或出席資料，也不代表取得法規合規認證**。
+
+| 資料 | 最低保存期間 | 到期處理 |
+|------|-------------|----------|
+| `audit_logs` | 自資料庫寫入起 2 個曆年 | 授權排程分批刪除 |
+| `error_events` | 自資料庫寫入起 90 天 | 授權排程分批刪除 |
+
+資料庫會拒絕兩表的內容更新、未到期刪除及整表清空；新增紀錄的保存起點強制使用資料庫 UTC 時間，避免回填舊日期後提早刪除。原有紀錄沿用既有時間，刪除帳號時保留稽核中的操作者識別快照，不再因外鍵連動而修改歷史紀錄。請維持主機時間同步。
+
+> **升級前先備份與封存**：第一次啟用清理即可能刪除既有的到期紀錄，包含舊稽核中的個資。請先確認組織的保存政策、必要外部封存及法律保全需求，再啟用排程。需要延長保存或法律保全時，先停止清理排程；本版沒有逐筆法律保全功能，也不會檢查外部封存是否成功。
+
+#### 1. 分離 migration 與執行帳號
+
+預設啟動遷移不會自動分離權限。正式部署應由獨立部署工作使用資料表擁有者帳號執行 `npx prisma migrate deploy`，Web 的 `DATABASE_URL` 則使用不同、低權限帳號，並設定 `SKIP_STARTUP_MIGRATE=true`。遷移帳號及其密鑰不可存放於 Web 或排程服務。本機 Compose 範例仍使用開發用管理員帳號，不能直接當作正式權限隔離配置；正式使用時須覆寫其中的連線設定。
+
+以下範例假設資料庫為 `rollcall`、schema 為 `public`，已建立獨立的 `rollcall_migrator` 與 `rollcall_app` 角色，所有業務表及保護函式皆由前者擁有。請由 DBA 依實際名稱執行，並於後續 migration 後重新檢查權限：
+
+```sql
+ALTER ROLE rollcall_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+REVOKE CREATE ON DATABASE rollcall FROM rollcall_app;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC, rollcall_app;
+GRANT USAGE ON SCHEMA public TO rollcall_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rollcall_app;
+REVOKE UPDATE, TRUNCATE, TRIGGER ON audit_logs, error_events FROM rollcall_app;
+-- SELECT ... FOR UPDATE SKIP LOCKED 需要至少一個欄位的 UPDATE 權限。
+-- 即使只有 id 欄位可取得鎖，保護觸發器仍拒絕所有實際更新。
+GRANT UPDATE (id) ON audit_logs, error_events TO rollcall_app;
+```
+
+確認 `rollcall_app` **不是** database／schema／table／function owner，也不能繼承、切換至擁有者或其他高權限角色；移除其他角色、PUBLIC 或既有欄位授權帶來的額外權限。上述 SQL 不會轉移既有物件擁有權，也不會自動清理角色繼承關係，從單一帳號改造時須由 DBA 另行處理。若 Web 仍使用 owner 或 superuser，就能停用／刪除保護，因此不能視為可靠隔離。
+
+#### 2. 啟用每日到期清理
+
+1. 用 `openssl rand -base64 48` 產生新的專用密鑰，分別在 Web 與排程服務設定相同的 `LOG_RETENTION_TOKEN`，不得重用其他功能密鑰。
+2. 排程服務設定 `LOG_RETENTION_URL=https://你的網域/api/internal/log-retention`。只允許本機回環位址使用 HTTP；不允許網址帶帳密、查詢參數或重新導向。
+3. 在排程服務執行 `node scripts/log-retention-cron.mjs`，建議每日一次（例如 cron `0 3 * * *`）。以平台的密鑰管理提供環境變數，不要把密鑰放在命令列或網址。Docker image 內已包含此腳本；Railway／其他排程服務可使用同一 image，覆寫啟動指令。
+
+清理端點僅接受攜帶專用 Bearer 密鑰的 POST；未設定或密鑰短於 32 字元時回傳 503，未授權回傳 401。清理不會隨 Web 啟動自動執行，僅設定密鑰而沒有排程也不會清除。可另以網路存取規則限制此端點。
+
+每次請求每表最多刪除 1,000 筆，以交易鎖避免多個清理工作重疊。刪除及清理摘要會在同一交易提交，摘要寫入失敗就回滾刪除，空批次不新增稽核。排程每次最多送出 20 批、每批逾時 45 秒；跳過重疊工作會正常結束。達到上限仍有可能積壓時以非零狀態結束，請再次執行並監控，不要改成無上限迴圈。
+
+監控每日成功執行時間、跳過次數、刪除筆數、非零退出、401／503／500 及最舊紀錄年齡；長期無排程、重疊、磁碟不足與封存中斷都應告警。每日清理代表到期後仍可能保留至下一次成功執行，不保證期限當下立即刪除。
+
+#### 3. 外部不可竄改封存（須另行部署）
+
+資料庫觸發器不能抵抗 DBA／superuser 或主機管理員，本機雙軌檔案也不是 WORM。本次不會建立外部儲存或自動傳送紀錄；正式環境請由維運另行完成：
+
+- 使用獨立帳戶的收集服務，持續收集資料庫稽核／錯誤紀錄及日誌檔案。資料庫匯出應包含完整紀錄與 ID，使用可恢復的游標、重疊讀取與 ID 去重，定期對帳補回程序重啟或寫檔失敗造成的缺漏，不可只封存清理摘要。
+- 寫入支援保留鎖的物件儲存，例如啟用版本控制及 Object Lock **Compliance mode** 的專用儲存桶；稽核物件至少保留 2 曆年，錯誤物件依核定的 90 天政策設定，必要時加法律保全。先驗證供應商的鎖定語意及不可逆影響，再上正式環境。
+- Web／排程不得持有刪除、覆寫、縮短保留期限或繞過保留鎖的權限。封存寫入身分與儲存管理身分分離，僅開放必要的新增權限，限制讀取及加密金鑰管理權限。
+- 每批建立含 ID 範圍、筆數、時間區間及內容雜湊的 manifest，保存於獨立受保護位置並定期驗證。僅將雜湊與可改寫檔案放在同一台機器，無法提供可信防竄改證據。
+- 封存延遲、缺漏、驗證失敗或金鑰失效時告警並暫停清理；先確認到期範圍已完成必要封存再恢復。本版清理端點**沒有封存確認閘門**，此程序須由外部維運控制。
+- 對資料庫備份、副本及匯出另訂存取／保存／到期刪除政策，避免主庫清除後備份仍無期限保留個資；法律保全與實際法域要求應由組織確認。
+
+#### 4. 驗收及復原
+
+先在測試環境以實際 runtime 帳號驗證：更新／提前刪除／TRUNCATE 被拒絕、不能停用觸發器、到期紀錄可刪除、帳號刪除不修改舊稽核，以及排程重試不影響未到期資料。以低權限身分嘗試刪除或縮短外部物件保留期，確認被拒絕；再從封存取回資料、比對 ID／筆數／雜湊並驗證授權與追蹤紀錄。
+
+程式庫的真實 PostgreSQL 回歸測試可用 `RETENTION_TEST_DATABASE_URL=... npm test -- tests/integration/log-retention-db.test.ts` 執行；只能指向專用測試資料庫，需有建立 schema 與角色的權限。測試會套用完整 migration 並移除其獨立 schema／角色；未提供此變數時跳過，CI 另有 PostgreSQL 服務強制驗證。
+
+備份恢復應由獨立管理員在隔離環境執行，保留原始時間及保護函式／觸發器；不得為了匯入歷史時間而開放 Web 繞過保護。若需受控匯入，使用離線管理工作並在開放服務前重新啟用所有保護、核對保存時間及封存 manifest。恢復完成後，先人工確認到期範圍與保全要求，再重啟清理。
 
 ### 常見問題
 

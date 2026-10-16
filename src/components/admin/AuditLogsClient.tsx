@@ -81,6 +81,7 @@ export function AuditLogsClient({
           <option value="ragic_sync">Ragic 同步成功</option>
           <option value="ragic_sync_failed">Ragic 同步失敗</option>
           <option value="ragic_manual_resync">手動重新同步 Ragic</option>
+          <option value="log_retention_cleanup">到期紀錄清理</option>
         </select>
         <input
           placeholder="操作者 Email"

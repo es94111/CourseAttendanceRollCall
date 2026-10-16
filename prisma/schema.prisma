@@ -50,6 +50,7 @@ enum AuditEventType {
   ragic_sync
   ragic_sync_failed
   ragic_manual_resync
+  log_retention_cleanup
 }
 
 enum RagicSyncStatus {
@@ -110,7 +111,6 @@ model User {
   sessions Session[]
   student Student?
   createdSessions AttendanceSession[] @relation("CreatedByAdmin")
-  auditLogs AuditLog[] @relation("ActorUser")
 
   @@map("users")
 }
@@ -295,16 +295,16 @@ model RagicSyncJob {
 model AuditLog {
   id         String         @id @default(cuid())
   eventType  AuditEventType
+  // 操作者為歷史快照，不使用外鍵，避免刪除帳號時改寫已儲存的稽核紀錄。
   actorId    String?
   actorEmail String
   target     Json
   oldValue   Json?
   newValue   Json?
   reason     String?
-  createdAt  DateTime      @default(now())
+  createdAt  DateTime       @default(now())
 
-  actor User? @relation("ActorUser", fields: [actorId], references: [id], onDelete: SetNull)
-
+  @@index([createdAt, id])
   @@index([eventType, createdAt])
   @@index([actorEmail, createdAt])
   @@map("audit_logs")
@@ -338,6 +338,7 @@ model ErrorEvent {
   @@index([sessionId, createdAt])
   @@index([studentId, createdAt])
   @@index([createdAt])
+  @@index([createdAt, id])
   @@map("error_events")
 }
 

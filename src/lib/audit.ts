@@ -1,4 +1,4 @@
-import { logger } from "@/lib/logger"
+import { auditLogger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import type { AuditEventType } from "@/types"
 
@@ -24,6 +24,6 @@ export async function writeAuditLog(input: AuditInput) {
       reason: input.reason ?? null
     }
   })
-  logger.info("audit", input)
+  auditLogger.info("audit", record)
   return record
 }
