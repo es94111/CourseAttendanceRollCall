@@ -23,6 +23,7 @@ export type AuditEventType =
   | "ragic_sync"
   | "ragic_sync_failed"
   | "ragic_manual_resync"
+  | "log_retention_cleanup"
 
 export type RagicSyncStatus = "pending" | "syncing" | "success" | "failed"
 

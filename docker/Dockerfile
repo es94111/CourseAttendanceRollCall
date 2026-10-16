@@ -58,6 +58,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/ragic-sync-cron.mjs ./scripts/ragic-sync-cron.mjs
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/log-retention-cron.mjs ./scripts/log-retention-cron.mjs
 COPY --from=prisma-cli --chown=nextjs:nodejs /prisma-cli/node_modules /app/.prisma-cli/node_modules
 RUN mkdir -p logs && chown nextjs:nodejs logs
 USER nextjs

@@ -95,6 +95,27 @@ describe("audit log formatting", () => {
     ])
   })
 
+  it("describes retention counts and formats retention boundaries in Taipei time", () => {
+    const log = manualLog({
+      eventType: "log_retention_cleanup",
+      target: {
+        auditDeleted: 3,
+        errorDeleted: 5,
+        auditCutoff: "2024-10-16T00:00:00.000Z",
+        errorCutoff: "2026-07-18T00:00:00.000Z",
+        batchSize: 1000
+      }
+    })
+    expect(formatAuditDescription(log)).toBe("依保存政策清除已到期的稽核紀錄 3 筆、錯誤紀錄 5 筆")
+    expect(auditTargetEntries(log)).toEqual([
+      ["清除稽核紀錄筆數", "3"],
+      ["清除錯誤紀錄筆數", "5"],
+      ["稽核紀錄到期分界", "2024/10/16 08:00:00"],
+      ["錯誤紀錄到期分界", "2026/07/18 08:00:00"],
+      ["每類紀錄批次上限", "1000"]
+    ])
+  })
+
   it("only keeps meaningful attendance fields and formats their values", () => {
     expect(auditChangeEntries(manualLog())).toEqual([
       {

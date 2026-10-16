@@ -19,7 +19,8 @@ const ALLOWED_EVENT_TYPES = new Set([
   "system_setting_update",
   "ragic_sync",
   "ragic_sync_failed",
-  "ragic_manual_resync"
+  "ragic_manual_resync",
+  "log_retention_cleanup"
 ])
 
 function clampInt(value: string | null, fallback: number, min: number, max: number) {

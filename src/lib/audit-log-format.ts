@@ -29,7 +29,8 @@ const eventLabels: Record<string, string> = {
   student_email_unbind: "解除學生 Email 綁定",
   ragic_sync: "Ragic 同步成功",
   ragic_sync_failed: "Ragic 同步失敗",
-  ragic_manual_resync: "手動重新同步 Ragic"
+  ragic_manual_resync: "手動重新同步 Ragic",
+  log_retention_cleanup: "到期紀錄清理"
 }
 
 const targetLabels: Record<string, string> = {
@@ -59,7 +60,12 @@ const targetLabels: Record<string, string> = {
   matchedRule: "命中規則",
   bindMethod: "綁定方式",
   externalKey: "Ragic 唯一鍵",
-  ragicRecordId: "Ragic 紀錄 ID"
+  ragicRecordId: "Ragic 紀錄 ID",
+  auditDeleted: "清除稽核紀錄筆數",
+  errorDeleted: "清除錯誤紀錄筆數",
+  auditCutoff: "稽核紀錄到期分界",
+  errorCutoff: "錯誤紀錄到期分界",
+  batchSize: "每類紀錄批次上限"
 }
 
 const valueLabels: Record<string, string> = {
@@ -76,7 +82,14 @@ const valueLabels: Record<string, string> = {
 
 const targetDisplayKeys = new Set(["courseName", "sessionLabel", "userDisplay", "studentDisplay"])
 
-const dateTimeKeys = new Set(["officialStartTime", "attendedAt", "createdAt", "updatedAt"])
+const dateTimeKeys = new Set([
+  "officialStartTime",
+  "attendedAt",
+  "createdAt",
+  "updatedAt",
+  "auditCutoff",
+  "errorCutoff"
+])
 
 function objectValue(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
@@ -208,6 +221,8 @@ export function formatAuditDescription(log: AuditLogRow) {
       return `同步「${courseName}」${sessionLabel}至 Ragic 失敗`
     case "ragic_manual_resync":
       return "管理員手動重新同步 Ragic 資料"
+    case "log_retention_cleanup":
+      return `依保存政策清除已到期的稽核紀錄 ${target.auditDeleted ?? 0} 筆、錯誤紀錄 ${target.errorDeleted ?? 0} 筆`
     case "role_change":
       return `變更 ${userDisplay} 的角色`
     case "void_session":
