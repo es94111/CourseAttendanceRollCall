@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -42,6 +42,19 @@
   "css": {
     "parser": {
       "tailwindDirectives": true
+    }
+  },
+  "markdown": {
+    "formatter": {
+      // Biome 2.6 起新增 Markdown 格式化，會破壞 speckit 範本的 YAML 前言區塊；
+      // 舊版不處理 Markdown，此處停用以維持既有文件排版
+      "enabled": false
+    }
+  },
+  "yaml": {
+    "formatter": {
+      // Biome 2.6 起新增 YAML 格式化，既有工作流程與 Compose 設定維持原排版
+      "enabled": false
     }
   },
   "assist": {
