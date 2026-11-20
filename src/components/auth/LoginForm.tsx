@@ -2,6 +2,7 @@
 
 import Script from "next/script"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 type TurnstileRenderOptions = {
   sitekey: string
@@ -40,6 +41,8 @@ export function LoginForm({
   const requiresTurnstile = Boolean(turnstileSiteKey)
   const [tokenReady, setTokenReady] = useState(!requiresTurnstile)
   const [pendingSubmit, setPendingSubmit] = useState(false)
+  const { theme, t } = usePreferences()
+  const turnstileTheme = theme === "system" ? "auto" : theme
 
   const resetWidget = useCallback(() => {
     setTokenReady(false)
@@ -66,7 +69,7 @@ export function LoginForm({
         action: "login",
         appearance: "always",
         retry: "auto",
-        theme: "light"
+        theme: turnstileTheme
       })
     }
 
@@ -104,7 +107,7 @@ export function LoginForm({
         widgetIdRef.current = null
       }
     }
-  }, [turnstileSiteKey, resetWidget])
+  }, [turnstileSiteKey, resetWidget, turnstileTheme])
 
   useEffect(() => {
     if (tokenReady && pendingSubmit && formRef.current) {
@@ -120,7 +123,9 @@ export function LoginForm({
     }
   }
 
-  const buttonLabel = pendingSubmit ? "機器人驗證中…" : "以 Google 帳號登入"
+  const buttonLabel = pendingSubmit
+    ? t("機器人驗證中…", "Verifying you are human…")
+    : t("以 Google 帳號登入", "Sign in with Google")
 
   return (
     <>

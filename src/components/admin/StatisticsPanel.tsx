@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useTransition } from "react"
 import { Dialog } from "@/components/shared/Dialog"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
+import { attendanceStatusLabel } from "@/lib/status-label"
 
 interface StatRow {
   studentId: string
@@ -25,6 +27,7 @@ export function StatisticsPanel({
   initialTotalSessions: number
   hasActiveSession: boolean
 }) {
+  const { locale, t, apiErrorMessage } = usePreferences()
   const [rows, setRows] = useState(initialRows)
   const [totalSessions, setTotalSessions] = useState(initialTotalSessions)
   const [startDate, setStartDate] = useState("")
@@ -54,7 +57,7 @@ export function StatisticsPanel({
     const response = await fetch(`/api/courses/${courseId}/statistics?${params.toString()}`)
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
-      setError(body.error ?? "讀取統計失敗")
+      setError(apiErrorMessage(body, "讀取統計失敗", "Failed to load statistics"))
       return
     }
     startTransition(() => {
@@ -93,7 +96,7 @@ export function StatisticsPanel({
       <section className="panel">
         <div className="toolbar">
           <div className="field">
-            <label htmlFor="stats-start-date">開始日期</label>
+            <label htmlFor="stats-start-date">{t("開始日期", "Start date")}</label>
             <input
               id="stats-start-date"
               type="date"
@@ -102,7 +105,7 @@ export function StatisticsPanel({
             />
           </div>
           <div className="field">
-            <label htmlFor="stats-end-date">結束日期</label>
+            <label htmlFor="stats-end-date">{t("結束日期", "End date")}</label>
             <input
               id="stats-end-date"
               type="date"
@@ -116,58 +119,60 @@ export function StatisticsPanel({
             disabled={isPending}
             onClick={loadFiltered}
           >
-            套用篩選
+            {t("套用篩選", "Apply filter")}
           </button>
           <div className="field">
-            <label htmlFor="stats-status-filter">狀態篩選</label>
+            <label htmlFor="stats-status-filter">{t("狀態篩選", "Status filter")}</label>
             <select
               id="stats-status-filter"
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
             >
-              <option value="all">全部學生</option>
-              <option value="low">低出席率 (&lt; 80%)</option>
-              <option value="absent">有缺席</option>
-              <option value="late">有遲到</option>
+              <option value="all">{t("全部學生", "All students")}</option>
+              <option value="low">{t("低出席率 (< 80%)", "Low attendance (< 80%)")}</option>
+              <option value="absent">{t("有缺席", "With absences")}</option>
+              <option value="late">{t("有遲到", "With late arrivals")}</option>
             </select>
           </div>
           <button className="btn" type="button" onClick={openExportDialog}>
-            匯出 CSV
+            {t("匯出 CSV", "Export CSV")}
           </button>
         </div>
         <div className="stat-grid">
           <div className="stat-card">
-            <span>統計課次</span>
+            <span>{t("統計課次", "Sessions counted")}</span>
             <strong>{totalSessions}</strong>
           </div>
           <div className="stat-card">
-            <span>平均出席率</span>
+            <span>{t("平均出席率", "Average attendance")}</span>
             <strong>{averageRate}%</strong>
           </div>
           <div className="stat-card">
-            <span>低出席率</span>
+            <span>{t("低出席率", "Low attendance")}</span>
             <strong>{lowAttendanceCount}</strong>
           </div>
           <div className="stat-card">
-            <span>缺席風險</span>
+            <span>{t("缺席風險", "Absence risk")}</span>
             <strong>{absentRiskCount}</strong>
           </div>
         </div>
-        {error && <p style={{ color: "#b42318" }}>{error}</p>}
+        {error && <p style={{ color: "var(--color-error-text)" }}>{error}</p>}
       </section>
       {filteredRows.length === 0 ? (
-        <div className="empty-state">目前篩選條件沒有統計資料</div>
+        <div className="empty-state">
+          {t("目前篩選條件沒有統計資料", "No statistics match the current filters")}
+        </div>
       ) : (
         <table>
           <thead>
             <tr>
-              <th>學號</th>
-              <th>姓名</th>
-              <th>準時</th>
-              <th>遲到</th>
-              <th>請假</th>
-              <th>缺席</th>
-              <th>出席率</th>
+              <th>{t("學號", "Student ID")}</th>
+              <th>{t("姓名", "Name")}</th>
+              <th>{attendanceStatusLabel("on_time", locale)}</th>
+              <th>{attendanceStatusLabel("late", locale)}</th>
+              <th>{attendanceStatusLabel("leave", locale)}</th>
+              <th>{attendanceStatusLabel("absent", locale)}</th>
+              <th>{t("出席率", "Attendance")}</th>
             </tr>
           </thead>
           <tbody>
@@ -187,18 +192,32 @@ export function StatisticsPanel({
           </tbody>
         </table>
       )}
-      <Dialog title="確認匯出個資 CSV" open={exportOpen} onClose={() => setExportOpen(false)}>
-        <p>匯出的 CSV 含學生姓名、學號與出席資料。請確認你只會用於授權的課務或稽核目的。</p>
+      <Dialog
+        title={t("確認匯出個資 CSV", "Confirm personal data CSV export")}
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+      >
         <p>
-          匯出範圍：
-          {startDate || endDate ? `${startDate || "最早"} 至 ${endDate || "最新"}` : "全部時間"}
+          {t(
+            "匯出的 CSV 含學生姓名、學號與出席資料。請確認你只會用於授權的課務或稽核目的。",
+            "The CSV contains student names, student IDs and attendance data. Use it only for authorized course or audit purposes."
+          )}
+        </p>
+        <p>
+          {t("匯出範圍：", "Export range: ")}
+          {startDate || endDate
+            ? t(
+                `${startDate || "最早"} 至 ${endDate || "最新"}`,
+                `${startDate || "earliest"} to ${endDate || "latest"}`
+              )
+            : t("全部時間", "All time")}
         </p>
         <div className="toolbar dialog-actions">
           <button className="btn secondary" type="button" onClick={() => setExportOpen(false)}>
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button className="btn" type="button" onClick={exportCsv}>
-            確認匯出
+            {t("確認匯出", "Export")}
           </button>
         </div>
       </Dialog>

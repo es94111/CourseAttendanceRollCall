@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation"
 import { useState, useTransition } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
+import { weekdayLabel } from "@/lib/i18n"
 
 interface CourseFormValue {
   id?: string
@@ -14,6 +16,7 @@ interface CourseFormValue {
 
 export function CourseForm({ course }: { course?: CourseFormValue }) {
   const router = useRouter()
+  const { locale, t, apiErrorMessage } = usePreferences()
   const [error, setError] = useState("")
   const [message, setMessage] = useState("")
   const [isOpen, setIsOpen] = useState(Boolean(course?.id))
@@ -36,7 +39,7 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
     }
 
     if (payload.endTime <= payload.startTime) {
-      setError("結束時間必須晚於開始時間")
+      setError(t("結束時間必須晚於開始時間", "End time must be later than the start time"))
       return
     }
 
@@ -48,14 +51,19 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
     const body = await response.json().catch(() => ({}))
 
     if (!response.ok) {
-      setError(body.error ?? "課程儲存失敗")
+      setError(apiErrorMessage(body, "課程儲存失敗", "Failed to save the course"))
       return
     }
 
     if (body.lateThresholdChanged) {
-      setMessage("此修改僅對後續點名生效，已記錄點名狀態不受影響")
+      setMessage(
+        t(
+          "此修改僅對後續點名生效，已記錄點名狀態不受影響",
+          "This change applies only to future roll calls. Recorded attendance is not affected"
+        )
+      )
     } else {
-      setMessage(course?.id ? "課程已更新" : "課程已新增")
+      setMessage(course?.id ? t("課程已更新", "Course updated") : t("課程已新增", "Course created"))
     }
 
     if (!course?.id) {
@@ -72,11 +80,19 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
           {isEditing ? <EditIcon /> : <PlusIcon />}
         </div>
         <div>
-          <h2>{isEditing ? "課程設定" : "建立新課程"}</h2>
+          <h2>
+            {isEditing ? t("課程設定", "Course settings") : t("建立新課程", "Create a course")}
+          </h2>
           <p>
             {isEditing
-              ? "調整上課時間與遲到判定；修改只會套用到後續點名。"
-              : "先建立課程，再加入學生並開啟第一次點名。"}
+              ? t(
+                  "調整上課時間與遲到判定；修改只會套用到後續點名。",
+                  "Adjust class times and the late threshold. Changes apply only to future roll calls."
+                )
+              : t(
+                  "先建立課程，再加入學生並開啟第一次點名。",
+                  "Create the course first, then add students and start the first roll call."
+                )}
           </p>
         </div>
         {!isEditing && (
@@ -90,7 +106,7 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
               setIsOpen((value) => !value)
             }}
           >
-            {isOpen ? "暫時收合" : "新增課程"}
+            {isOpen ? t("暫時收合", "Collapse") : t("新增課程", "Add a course")}
           </button>
         )}
       </div>
@@ -99,32 +115,43 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
         <form className="course-form" onSubmit={onSubmit}>
           <div className="form-grid">
             <div className="field form-span-2">
-              <label htmlFor={`course-name-${course?.id ?? "new"}`}>課程名稱</label>
+              <label htmlFor={`course-name-${course?.id ?? "new"}`}>
+                {t("課程名稱", "Course name")}
+              </label>
               <input
                 id={`course-name-${course?.id ?? "new"}`}
                 name="name"
                 defaultValue={course?.name ?? ""}
-                placeholder="例如：網頁程式設計"
+                placeholder={t("例如：網頁程式設計", "e.g. Web Programming")}
                 required
               />
-              <span className="hint">使用學生熟悉的正式課名，掃描點名時也會顯示。</span>
+              <span className="hint">
+                {t(
+                  "使用學生熟悉的正式課名，掃描點名時也會顯示。",
+                  "Use the official course name students know. It is shown when they check in."
+                )}
+              </span>
             </div>
             <div className="field">
-              <label htmlFor={`course-day-${course?.id ?? "new"}`}>上課日</label>
+              <label htmlFor={`course-day-${course?.id ?? "new"}`}>
+                {t("上課日", "Class day")}
+              </label>
               <select
                 id={`course-day-${course?.id ?? "new"}`}
                 name="dayOfWeek"
                 defaultValue={course?.dayOfWeek ?? 1}
               >
-                {["日", "一", "二", "三", "四", "五", "六"].map((label, index) => (
-                  <option key={label} value={index}>
-                    星期{label}
+                {[0, 1, 2, 3, 4, 5, 6].map((day) => (
+                  <option key={day} value={day}>
+                    {weekdayLabel(day, locale)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="field">
-              <label htmlFor={`course-start-${course?.id ?? "new"}`}>開始時間</label>
+              <label htmlFor={`course-start-${course?.id ?? "new"}`}>
+                {t("開始時間", "Start time")}
+              </label>
               <input
                 id={`course-start-${course?.id ?? "new"}`}
                 name="startTime"
@@ -134,7 +161,9 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
               />
             </div>
             <div className="field">
-              <label htmlFor={`course-end-${course?.id ?? "new"}`}>結束時間</label>
+              <label htmlFor={`course-end-${course?.id ?? "new"}`}>
+                {t("結束時間", "End time")}
+              </label>
               <input
                 id={`course-end-${course?.id ?? "new"}`}
                 name="endTime"
@@ -144,7 +173,9 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
               />
             </div>
             <div className="field">
-              <label htmlFor={`course-late-${course?.id ?? "new"}`}>遲到判定</label>
+              <label htmlFor={`course-late-${course?.id ?? "new"}`}>
+                {t("遲到判定", "Late after")}
+              </label>
               <div className="input-suffix">
                 <input
                   id={`course-late-${course?.id ?? "new"}`}
@@ -154,7 +185,7 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
                   max={180}
                   defaultValue={course?.lateThresholdMinutes ?? 0}
                 />
-                <span>分鐘</span>
+                <span>{t("分鐘", "min")}</span>
               </div>
             </div>
           </div>
@@ -162,11 +193,15 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
           <div className="form-actions">
             {!isEditing && (
               <button className="btn secondary" type="button" onClick={() => setIsOpen(false)}>
-                取消
+                {t("取消", "Cancel")}
               </button>
             )}
             <button className="btn" type="submit" disabled={isPending}>
-              {isPending ? "儲存中…" : isEditing ? "儲存課程設定" : "建立課程"}
+              {isPending
+                ? t("儲存中…", "Saving…")
+                : isEditing
+                  ? t("儲存課程設定", "Save course settings")
+                  : t("建立課程", "Create course")}
             </button>
           </div>
         </form>
@@ -174,13 +209,13 @@ export function CourseForm({ course }: { course?: CourseFormValue }) {
 
       {message && (
         <div className="status-card success" role="status">
-          <strong>已完成</strong>
+          <strong>{t("已完成", "Done")}</strong>
           <p style={{ margin: 0 }}>{message}</p>
         </div>
       )}
       {error && (
         <div className="status-card error" role="alert">
-          <strong>無法儲存課程</strong>
+          <strong>{t("無法儲存課程", "Could not save the course")}</strong>
           <p style={{ margin: 0 }}>{error}</p>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale, type LocalizedText, localized } from "@/lib/i18n"
 import { attendanceStatusLabel } from "@/lib/status-label"
 
 export interface AuditLogRow {
@@ -11,76 +12,85 @@ export interface AuditLogRow {
   createdAt: string
 }
 
-const eventLabels: Record<string, string> = {
-  export_attendance: "匯出點名資料",
-  manual_attendance_override: "手動補登點名",
-  leave_record_add: "新增請假記錄",
-  void_session: "作廢點名 Session",
-  role_change: "變更使用者角色",
-  delete_student_data: "刪除學生個資",
-  delete_user: "刪除使用者",
-  session_opened: "開啟點名",
-  session_settings_update: "更新點名設定",
-  connection_access_update: "更新連線限制",
-  connection_access_block: "封鎖連線",
-  allowed_email_domains_update: "更新 Google 登入網域",
-  system_setting_update: "更新系統設定",
-  student_email_bind: "綁定學生 Email",
-  student_email_unbind: "解除學生 Email 綁定",
-  ragic_sync: "Ragic 同步成功",
-  ragic_sync_failed: "Ragic 同步失敗",
-  ragic_manual_resync: "手動重新同步 Ragic",
-  log_retention_cleanup: "到期紀錄清理"
+const eventLabels: Record<string, LocalizedText> = {
+  export_attendance: { zh: "匯出點名資料", en: "Export attendance" },
+  manual_attendance_override: { zh: "手動補登點名", en: "Manual attendance change" },
+  leave_record_add: { zh: "新增請假記錄", en: "Add leave record" },
+  void_session: { zh: "作廢點名 Session", en: "Void roll-call session" },
+  role_change: { zh: "變更使用者角色", en: "Change user role" },
+  delete_student_data: { zh: "刪除學生個資", en: "Delete student personal data" },
+  delete_user: { zh: "刪除使用者", en: "Delete user" },
+  session_opened: { zh: "開啟點名", en: "Start roll call" },
+  session_settings_update: { zh: "更新點名設定", en: "Update roll-call settings" },
+  connection_access_update: { zh: "更新連線限制", en: "Update connection rules" },
+  connection_access_block: { zh: "封鎖連線", en: "Block connection" },
+  allowed_email_domains_update: { zh: "更新 Google 登入網域", en: "Update Google sign-in domains" },
+  system_setting_update: { zh: "更新系統設定", en: "Update system setting" },
+  student_email_bind: { zh: "綁定學生 Email", en: "Link student email" },
+  student_email_unbind: { zh: "解除學生 Email 綁定", en: "Unlink student email" },
+  ragic_sync: { zh: "Ragic 同步成功", en: "Ragic sync succeeded" },
+  ragic_sync_failed: { zh: "Ragic 同步失敗", en: "Ragic sync failed" },
+  ragic_manual_resync: { zh: "手動重新同步 Ragic", en: "Manual Ragic resync" },
+  log_retention_cleanup: { zh: "到期紀錄清理", en: "Expired log cleanup" }
 }
 
-const targetLabels: Record<string, string> = {
-  userId: "使用者 ID",
-  userEmail: "使用者 Email",
-  userName: "使用者姓名",
-  userRole: "使用者角色",
-  courseId: "課程 ID",
-  sessionId: "點名 Session ID",
-  studentId: "學生 ID",
-  studentCode: "學號",
-  studentName: "學生姓名",
-  attendanceId: "點名記錄 ID",
-  attendanceRecordId: "點名記錄 ID",
-  recordId: "點名記錄 ID",
-  leaveRecordId: "請假記錄 ID",
-  startDate: "開始日期",
-  endDate: "結束日期",
-  total: "筆數",
-  ipAddress: "IP",
-  ipCountry: "國家",
-  ipCountryName: "國家名稱",
-  ipAsn: "ASN",
-  ipAsnName: "ASN 名稱",
-  userAgent: "瀏覽器",
-  path: "路徑",
-  matchedRule: "命中規則",
-  bindMethod: "綁定方式",
-  externalKey: "Ragic 唯一鍵",
-  ragicRecordId: "Ragic 紀錄 ID",
-  auditDeleted: "清除稽核紀錄筆數",
-  errorDeleted: "清除錯誤紀錄筆數",
-  auditCutoff: "稽核紀錄到期分界",
-  errorCutoff: "錯誤紀錄到期分界",
-  batchSize: "每類紀錄批次上限"
+const targetLabels: Record<string, LocalizedText> = {
+  userId: { zh: "使用者 ID", en: "User ID" },
+  userEmail: { zh: "使用者 Email", en: "User email" },
+  userName: { zh: "使用者姓名", en: "User name" },
+  userRole: { zh: "使用者角色", en: "User role" },
+  courseId: { zh: "課程 ID", en: "Course ID" },
+  sessionId: { zh: "點名 Session ID", en: "Roll-call session ID" },
+  studentId: { zh: "學生 ID", en: "Student record ID" },
+  studentCode: { zh: "學號", en: "Student ID" },
+  studentName: { zh: "學生姓名", en: "Student name" },
+  attendanceId: { zh: "點名記錄 ID", en: "Attendance record ID" },
+  attendanceRecordId: { zh: "點名記錄 ID", en: "Attendance record ID" },
+  recordId: { zh: "點名記錄 ID", en: "Attendance record ID" },
+  leaveRecordId: { zh: "請假記錄 ID", en: "Leave record ID" },
+  startDate: { zh: "開始日期", en: "Start date" },
+  endDate: { zh: "結束日期", en: "End date" },
+  total: { zh: "筆數", en: "Count" },
+  ipAddress: { zh: "IP", en: "IP" },
+  ipCountry: { zh: "國家", en: "Country" },
+  ipCountryName: { zh: "國家名稱", en: "Country name" },
+  ipAsn: { zh: "ASN", en: "ASN" },
+  ipAsnName: { zh: "ASN 名稱", en: "ASN name" },
+  userAgent: { zh: "瀏覽器", en: "Browser" },
+  path: { zh: "路徑", en: "Path" },
+  matchedRule: { zh: "命中規則", en: "Matched rule" },
+  bindMethod: { zh: "綁定方式", en: "Link method" },
+  externalKey: { zh: "Ragic 唯一鍵", en: "Ragic unique key" },
+  ragicRecordId: { zh: "Ragic 紀錄 ID", en: "Ragic record ID" },
+  auditDeleted: { zh: "清除稽核紀錄筆數", en: "Audit records removed" },
+  errorDeleted: { zh: "清除錯誤紀錄筆數", en: "Error records removed" },
+  auditCutoff: { zh: "稽核紀錄到期分界", en: "Audit retention cutoff" },
+  errorCutoff: { zh: "錯誤紀錄到期分界", en: "Error retention cutoff" },
+  batchSize: { zh: "每類紀錄批次上限", en: "Batch limit per log type" }
 }
 
-const valueLabels: Record<string, string> = {
-  qrCodeValiditySeconds: "QR Code 有效秒數",
-  gracePeriodSeconds: "OAuth 寬限秒數",
-  officialStartTime: "官方開始時間",
-  role: "角色",
-  status: "點名狀態",
-  attendedAt: "點名時間",
-  isManual: "記錄方式",
-  googleEmail: "Google Email",
-  bindMethod: "綁定方式"
+const valueLabels: Record<string, LocalizedText> = {
+  qrCodeValiditySeconds: { zh: "QR Code 有效秒數", en: "QR code validity (seconds)" },
+  gracePeriodSeconds: { zh: "OAuth 寬限秒數", en: "OAuth grace (seconds)" },
+  officialStartTime: { zh: "官方開始時間", en: "Official start time" },
+  role: { zh: "角色", en: "Role" },
+  status: { zh: "點名狀態", en: "Attendance status" },
+  attendedAt: { zh: "點名時間", en: "Check-in time" },
+  isManual: { zh: "記錄方式", en: "Record type" },
+  googleEmail: { zh: "Google Email", en: "Google email" },
+  bindMethod: { zh: "綁定方式", en: "Link method" }
 }
 
-const targetDisplayKeys = new Set(["courseName", "sessionLabel", "userDisplay", "studentDisplay"])
+// 伺服器端補上的顯示欄位（含英文版本），不另外列為目標欄位。
+const targetDisplayKeys = new Set([
+  "courseName",
+  "sessionLabel",
+  "sessionLabelEn",
+  "userDisplay",
+  "userDisplayEn",
+  "studentDisplay",
+  "studentDisplayEn"
+])
 
 const dateTimeKeys = new Set([
   "officialStartTime",
@@ -90,6 +100,9 @@ const dateTimeKeys = new Set([
   "auditCutoff",
   "errorCutoff"
 ])
+
+// 舊版匯出紀錄以中文「全部時間」作為日期範圍的哨兵值。
+const ALL_TIME_SENTINEL = "全部時間"
 
 function objectValue(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
@@ -104,8 +117,28 @@ function sameValue(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-export function eventLabel(eventType: string) {
-  return eventLabels[eventType] ?? eventType
+function text(locale: Locale, zh: string, en: string) {
+  return locale === "en" ? en : zh
+}
+
+/** 依語系取伺服器補上的顯示文字（英文版欄位以 En 結尾，舊資料沒有時退回中文版）。 */
+function displayField(target: Record<string, unknown>, key: string, locale: Locale) {
+  if (locale === "en") return nonEmptyString(target[`${key}En`]) ?? nonEmptyString(target[key])
+  return nonEmptyString(target[key])
+}
+
+function labelFor(labels: Record<string, LocalizedText>, key: string, locale: Locale) {
+  const label = labels[key]
+  return label ? localized(label, locale) : null
+}
+
+function dateRangeValue(value: unknown, locale: Locale) {
+  if (value === ALL_TIME_SENTINEL) return text(locale, ALL_TIME_SENTINEL, "All time")
+  return value
+}
+
+export function eventLabel(eventType: string, locale: Locale = DEFAULT_LOCALE) {
+  return labelFor(eventLabels, eventType, locale) ?? eventType
 }
 
 export function formatDateTime(value: string) {
@@ -126,30 +159,67 @@ export function formatDateTime(value: string) {
   return `${part("year")}/${part("month")}/${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`
 }
 
-function formatValue(key: string, value: unknown, missingLabel = "—") {
+function formatValue(key: string, value: unknown, locale: Locale, missingLabel = "—") {
   if (value === null || value === undefined || value === "") return missingLabel
-  if (key === "status") return attendanceStatusLabel(String(value))
-  if (key === "isManual") return value ? "手動補登／調整" : "系統點名"
+  if (key === "status") return attendanceStatusLabel(String(value), locale)
+  if (key === "isManual") {
+    return value
+      ? text(locale, "手動補登／調整", "Manual entry / adjustment")
+      : text(locale, "系統點名", "System check-in")
+  }
   if (key === "bindMethod") {
-    if (value === "name_match") return "Google 顯示名稱比對"
-    if (value === "email") return "Email 設定"
+    if (value === "name_match")
+      return text(locale, "Google 顯示名稱比對", "Google display name match")
+    if (value === "email") return text(locale, "Email 設定", "Email setting")
   }
   if (key === "role") {
-    if (value === "admin") return "管理員"
-    if (value === "student") return "學生"
+    if (value === "admin") return text(locale, "管理員", "Administrator")
+    if (value === "student") return text(locale, "學生", "Student")
+  }
+  if (key === "startDate" || key === "endDate") {
+    const range = dateRangeValue(value, locale)
+    if (typeof range === "string") return range
   }
   if (dateTimeKeys.has(key) && typeof value === "string") return formatDateTime(value)
-  if (typeof value === "boolean") return value ? "是" : "否"
+  if (typeof value === "boolean")
+    return value ? text(locale, "是", "Yes") : text(locale, "否", "No")
   if (typeof value === "object") return JSON.stringify(value)
   return String(value)
 }
 
-function manualAttendanceDescription(log: AuditLogRow, target: Record<string, unknown>) {
+function manualAttendanceDescription(
+  log: AuditLogRow,
+  target: Record<string, unknown>,
+  locale: Locale
+) {
   const oldValue = objectValue(log.oldValue)
   const newValue = objectValue(log.newValue)
-  const student = nonEmptyString(target.studentDisplay) ?? "該學生"
   const courseName = nonEmptyString(target.courseName)
-  const sessionLabel = nonEmptyString(target.sessionLabel)
+  const sessionLabel = displayField(target, "sessionLabel", locale)
+  const oldStatus = nonEmptyString(oldValue?.status)
+  const newStatus = nonEmptyString(newValue?.status)
+
+  if (locale === "en") {
+    const student = displayField(target, "studentDisplay", locale) ?? "the student"
+    const session =
+      courseName && sessionLabel
+        ? `${sessionLabel} of “${courseName}”`
+        : courseName
+          ? `the roll call of “${courseName}”`
+          : (sessionLabel ?? "this roll call")
+    if (!oldValue && newStatus) {
+      return `Added ${session} for ${student} with status “${attendanceStatusLabel(newStatus, locale)}”`
+    }
+    if (oldStatus && newStatus && oldStatus !== newStatus) {
+      return `Changed ${student}'s status in ${session} from “${attendanceStatusLabel(oldStatus, locale)}” to “${attendanceStatusLabel(newStatus, locale)}”`
+    }
+    if (newStatus) {
+      return `Manually confirmed ${student}'s status in ${session} as “${attendanceStatusLabel(newStatus, locale)}”`
+    }
+    return `Manually adjusted ${student}'s attendance record in ${session}`
+  }
+
+  const student = nonEmptyString(target.studentDisplay) ?? "該學生"
   const session =
     courseName && sessionLabel
       ? `「${courseName}」${sessionLabel}`
@@ -158,8 +228,6 @@ function manualAttendanceDescription(log: AuditLogRow, target: Record<string, un
         : sessionLabel
           ? sessionLabel
           : "這次點名"
-  const oldStatus = nonEmptyString(oldValue?.status)
-  const newStatus = nonEmptyString(newValue?.status)
 
   if (!oldValue && newStatus) {
     return `為${student}補登${session}，狀態為「${attendanceStatusLabel(newStatus)}」`
@@ -173,16 +241,23 @@ function manualAttendanceDescription(log: AuditLogRow, target: Record<string, un
   return `手動調整${student}在${session}的點名記錄`
 }
 
-export function formatAuditDescription(log: AuditLogRow) {
+export function formatAuditDescription(log: AuditLogRow, locale: Locale = DEFAULT_LOCALE) {
   const target = objectValue(log.target)
-  if (!target) return String(log.target ?? "未提供目標資料")
-  const courseName = String(target.courseName ?? "此課程")
-  const sessionLabel = String(target.sessionLabel ?? "此點名 Session")
-  const userDisplay = String(target.userDisplay ?? "此使用者")
+  if (!target) return String(log.target ?? text(locale, "未提供目標資料", "No target details"))
+  const en = locale === "en"
+  const courseName = String(target.courseName ?? text(locale, "此課程", "this course"))
+  const sessionLabel =
+    displayField(target, "sessionLabel", locale) ??
+    text(locale, "此點名 Session", "this roll-call session")
+  const userDisplay =
+    displayField(target, "userDisplay", locale) ?? text(locale, "此使用者", "this user")
+  const unknown = text(locale, "未知", "unknown")
 
   switch (log.eventType) {
     case "session_opened":
-      return `開啟課程「${courseName}」的${sessionLabel}`
+      return en
+        ? `Started ${sessionLabel} of “${courseName}”`
+        : `開啟課程「${courseName}」的${sessionLabel}`
     case "session_settings_update": {
       const oldValue = objectValue(log.oldValue)
       const newValue = objectValue(log.newValue)
@@ -190,84 +265,150 @@ export function formatAuditDescription(log: AuditLogRow) {
         "qrCodeValiditySeconds" in (oldValue ?? {}) ||
         "qrCodeValiditySeconds" in (newValue ?? {})
       ) {
-        return `將 QR Code 有效秒數由 ${oldValue?.qrCodeValiditySeconds ?? "—"} 秒更新為 ${newValue?.qrCodeValiditySeconds ?? "—"} 秒`
+        return en
+          ? `Changed the QR code validity from ${oldValue?.qrCodeValiditySeconds ?? "—"} s to ${newValue?.qrCodeValiditySeconds ?? "—"} s`
+          : `將 QR Code 有效秒數由 ${oldValue?.qrCodeValiditySeconds ?? "—"} 秒更新為 ${newValue?.qrCodeValiditySeconds ?? "—"} 秒`
       }
-      return `更新課程「${courseName}」${sessionLabel}的設定`
+      return en
+        ? `Updated the settings of ${sessionLabel} of “${courseName}”`
+        : `更新課程「${courseName}」${sessionLabel}的設定`
     }
     case "manual_attendance_override":
-      return manualAttendanceDescription(log, target)
+      return manualAttendanceDescription(log, target, locale)
     case "delete_student_data":
+      if (en) {
+        return target.studentCode
+          ? `Deleted personal data for student ID ${target.studentCode}`
+          : "Deleted student personal data"
+      }
       return target.studentCode ? `刪除學號 ${target.studentCode} 的學生個資` : "刪除學生個資"
     case "student_email_bind": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      if (en) {
+        const method = target.bindMethod === "name_match" ? " (matched by Google display name)" : ""
+        return `Linked the Google email of student “${studentName}”${method}`
+      }
       const method = target.bindMethod === "name_match" ? "（以 Google 顯示名稱自動比對）" : ""
-      return `綁定學生「${target.studentName ?? target.studentId ?? "未知"}」的 Google Email${method}`
+      return `綁定學生「${studentName}」的 Google Email${method}`
     }
-    case "student_email_unbind":
-      return `解除學生「${target.studentName ?? target.studentId ?? "未知"}」的 Google Email 綁定`
+    case "student_email_unbind": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      return en
+        ? `Unlinked the Google email of student “${studentName}”`
+        : `解除學生「${studentName}」的 Google Email 綁定`
+    }
     case "delete_user":
-      return `刪除使用者 ${target.userEmail ?? "未知"}（角色 ${target.userRole ?? "未知"}）`
+      return en
+        ? `Deleted user ${target.userEmail ?? unknown} (role ${target.userRole ?? unknown})`
+        : `刪除使用者 ${target.userEmail ?? unknown}（角色 ${target.userRole ?? unknown}）`
     case "export_attendance": {
-      const range =
-        target.startDate === "全部時間" && target.endDate === "全部時間"
-          ? "全部時間"
-          : `${target.startDate ?? "最早"} 至 ${target.endDate ?? "最新"}`
+      const allTime = target.startDate === ALL_TIME_SENTINEL && target.endDate === ALL_TIME_SENTINEL
+      if (en) {
+        const range = allTime
+          ? "for all time"
+          : `from ${target.startDate ?? "the earliest"} to ${target.endDate ?? "the latest"}`
+        return `Exported attendance for “${courseName}” ${range}, ${target.total ?? "—"} records`
+      }
+      const range = allTime
+        ? ALL_TIME_SENTINEL
+        : `${target.startDate ?? "最早"} 至 ${target.endDate ?? "最新"}`
       return `匯出課程「${courseName}」${range} 的點名資料，共 ${target.total ?? "—"} 筆`
     }
     case "leave_record_add":
-      return "新增請假記錄並更新點名狀態"
+      return text(
+        locale,
+        "新增請假記錄並更新點名狀態",
+        "Added a leave record and updated attendance"
+      )
     case "ragic_sync":
-      return `同步「${courseName}」${sessionLabel}至 Ragic`
+      return en
+        ? `Synced ${sessionLabel} of “${courseName}” to Ragic`
+        : `同步「${courseName}」${sessionLabel}至 Ragic`
     case "ragic_sync_failed":
-      return `同步「${courseName}」${sessionLabel}至 Ragic 失敗`
+      return en
+        ? `Failed to sync ${sessionLabel} of “${courseName}” to Ragic`
+        : `同步「${courseName}」${sessionLabel}至 Ragic 失敗`
     case "ragic_manual_resync":
-      return "管理員手動重新同步 Ragic 資料"
+      return text(
+        locale,
+        "管理員手動重新同步 Ragic 資料",
+        "An administrator manually resynced Ragic data"
+      )
     case "log_retention_cleanup":
-      return `依保存政策清除已到期的稽核紀錄 ${target.auditDeleted ?? 0} 筆、錯誤紀錄 ${target.errorDeleted ?? 0} 筆`
+      return en
+        ? `Removed expired logs under the retention policy: ${target.auditDeleted ?? 0} audit records and ${target.errorDeleted ?? 0} error records`
+        : `依保存政策清除已到期的稽核紀錄 ${target.auditDeleted ?? 0} 筆、錯誤紀錄 ${target.errorDeleted ?? 0} 筆`
     case "role_change":
-      return `變更 ${userDisplay} 的角色`
+      return en ? `Changed the role of ${userDisplay}` : `變更 ${userDisplay} 的角色`
     case "void_session":
-      return `課程「${courseName}」作廢${sessionLabel}`
+      return en
+        ? `Voided ${sessionLabel} of “${courseName}”`
+        : `課程「${courseName}」作廢${sessionLabel}`
     case "connection_access_update":
-      return `更新連線限制規則，共 ${target.total ?? "—"} 筆`
+      return en
+        ? `Updated connection rules, ${target.total ?? "—"} in total`
+        : `更新連線限制規則，共 ${target.total ?? "—"} 筆`
     case "allowed_email_domains_update":
-      return `更新 Google 登入網域，共 ${target.total ?? "—"} 個`
+      return en
+        ? `Updated Google sign-in domains, ${target.total ?? "—"} in total`
+        : `更新 Google 登入網域，共 ${target.total ?? "—"} 個`
     case "connection_access_block": {
-      const ip = target.ipAddress ?? "未知 IP"
+      const ip = target.ipAddress ?? text(locale, "未知 IP", "unknown IP")
+      if (en) {
+        const country = target.ipCountry ? ` (${target.ipCountry})` : ""
+        const asn = target.ipAsn ? `, ASN ${target.ipAsn}` : ""
+        return `Blocked connection source ${ip}${country}${asn}`
+      }
       const country = target.ipCountry ? `（${target.ipCountry}）` : ""
       const asn = target.ipAsn ? `，ASN ${target.ipAsn}` : ""
       return `封鎖連線來源 ${ip}${country}${asn}`
     }
     default:
-      return auditTargetEntries(log)
-        .map(([key, value]) => `${key}：${value}`)
-        .join("，")
+      return auditTargetEntries(log, locale)
+        .map(([key, value]) => `${key}${text(locale, "：", ": ")}${value}`)
+        .join(text(locale, "，", ", "))
   }
 }
 
-export function auditTargetEntries(log: AuditLogRow): Array<[string, string]> {
+export function auditTargetEntries(
+  log: AuditLogRow,
+  locale: Locale = DEFAULT_LOCALE
+): Array<[string, string]> {
   const target = objectValue(log.target)
-  if (!target) return [["目標", String(log.target ?? "—")]]
+  if (!target) return [[text(locale, "目標", "Target"), String(log.target ?? "—")]]
+
+  const courseLabel = text(locale, "課程", "Course")
+  const studentLabel = text(locale, "學生", "Student")
+  const sessionLabel = displayField(target, "sessionLabel", locale)
+  const studentDisplay = displayField(target, "studentDisplay", locale)
+  const userDisplay = displayField(target, "userDisplay", locale)
 
   if (log.eventType === "manual_attendance_override") {
     const entries: Array<[string, string]> = []
-    if (target.courseName) entries.push(["課程", String(target.courseName)])
-    if (target.sessionLabel) entries.push(["點名場次", String(target.sessionLabel)])
-    if (target.studentDisplay) entries.push(["學生", String(target.studentDisplay)])
-    else if (target.studentId) entries.push(["學生 ID", String(target.studentId)])
+    if (target.courseName) entries.push([courseLabel, String(target.courseName)])
+    if (sessionLabel) entries.push([text(locale, "點名場次", "Roll call"), sessionLabel])
+    if (studentDisplay) entries.push([studentLabel, studentDisplay])
+    else if (target.studentId) {
+      entries.push([text(locale, "學生 ID", "Student record ID"), String(target.studentId)])
+    }
     const recordId = target.attendanceRecordId ?? target.attendanceId ?? target.recordId
-    if (recordId) entries.push(["點名記錄 ID", String(recordId)])
-    return entries.length > 0 ? entries : [["目標", "點名記錄"]]
+    if (recordId) {
+      entries.push([text(locale, "點名記錄 ID", "Attendance record ID"), String(recordId)])
+    }
+    return entries.length > 0
+      ? entries
+      : [[text(locale, "目標", "Target"), text(locale, "點名記錄", "Attendance record")]]
   }
 
   return Object.entries(target)
     .filter(([key]) => !targetDisplayKeys.has(key))
     .map(([key, value]) => {
-      if (key === "courseId" && target.courseName) return ["課程", String(target.courseName)]
-      if (key === "sessionId" && target.sessionLabel) return ["點名", String(target.sessionLabel)]
-      if (key === "userId" && target.userDisplay) return ["使用者", String(target.userDisplay)]
-      if (key === "studentId" && target.studentDisplay)
-        return ["學生", String(target.studentDisplay)]
-      return [targetLabels[key] ?? key, formatValue(key, value)]
+      if (key === "courseId" && target.courseName) return [courseLabel, String(target.courseName)]
+      if (key === "sessionId" && sessionLabel)
+        return [text(locale, "點名", "Roll call"), sessionLabel]
+      if (key === "userId" && userDisplay) return [text(locale, "使用者", "User"), userDisplay]
+      if (key === "studentId" && studentDisplay) return [studentLabel, studentDisplay]
+      return [labelFor(targetLabels, key, locale) ?? key, formatValue(key, value, locale)]
     })
 }
 
@@ -278,7 +419,10 @@ export interface AuditChangeEntry {
   newValue: string
 }
 
-export function auditChangeEntries(log: AuditLogRow): AuditChangeEntry[] {
+export function auditChangeEntries(
+  log: AuditLogRow,
+  locale: Locale = DEFAULT_LOCALE
+): AuditChangeEntry[] {
   const oldValue = objectValue(log.oldValue) ?? {}
   const newValue = objectValue(log.newValue) ?? {}
   const oldRecordMissing = !objectValue(log.oldValue)
@@ -292,8 +436,11 @@ export function auditChangeEntries(log: AuditLogRow): AuditChangeEntry[] {
     .filter((key) => !sameValue(oldValue[key], newValue[key]))
     .map((key) => ({
       key,
-      label: valueLabels[key] ?? targetLabels[key] ?? key,
-      oldValue: oldRecordMissing && key === "status" ? "尚無紀錄" : formatValue(key, oldValue[key]),
-      newValue: formatValue(key, newValue[key])
+      label: labelFor(valueLabels, key, locale) ?? labelFor(targetLabels, key, locale) ?? key,
+      oldValue:
+        oldRecordMissing && key === "status"
+          ? text(locale, "尚無紀錄", "No record yet")
+          : formatValue(key, oldValue[key], locale),
+      newValue: formatValue(key, newValue[key], locale)
     }))
 }

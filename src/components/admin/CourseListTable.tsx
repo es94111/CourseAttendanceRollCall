@@ -3,6 +3,8 @@
 import Link from "next/link"
 import { useMemo, useState } from "react"
 import { ArchiveCourseButton } from "@/components/admin/ArchiveCourseButton"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
+import { weekdayLabel } from "@/lib/i18n"
 
 interface CourseRow {
   id: string
@@ -14,16 +16,21 @@ interface CourseRow {
   enrolledCount: number
 }
 
-const dayLabels = ["日", "一", "二", "三", "四", "五", "六"]
-
 export function CourseListTable({ courses }: { courses: CourseRow[] }) {
+  const { locale, t } = usePreferences()
   const [query, setQuery] = useState("")
   const [sortKey, setSortKey] = useState<"name" | "time" | "students">("name")
   const rows = useMemo(() => {
     const normalized = query.trim().toLowerCase()
     return courses
       .filter((course) =>
-        [course.name, String(course.dayOfWeek), course.startTime, course.endTime]
+        [
+          course.name,
+          String(course.dayOfWeek),
+          weekdayLabel(course.dayOfWeek, locale),
+          course.startTime,
+          course.endTime
+        ]
           .join(" ")
           .toLowerCase()
           .includes(normalized)
@@ -34,16 +41,23 @@ export function CourseListTable({ courses }: { courses: CourseRow[] }) {
           return `${a.dayOfWeek}${a.startTime}`.localeCompare(`${b.dayOfWeek}${b.startTime}`)
         return a.name.localeCompare(b.name, "zh-Hant")
       })
-  }, [courses, query, sortKey])
+  }, [courses, locale, query, sortKey])
 
   return (
     <section className="panel data-panel">
       <div className="panel-header">
         <div>
-          <h2>進行中的課程</h2>
-          <p>選擇課程即可管理名單、開啟點名或查看出席統計。</p>
+          <h2>{t("進行中的課程", "Active courses")}</h2>
+          <p>
+            {t(
+              "選擇課程即可管理名單、開啟點名或查看出席統計。",
+              "Choose a course to manage its roster, start a roll call, or view attendance statistics."
+            )}
+          </p>
         </div>
-        <span className="count-badge">{courses.length} 門課程</span>
+        <span className="count-badge">
+          {t(`${courses.length} 門課程`, `${courses.length} courses`)}
+        </span>
       </div>
 
       <div className="filter-bar">
@@ -53,31 +67,31 @@ export function CourseListTable({ courses }: { courses: CourseRow[] }) {
             <path d="m20 20-4-4" />
           </svg>
           <label className="sr-only" htmlFor="course-search">
-            搜尋課程
+            {t("搜尋課程", "Search courses")}
           </label>
           <input
             id="course-search"
             type="search"
-            placeholder="搜尋課程名稱、星期或時間"
+            placeholder={t("搜尋課程名稱、星期或時間", "Search by course name, weekday or time")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           {query && (
             <button type="button" className="clear-search" onClick={() => setQuery("")}>
-              清除
+              {t("清除", "Clear")}
             </button>
           )}
         </div>
         <div className="filter-select">
-          <label htmlFor="course-sort">排序</label>
+          <label htmlFor="course-sort">{t("排序", "Sort")}</label>
           <select
             id="course-sort"
             value={sortKey}
             onChange={(event) => setSortKey(event.target.value as typeof sortKey)}
           >
-            <option value="name">課程名稱</option>
-            <option value="time">上課時間</option>
-            <option value="students">學生人數</option>
+            <option value="name">{t("課程名稱", "Course name")}</option>
+            <option value="time">{t("上課時間", "Class time")}</option>
+            <option value="students">{t("學生人數", "Student count")}</option>
           </select>
         </div>
       </div>
@@ -86,60 +100,75 @@ export function CourseListTable({ courses }: { courses: CourseRow[] }) {
           <span className="empty-icon" aria-hidden>
             ⌕
           </span>
-          <h2>{courses.length === 0 ? "尚未建立課程" : "找不到符合條件的課程"}</h2>
+          <h2>
+            {courses.length === 0
+              ? t("尚未建立課程", "No courses yet")
+              : t("找不到符合條件的課程", "No courses match")}
+          </h2>
           <p>
             {courses.length === 0
-              ? "從上方的「新增課程」開始建立第一門課。"
-              : "請調整搜尋文字或排序方式。"}
+              ? t(
+                  "從上方的「新增課程」開始建立第一門課。",
+                  "Use “Add a course” above to create your first course."
+                )
+              : t("請調整搜尋文字或排序方式。", "Try a different search or sort order.")}
           </p>
           {query && (
             <button className="btn secondary" type="button" onClick={() => setQuery("")}>
-              清除搜尋
+              {t("清除搜尋", "Clear search")}
             </button>
           )}
         </div>
       ) : (
         <>
           <p className="filter-summary" aria-live="polite">
-            顯示 {rows.length} / {courses.length} 門課程
+            {t(
+              `顯示 ${rows.length} / ${courses.length} 門課程`,
+              `Showing ${rows.length} of ${courses.length} courses`
+            )}
           </p>
           <div className="table-scroll">
             <table className="course-table">
               <thead>
                 <tr>
-                  <th>課程</th>
-                  <th>上課時間</th>
-                  <th>點名設定</th>
-                  <th>學生</th>
-                  <th className="actions-column">操作</th>
+                  <th>{t("課程", "Course")}</th>
+                  <th>{t("上課時間", "Class time")}</th>
+                  <th>{t("點名設定", "Roll-call settings")}</th>
+                  <th>{t("學生", "Students")}</th>
+                  <th className="actions-column">{t("操作", "Actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((course) => (
                   <tr key={course.id}>
-                    <td data-label="課程">
+                    <td data-label={t("課程", "Course")}>
                       <Link className="course-name-link" href={`/courses/${course.id}`}>
                         {course.name}
                         <span aria-hidden>→</span>
                       </Link>
                     </td>
-                    <td data-label="上課時間">
-                      <strong>星期{dayLabels[course.dayOfWeek]}</strong>
+                    <td data-label={t("上課時間", "Class time")}>
+                      <strong>{weekdayLabel(course.dayOfWeek, locale)}</strong>
                       <span className="table-secondary">
                         {course.startTime}–{course.endTime}
                       </span>
                     </td>
-                    <td data-label="點名設定">
-                      <span className="badge muted">遲到 +{course.lateThresholdMinutes} 分</span>
+                    <td data-label={t("點名設定", "Roll-call settings")}>
+                      <span className="badge muted">
+                        {t(
+                          `遲到 +${course.lateThresholdMinutes} 分`,
+                          `Late after +${course.lateThresholdMinutes} min`
+                        )}
+                      </span>
                     </td>
-                    <td data-label="學生">
+                    <td data-label={t("學生", "Students")}>
                       <strong className="tabular">{course.enrolledCount}</strong>
-                      <span className="table-secondary"> 人</span>
+                      <span className="table-secondary">{t(" 人", " students")}</span>
                     </td>
-                    <td data-label="操作">
+                    <td data-label={t("操作", "Actions")}>
                       <div className="row-actions">
                         <Link className="btn secondary" href={`/statistics/${course.id}`}>
-                          看統計
+                          {t("看統計", "Statistics")}
                         </Link>
                         <ArchiveCourseButton courseId={course.id} />
                       </div>

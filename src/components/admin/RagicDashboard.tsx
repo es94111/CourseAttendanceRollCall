@@ -1,7 +1,9 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { useToast } from "@/components/shared/ToastProvider"
+import { localizeServerMessage } from "@/lib/api-error-messages"
 
 type RetryState = "permanent" | "exhausted" | "retryable"
 
@@ -40,15 +42,18 @@ function SyncFailureList({
   failures: SyncFailure[]
   maxAttempts: number
 }) {
+  const { locale, t } = usePreferences()
   if (failures.length === 0) return null
   return (
     <div className="panel" style={{ marginTop: 16 }}>
       <div className="panel-header">
         <div>
-          <h3>同步失敗清單</h3>
+          <h3>{t("同步失敗清單", "Failed sync records")}</h3>
           <p className="text-muted text-sm">
-            最多顯示 20 筆；可重試項目會由 Worker 自動重試（上限 {maxAttempts} 次），永久失敗或已達
-            上限者請先修正 Ragic 表單或資料，再按「重新同步失敗資料」。
+            {t(
+              `最多顯示 20 筆；可重試項目會由 Worker 自動重試（上限 ${maxAttempts} 次），永久失敗或已達上限者請先修正 Ragic 表單或資料，再按「重新同步失敗資料」。`,
+              `Up to 20 records are shown. Retryable items are retried automatically by the worker (up to ${maxAttempts} times). For permanent failures or items at the limit, fix the Ragic form or data first, then press “Resync failed records”.`
+            )}
           </p>
         </div>
       </div>
@@ -56,10 +61,10 @@ function SyncFailureList({
         <table>
           <thead>
             <tr>
-              <th>學生</th>
-              <th>課次</th>
-              <th>狀態</th>
-              <th>錯誤訊息</th>
+              <th>{t("學生", "Student")}</th>
+              <th>{t("課次", "Session")}</th>
+              <th>{t("狀態", "Status")}</th>
+              <th>{t("錯誤訊息", "Error message")}</th>
             </tr>
           </thead>
           <tbody>
@@ -67,7 +72,9 @@ function SyncFailureList({
               <tr key={failure.id}>
                 <td>
                   {failure.studentName ?? "—"}
-                  {failure.studentCode ? `（${failure.studentCode}）` : ""}
+                  {failure.studentCode
+                    ? t(`（${failure.studentCode}）`, ` (${failure.studentCode})`)
+                    : ""}
                 </td>
                 <td>
                   {failure.courseName ?? "—"}
@@ -75,13 +82,26 @@ function SyncFailureList({
                 </td>
                 <td>
                   {failure.retryState === "permanent"
-                    ? "永久失敗"
+                    ? t("永久失敗", "Permanent failure")
                     : failure.retryState === "exhausted"
-                      ? `已達重試上限（${failure.attempts}/${maxAttempts}）`
-                      : `可重試（${failure.attempts}/${maxAttempts}）`}
+                      ? t(
+                          `已達重試上限（${failure.attempts}/${maxAttempts}）`,
+                          `Retry limit reached (${failure.attempts}/${maxAttempts})`
+                        )
+                      : t(
+                          `可重試（${failure.attempts}/${maxAttempts}）`,
+                          `Retryable (${failure.attempts}/${maxAttempts})`
+                        )}
                   <span className="text-muted text-sm">{failure.lastAttemptAt ?? ""}</span>
                 </td>
-                <td>{failure.lastError ?? "—"}</td>
+                <td>
+                  {failure.lastError
+                    ? localizeServerMessage(failure.lastError, locale, {
+                        zh: failure.lastError,
+                        en: failure.lastError
+                      })
+                    : "—"}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -93,6 +113,7 @@ function SyncFailureList({
 
 export function RagicDashboard() {
   const { showToast } = useToast()
+  const { locale, t, apiErrorMessage } = usePreferences()
   const [status, setStatus] = useState<DashboardStatus | null>(null)
   const [error, setError] = useState("")
   const [testing, setTesting] = useState(false)
@@ -101,15 +122,18 @@ export function RagicDashboard() {
   const [startDate, setStartDate] = useState("")
   const [endDate, setEndDate] = useState("")
 
-  const load = useCallback(async (forceCapacity = false) => {
-    const response = await fetch(`/api/admin/ragic/status${forceCapacity ? "?refresh=true" : ""}`)
-    const body = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      setError(body.error ?? "查詢 Ragic 狀態失敗")
-      return
-    }
-    setStatus(body)
-  }, [])
+  const load = useCallback(
+    async (forceCapacity = false) => {
+      const response = await fetch(`/api/admin/ragic/status${forceCapacity ? "?refresh=true" : ""}`)
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        setError(apiErrorMessage(body, "查詢 Ragic 狀態失敗", "Failed to load the Ragic status"))
+        return
+      }
+      setStatus(body)
+    },
+    [apiErrorMessage]
+  )
 
   useEffect(() => {
     void load()
@@ -122,16 +146,19 @@ export function RagicDashboard() {
     const body = await response.json().catch(() => ({}))
     setTesting(false)
     if (!response.ok) {
-      setError(body.error ?? body.message ?? "Ragic 連線測試失敗")
+      setError(apiErrorMessage(body, "Ragic 連線測試失敗", "Ragic connection test failed"))
       return
     }
-    showToast(body.message ?? "Ragic 連線測試完成", body.reachable ? "success" : "error")
+    showToast(
+      apiErrorMessage(body, "Ragic 連線測試完成", "Ragic connection test complete"),
+      body.reachable ? "success" : "error"
+    )
     await load()
   }
 
   async function sync(scope: "failed" | "range") {
     if (scope === "range" && (!startDate || !endDate)) {
-      setError("請先選擇開始日期與結束日期")
+      setError(t("請先選擇開始日期與結束日期", "Please choose a start date and an end date first"))
       return
     }
     setSyncing(true)
@@ -148,11 +175,15 @@ export function RagicDashboard() {
     const body = await response.json().catch(() => ({}))
     setSyncing(false)
     if (!response.ok) {
-      setError(body.error ?? "Ragic 同步失敗")
+      setError(apiErrorMessage(body, "Ragic 同步失敗", "Ragic sync failed"))
       return
     }
     await load()
-    showToast(`Ragic 已加入 ${body.summary?.queued ?? 0} 筆同步工作佇列`, "success")
+    const queued = body.summary?.queued ?? 0
+    showToast(
+      t(`Ragic 已加入 ${queued} 筆同步工作佇列`, `Queued ${queued} Ragic sync jobs`),
+      "success"
+    )
   }
 
   async function runImmediateSync() {
@@ -162,21 +193,24 @@ export function RagicDashboard() {
       const response = await fetch("/api/admin/ragic/run", { method: "POST" })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
-        setError(body.error ?? "Ragic 立即同步失敗")
+        setError(apiErrorMessage(body, "Ragic 立即同步失敗", "Ragic sync run failed"))
         return
       }
       await load()
       const summary = body.summary ?? { processed: 0, succeeded: 0, failed: 0 }
       if (!summary.processed) {
-        showToast(body.message ?? "目前沒有待同步資料", "info")
+        showToast(apiErrorMessage(body, "目前沒有待同步資料", "Nothing is waiting to sync"), "info")
         return
       }
       showToast(
-        `Ragic 同步完成：成功 ${summary.succeeded} 筆，失敗 ${summary.failed} 筆`,
+        t(
+          `Ragic 同步完成：成功 ${summary.succeeded} 筆，失敗 ${summary.failed} 筆`,
+          `Ragic sync complete: ${summary.succeeded} succeeded, ${summary.failed} failed`
+        ),
         summary.failed > 0 ? "error" : "success"
       )
     } catch {
-      setError("Ragic 立即同步失敗")
+      setError(t("Ragic 立即同步失敗", "Ragic sync run failed"))
     } finally {
       setImmediateSyncing(false)
     }
@@ -188,62 +222,104 @@ export function RagicDashboard() {
     <section className="panel">
       <div className="panel-header">
         <div>
-          <h2>同步狀態</h2>
-          <p>PostgreSQL 是唯一權威資料來源；Ragic 僅作為查詢與報表副本。</p>
+          <h2>{t("同步狀態", "Sync status")}</h2>
+          <p>
+            {t(
+              "PostgreSQL 是唯一權威資料來源；Ragic 僅作為查詢與報表副本。",
+              "PostgreSQL is the only source of truth. Ragic is just a copy for lookups and reports."
+            )}
+          </p>
         </div>
         <span className={`badge ${status?.enabled ? "active" : ""}`}>
-          {status?.enabled ? "Ragic：已啟用" : "Ragic：未啟用"}
+          {status?.enabled
+            ? t("Ragic：已啟用", "Ragic: enabled")
+            : t("Ragic：未啟用", "Ragic: disabled")}
         </span>
       </div>
       {status?.enabled && (!status.configured || !status.workerConfigured) && (
         <div className="status-card error">
-          <strong>設定未完成</strong>
-          <p>請檢查 Railway 的 Ragic API Key、官方主機、表單路徑、Worker Token 與 Field ID。</p>
+          <strong>{t("設定未完成", "Setup incomplete")}</strong>
+          <p>
+            {t(
+              "請檢查 Railway 的 Ragic API Key、官方主機、表單路徑、Worker Token 與 Field ID。",
+              "Check the Ragic API key, official host, form path, worker token and field IDs in Railway."
+            )}
+          </p>
         </div>
       )}
       <div className="stat-grid compact" style={{ marginTop: 16 }}>
         <div className="stat-card">
-          <span>成功</span>
+          <span>{t("成功", "Succeeded")}</span>
           <strong>{counts?.success ?? 0}</strong>
         </div>
         <div className="stat-card">
-          <span>待同步</span>
+          <span>{t("待同步", "Pending")}</span>
           <strong>{counts?.pending ?? 0}</strong>
         </div>
         <div className="stat-card">
-          <span>同步中</span>
+          <span>{t("同步中", "Syncing")}</span>
           <strong>{counts?.syncing ?? 0}</strong>
         </div>
         <div className="stat-card">
-          <span>失敗</span>
+          <span>{t("失敗", "Failed")}</span>
           <strong>{counts?.failed ?? 0}</strong>
         </div>
       </div>
       <p className="text-muted text-sm" style={{ marginTop: 12 }}>
-        最後成功同步：{status?.lastSuccessfulSync ?? "—"}；連線：
-        {status?.reachable ? "正常" : status?.enabled ? "失敗" : "未啟用"}
-        {status?.capacity && `；容量 ${status.capacity.count} / ${status.capacity.limit}`}
+        {t("最後成功同步：", "Last successful sync: ")}
+        {status?.lastSuccessfulSync ?? "—"}
+        {t("；連線：", "; connection: ")}
+        {status?.reachable
+          ? t("正常", "OK")
+          : status?.enabled
+            ? t("失敗", "Failed")
+            : t("未啟用", "Disabled")}
+        {status?.capacity &&
+          t(
+            `；容量 ${status.capacity.count} / ${status.capacity.limit}`,
+            `; capacity ${status.capacity.count} / ${status.capacity.limit}`
+          )}
       </p>
       {status?.capacity?.warning && (
         <div className="status-card warning">
           {status.capacity.atCapacity
-            ? "Ragic 免費版資料已達 1,000 筆上限；新的同步工作會保留在失敗佇列，原始資料仍保留於 PostgreSQL。"
-            : "Ragic 免費版資料即將達到 1,000 筆上限；原始資料仍保留於 PostgreSQL。"}
+            ? t(
+                "Ragic 免費版資料已達 1,000 筆上限；新的同步工作會保留在失敗佇列，原始資料仍保留於 PostgreSQL。",
+                "The Ragic free plan has reached its 1,000-record limit. New sync jobs stay in the failed queue; the original data remains in PostgreSQL."
+              )
+            : t(
+                "Ragic 免費版資料即將達到 1,000 筆上限；原始資料仍保留於 PostgreSQL。",
+                "The Ragic free plan is close to its 1,000-record limit. The original data remains in PostgreSQL."
+              )}
         </div>
       )}
       {status?.capacityError && (
-        <p className="text-muted text-sm">容量查詢：{status.capacityError}</p>
+        <p className="text-muted text-sm">
+          {t("容量查詢：", "Capacity check: ")}
+          {localizeServerMessage(status.capacityError, locale, {
+            zh: status.capacityError,
+            en: status.capacityError
+          })}
+        </p>
       )}
       <div className="status-card info">
-        <strong>待處理工作</strong>
+        <strong>{t("待處理工作", "Pending work")}</strong>
         <p>
           {queueDepth > 0
-            ? `目前有 ${counts?.pending ?? 0} 筆待同步、${counts?.failed ?? 0} 筆失敗工作等待處理；按「立即同步」會立刻處理下一批，不必等待 Railway Worker 排程。`
-            : "目前沒有待同步資料；按「立即同步」會再檢查一次佇列。"}
+            ? t(
+                `目前有 ${counts?.pending ?? 0} 筆待同步、${counts?.failed ?? 0} 筆失敗工作等待處理；按「立即同步」會立刻處理下一批，不必等待 Railway Worker 排程。`,
+                `${counts?.pending ?? 0} pending and ${counts?.failed ?? 0} failed jobs are waiting. Press “Sync now” to process the next batch immediately instead of waiting for the Railway worker schedule.`
+              )
+            : t(
+                "目前沒有待同步資料；按「立即同步」會再檢查一次佇列。",
+                "Nothing is waiting to sync. Press “Sync now” to check the queue again."
+              )}
         </p>
         <p className="text-muted text-sm">
-          「立即同步」立即執行同步佇列；「重新同步失敗資料」與「同步日期範圍」只會建立同步工作，不會直接呼叫
-          Ragic。
+          {t(
+            "「立即同步」立即執行同步佇列；「重新同步失敗資料」與「同步日期範圍」只會建立同步工作，不會直接呼叫 Ragic。",
+            "“Sync now” runs the sync queue immediately. “Resync failed records” and “Sync date range” only create sync jobs and do not call Ragic directly."
+          )}
         </p>
         <div className="toolbar" style={{ marginTop: 12 }}>
           <button
@@ -252,10 +328,10 @@ export function RagicDashboard() {
             disabled={immediateSyncing || !status?.enabled}
             onClick={() => void runImmediateSync()}
           >
-            {immediateSyncing ? "正在同步…" : "立即同步"}
+            {immediateSyncing ? t("正在同步…", "Syncing…") : t("立即同步", "Sync now")}
           </button>
           <button className="btn secondary" type="button" onClick={() => void load(true)}>
-            重新整理
+            {t("重新整理", "Refresh")}
           </button>
         </div>
       </div>
@@ -269,7 +345,7 @@ export function RagicDashboard() {
           disabled={testing}
           onClick={() => void testConnection()}
         >
-          {testing ? "測試中…" : "測試 Ragic 連線"}
+          {testing ? t("測試中…", "Testing…") : t("測試 Ragic 連線", "Test Ragic connection")}
         </button>
         <button
           className="btn secondary"
@@ -277,31 +353,44 @@ export function RagicDashboard() {
           disabled={syncing || !status?.enabled}
           onClick={() => void sync("failed")}
         >
-          {syncing ? "加入中…" : "重新同步失敗資料（加入佇列）"}
+          {syncing
+            ? t("加入中…", "Queuing…")
+            : t("重新同步失敗資料（加入佇列）", "Resync failed records (queue)")}
         </button>
       </div>
       <div className="field" style={{ marginTop: 20 }}>
-        <span className="field-label">同步指定日期範圍（加入佇列，可用於目前學期）</span>
+        <span className="field-label">
+          {t(
+            "同步指定日期範圍（加入佇列，可用於目前學期）",
+            "Sync a date range (queued; useful for the current term)"
+          )}
+        </span>
         <div className="toolbar">
           <input
             type="date"
+            aria-label={t("開始日期", "Start date")}
             value={startDate}
             onChange={(event) => setStartDate(event.target.value)}
           />
-          <span>至</span>
-          <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
+          <span>{t("至", "to")}</span>
+          <input
+            type="date"
+            aria-label={t("結束日期", "End date")}
+            value={endDate}
+            onChange={(event) => setEndDate(event.target.value)}
+          />
           <button
             className="btn secondary"
             type="button"
             disabled={syncing || !status?.enabled}
             onClick={() => void sync("range")}
           >
-            同步日期範圍
+            {t("同步日期範圍", "Sync date range")}
           </button>
         </div>
       </div>
       {error && (
-        <p style={{ color: "#b42318" }} role="alert">
+        <p style={{ color: "var(--color-error-text)" }} role="alert">
           {error}
         </p>
       )}

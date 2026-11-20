@@ -1,8 +1,11 @@
 import { headers } from "next/headers"
 import { notFound, redirect } from "next/navigation"
 import { QRCodeDisplay } from "@/components/admin/QRCodeDisplay"
+import { PreferenceControls } from "@/components/shared/PreferenceControls"
 import { auth } from "@/lib/auth"
 import { checkConnectionAccess } from "@/lib/connection-access"
+import { formatDateTimeForLocale } from "@/lib/i18n"
+import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 import { sessionStatusLabel } from "@/lib/status-label"
 
@@ -22,28 +25,26 @@ export default async function SessionDisplayPage(props: any) {
     include: { course: true }
   })
   if (!session) notFound()
+  const { locale, t } = await getPreferences()
 
   return (
     <main className="display-page">
       <header className="display-header">
         <div>
-          <p className="display-eyebrow">課程點名 QR Code</p>
+          <p className="display-eyebrow">{t("課程點名 QR Code", "Roll-call QR code")}</p>
           <h1>{session.course.name}</h1>
-          <p>
-            {session.officialStartTime.toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" })}{" "}
-            {session.officialStartTime.toLocaleTimeString("zh-TW", {
-              timeZone: "Asia/Taipei",
-              hour12: false
-            })}
-          </p>
+          <p>{formatDateTimeForLocale(session.officialStartTime, locale)}</p>
         </div>
-        <span className={`badge ${session.status}`}>
-          {session.status === "active" && <span className="dot" aria-hidden />}
-          {sessionStatusLabel(session.status)}
-        </span>
+        <div className="display-actions">
+          <PreferenceControls />
+          <span className={`badge ${session.status}`}>
+            {session.status === "active" && <span className="dot" aria-hidden />}
+            {sessionStatusLabel(session.status, locale)}
+          </span>
+        </div>
       </header>
 
-      <section className="display-qr-stage" aria-label="QRCode 展示區">
+      <section className="display-qr-stage" aria-label={t("QRCode 展示區", "QR code display area")}>
         <QRCodeDisplay sessionId={session.id} initialStatus={session.status} />
       </section>
     </main>

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation"
 import { AdminNavigation } from "@/components/shared/AdminNavigation"
 import { auth } from "@/lib/auth"
 import { checkConnectionAccess } from "@/lib/connection-access"
+import { getPreferences } from "@/lib/i18n-server"
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const session = await auth()
@@ -15,7 +16,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const access = await checkConnectionAccess(requestHeaders, "/(admin)")
   if (!access.allowed) redirect("/login?error=connection-blocked")
 
-  const displayName = session.user.name ?? session.user.email ?? "管理員"
+  const { t } = await getPreferences()
+  const displayName = session.user.name ?? session.user.email ?? t("管理員", "Administrator")
 
   return (
     <div className="admin-frame">

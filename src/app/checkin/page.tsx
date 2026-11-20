@@ -4,8 +4,12 @@ import { useSearchParams } from "next/navigation"
 import { getSession, signIn } from "next-auth/react"
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
+import { PreferenceControls } from "@/components/shared/PreferenceControls"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
 import { QRCodeRescanner } from "@/components/student/QRCodeRescanner"
+import { localizeApiError, localizeServerMessage } from "@/lib/api-error-messages"
+import { formatDateTimeForLocale, type Locale, type LocalizedText, localized } from "@/lib/i18n"
 import { attendanceStatusLabel } from "@/lib/status-label"
 import { parseTokenSlot } from "@/lib/token-slot"
 
@@ -30,13 +34,17 @@ function CheckinContent() {
   // 「已過期」，學生一打開頁面就看到誤導性的過期畫面。
   const [remaining, setRemaining] = useState<number | null>(null)
   const [acceptedRemaining, setAcceptedRemaining] = useState<number | null>(null)
+  const { locale, t } = usePreferences()
+  // 結果同時保存中英文，切換語言時畫面會立即跟著更新。
   const [result, setResult] = useState<{
     kind: "info" | "success" | "error"
-    title: string
-    detail: string
+    title: LocalizedText
+    detail: LocalizedText
     // 來自伺服器 ErrorEvent 代碼（見 src/lib/error-codes.ts）；僅於伺服器實際
     // 回應錯誤時才有值，純前端判斷（例如 QR 參數不完整）不會有代碼可對應。
     code?: string
+    // 依伺服器原始中文訊息判斷是否建議重新掃描（避免依賴已翻譯的文字）。
+    suggestsRescan?: boolean
   } | null>(null)
   const [currentEmail, setCurrentEmail] = useState<string | null>(null)
   const [checkinInfo, setCheckinInfo] = useState<CheckinInfo | null>(null)
@@ -48,7 +56,7 @@ function CheckinContent() {
   const expired = remaining !== null && remaining <= 0
   const hasCheckinParams = Boolean(token && sessionId)
   const completedAttendance = checkinInfo?.attendance ?? null
-  const courseName = checkinInfo?.courseName ?? "課程點名"
+  const courseName = checkinInfo?.courseName || t("課程點名", "Roll call")
 
   useEffect(() => {
     const tick = () => {
@@ -81,7 +89,7 @@ function CheckinContent() {
         if (data.attendance) {
           setResult({
             kind: "success",
-            title: "已完成點名",
+            title: { zh: "已完成點名", en: "Check-in complete" },
             detail: buildCompletionDetail(data.attendance.status, data.attendance.attendedAt)
           })
         }
@@ -98,8 +106,11 @@ function CheckinContent() {
     if (!hasCheckinParams) {
       setResult({
         kind: "error",
-        title: "QR Code 資料不完整",
-        detail: "請重新掃描管理員顯示的 QR Code。"
+        title: { zh: "QR Code 資料不完整", en: "Incomplete QR code data" },
+        detail: {
+          zh: "請重新掃描管理員顯示的 QR Code。",
+          en: "Please scan the QR code shown by the administrator again."
+        }
       })
       return
     }
@@ -115,8 +126,11 @@ function CheckinContent() {
       if (response.status === 401) {
         setResult({
           kind: "info",
-          title: "需要登入",
-          detail: "請先使用 Google 帳號登入，再提交點名。",
+          title: { zh: "需要登入", en: "Sign-in required" },
+          detail: {
+            zh: "請先使用 Google 帳號登入，再提交點名。",
+            en: "Please sign in with your Google account before checking in."
+          },
           code: body.code
         })
         login()
@@ -126,19 +140,30 @@ function CheckinContent() {
         response.ok
           ? {
               kind: "success",
-              title: body.message ?? "點名成功",
+              title: {
+                zh: body.message ?? "點名成功",
+                en: localizeServerMessage(body.message, "en", {
+                  zh: "點名成功",
+                  en: "Checked in successfully"
+                })
+              },
               detail: buildCompletionDetail(body.status, body.attendedAt)
             }
           : {
               kind: "error",
-              title: "點名失敗",
-              detail: body.error ?? "請重新掃描 QR Code",
-              code: body.code
+              title: { zh: "點名失敗", en: "Check-in failed" },
+              detail: {
+                zh: localizeApiError(body, "zh-Hant", { zh: "請重新掃描 QR Code", en: "" }),
+                en: localizeApiError(body, "en", { zh: "", en: "Please scan the QR code again" })
+              },
+              code: body.code,
+              suggestsRescan:
+                body.code === "TOKEN_INVALID" || /QR|失效|過期/.test(String(body.error ?? ""))
             }
       )
       if (response.ok) {
         setCheckinInfo((current) => ({
-          courseName: body.courseName ?? current?.courseName ?? "課程點名",
+          courseName: body.courseName ?? current?.courseName ?? "",
           sessionStatus: current?.sessionStatus ?? "active",
           officialStartTime: current?.officialStartTime ?? null,
           attendance: {
@@ -148,7 +173,12 @@ function CheckinContent() {
         }))
       }
     } catch {
-      setResult({ kind: "error", title: "網路異常", detail: "請重新掃描 QR Code" })
+      setResult({
+        kind: "error",
+        title: { zh: "網路異常", en: "Network error" },
+        detail: { zh: "請重新掃描 QR Code", en: "Please scan the QR code again" },
+        suggestsRescan: true
+      })
     } finally {
       setIsSubmitting(false)
     }
@@ -186,11 +216,14 @@ function CheckinContent() {
     (!hasCheckinParams ||
       !slot ||
       (expired && (acceptedRemaining ?? 0) <= 0) ||
-      (result?.kind === "error" && /QR|失效|過期/.test(result.detail)))
+      (result?.kind === "error" && result.suggestsRescan === true))
 
   return (
     <main className="min-h-dvh grid place-items-start sm:place-items-center px-4 py-6 bg-linear-to-b from-primary-50 via-paper to-paper">
       <div className="w-full max-w-md">
+        <div className="flex justify-end mb-3">
+          <PreferenceControls />
+        </div>
         <div className="flex items-center justify-center gap-2 mb-5">
           <span className="inline-grid place-items-center w-9 h-9 rounded-xl bg-linear-to-br from-primary-600 to-primary-300 text-white shadow-card">
             <svg
@@ -209,18 +242,19 @@ function CheckinContent() {
               <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
             </svg>
           </span>
-          <span className="font-semibold text-primary-900">課程點名</span>
+          <span className="font-semibold text-primary-900">{t("課程點名", "Roll Call")}</span>
         </div>
 
         <section className="panel" style={{ marginTop: 0, padding: "22px 22px 24px" }}>
           <div className="mb-5 text-center">
             <p className="text-muted" style={{ margin: 0, fontSize: "0.8125rem" }}>
-              課程
+              {t("課程", "Course")}
             </p>
             <h1 style={{ margin: "2px 0 0", fontSize: "1.35rem" }}>{courseName}</h1>
             {checkinInfo?.officialStartTime && (
               <p className="text-muted" style={{ margin: "4px 0 0", fontSize: "0.875rem" }}>
-                點名時間：{formatDateTime(checkinInfo.officialStartTime)}
+                {t("點名時間：", "Roll call time: ")}
+                {formatDateTimeForLocale(checkinInfo.officialStartTime, locale)}
               </p>
             )}
           </div>
@@ -229,47 +263,75 @@ function CheckinContent() {
           {!hasCheckinParams ? (
             <StatusHeader
               icon="warn"
-              title="QR Code 資料不完整"
-              subtitle="請重新掃描管理員顯示的 QR Code"
+              title={t("QR Code 資料不完整", "Incomplete QR code data")}
+              subtitle={t(
+                "請重新掃描管理員顯示的 QR Code",
+                "Please scan the QR code shown by the administrator again"
+              )}
             />
           ) : result?.kind === "success" ? (
-            <StatusHeader icon="success" title={result.title} subtitle={result.detail} />
+            <StatusHeader
+              icon="success"
+              title={localized(result.title, locale)}
+              subtitle={localized(result.detail, locale)}
+            />
           ) : remaining === null ? (
             // 倒數尚未就緒（SSR／水合中）：先以中性畫面呈現，勿預設「已過期」。
             <StatusHeader
               icon="qr"
-              title="點名資料載入中"
-              subtitle="請稍候；若畫面停在這裡，請重新掃描 QR Code"
+              title={t("點名資料載入中", "Loading check-in details")}
+              subtitle={t(
+                "請稍候；若畫面停在這裡，請重新掃描 QR Code",
+                "Please wait. If this screen does not change, scan the QR code again"
+              )}
             />
           ) : !slot ? (
             // Token 無法解析不是「過期」，是資料無法辨識——可能是掃描不完整。
             <StatusHeader
               icon="warn"
-              title="QR Code 內容無法辨識"
-              subtitle="請重新掃描管理員顯示的最新 QR Code"
+              title={t("QR Code 內容無法辨識", "QR code could not be read")}
+              subtitle={t(
+                "請重新掃描管理員顯示的最新 QR Code",
+                "Please scan the latest QR code shown by the administrator"
+              )}
             />
           ) : expired && (acceptedRemaining ?? 0) <= 0 ? (
             // 真的超出有效期限＋寬限：不預先下結論，點名以伺服器驗證結果為準。
             <StatusHeader
               icon="warn"
-              title="已超出此組 QR Code 的顯示時限"
-              subtitle="請重新掃描最新的 QR Code 送出點名；若無法取得，請向授課老師回報"
+              title={t("已超出此組 QR Code 的顯示時限", "This QR code is past its display window")}
+              subtitle={t(
+                "請重新掃描最新的 QR Code 送出點名；若無法取得，請向授課老師回報",
+                "Scan the latest QR code to check in. If you cannot, let your instructor know"
+              )}
             />
           ) : inGracePeriod ? (
             <StatusHeader
               icon="info"
-              title="QR Code 已更新"
-              subtitle={`仍可在 ${acceptedRemaining} 秒內完成登入點名`}
+              title={t("QR Code 已更新", "QR code refreshed")}
+              subtitle={t(
+                `仍可在 ${acceptedRemaining} 秒內完成登入點名`,
+                `You can still sign in and check in within ${acceptedRemaining} seconds`
+              )}
             />
           ) : (
             <StatusHeader
               icon="qr"
               title={
-                <span>
-                  <span className="tabular">{remaining}</span> 秒後 QR Code 更新
-                </span>
+                locale === "en" ? (
+                  <span>
+                    QR code refreshes in <span className="tabular">{remaining}</span> s
+                  </span>
+                ) : (
+                  <span>
+                    <span className="tabular">{remaining}</span> 秒後 QR Code 更新
+                  </span>
+                )
               }
-              subtitle="若已掃到，請按下方按鈕提交點名"
+              subtitle={t(
+                "若已掃到，請按下方按鈕提交點名",
+                "If you have scanned it, press the button below to check in"
+              )}
             />
           )}
 
@@ -292,10 +354,11 @@ function CheckinContent() {
           {currentEmail && (
             <div className="mt-4 rounded-md bg-primary-50 px-3 py-2 text-sm text-primary-900 grid gap-2">
               <p style={{ margin: 0 }}>
-                目前登入 Google 帳號：<strong>{currentEmail}</strong>
+                {t("目前登入 Google 帳號：", "Signed in with Google account: ")}
+                <strong>{currentEmail}</strong>
               </p>
               <SecureSignOutButton
-                label="登出並更換 Google 帳號"
+                label={t("登出並更換 Google 帳號", "Sign out and switch Google account")}
                 returnTo={`/checkin?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(token)}&validitySeconds=${validitySeconds}&gracePeriodSeconds=${gracePeriodSeconds}`}
                 style={{ minHeight: 36, width: "100%" }}
               />
@@ -309,7 +372,7 @@ function CheckinContent() {
                 style={{ minHeight: 48, fontSize: "1rem", width: "100%" }}
                 type="button"
               >
-                開啟相機重新掃描 QR Code
+                {t("開啟相機重新掃描 QR Code", "Open camera to rescan the QR code")}
               </button>
             )}
             {result?.kind !== "success" && (
@@ -323,10 +386,10 @@ function CheckinContent() {
                 >
                   {isSubmitting ? (
                     <>
-                      <Spinner /> 提交中…
+                      <Spinner /> {t("提交中…", "Submitting…")}
                     </>
                   ) : (
-                    "提交點名"
+                    t("提交點名", "Check in")
                   )}
                 </button>
                 <button
@@ -336,7 +399,7 @@ function CheckinContent() {
                   onClick={login}
                   style={{ minHeight: 44, width: "100%" }}
                 >
-                  使用 Google 登入
+                  {t("使用 Google 登入", "Sign in with Google")}
                 </button>
               </>
             )}
@@ -345,7 +408,7 @@ function CheckinContent() {
                 className="text-muted"
                 style={{ margin: 0, textAlign: "center", fontSize: "0.875rem" }}
               >
-                你可以關閉此分頁。
+                {t("你可以關閉此分頁。", "You can close this tab.")}
               </p>
             )}
           </div>
@@ -353,8 +416,8 @@ function CheckinContent() {
           {/* Result card (non-success cases shown here as a sub-card; success already in header) */}
           {result && result.kind !== "success" && (
             <div className={`status-card ${result.kind}`}>
-              <strong>{result.title}</strong>
-              <p style={{ margin: 0 }}>{result.detail}</p>
+              <strong>{localized(result.title, locale)}</strong>
+              <p style={{ margin: 0 }}>{localized(result.detail, locale)}</p>
               {result.code && <ErrorCodeBadge code={result.code} />}
             </div>
           )}
@@ -365,7 +428,7 @@ function CheckinContent() {
           className="text-muted"
           style={{ marginTop: 16, fontSize: "0.8125rem", textAlign: "center" }}
         >
-          系統將自動記錄你的點名時間
+          {t("系統將自動記錄你的點名時間", "Your check-in time is recorded automatically")}
         </p>
       </div>
     </main>
@@ -382,10 +445,18 @@ function StatusHeader({
   subtitle: React.ReactNode
 }) {
   const cfg = {
-    success: { bg: "bg-success/10", color: "text-[#14532d]", iconColor: "#16A34A" },
-    warn: { bg: "bg-warning/15", color: "text-[#78350f]", iconColor: "#F59E0B" },
-    info: { bg: "bg-info/10", color: "text-[#1e3a8a]", iconColor: "#2563EB" },
-    qr: { bg: "bg-primary-100", color: "text-primary-900", iconColor: "#0D9488" }
+    success: {
+      bg: "bg-success/10",
+      color: "text-(--color-success-text)",
+      iconColor: "var(--color-success)"
+    },
+    warn: {
+      bg: "bg-warning/15",
+      color: "text-(--color-warning-text)",
+      iconColor: "var(--color-warning)"
+    },
+    info: { bg: "bg-info/10", color: "text-(--color-info-text)", iconColor: "var(--color-info)" },
+    qr: { bg: "bg-primary-100", color: "text-primary-900", iconColor: "var(--color-primary)" }
   }[icon]
 
   return (
@@ -400,7 +471,8 @@ function StatusHeader({
             height="22"
             viewBox="0 0 24 24"
             fill="none"
-            stroke={cfg.iconColor}
+            stroke="currentColor"
+            style={{ color: cfg.iconColor }}
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -415,7 +487,8 @@ function StatusHeader({
             height="22"
             viewBox="0 0 24 24"
             fill="none"
-            stroke={cfg.iconColor}
+            stroke="currentColor"
+            style={{ color: cfg.iconColor }}
             strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -432,7 +505,8 @@ function StatusHeader({
             height="22"
             viewBox="0 0 24 24"
             fill="none"
-            stroke={cfg.iconColor}
+            stroke="currentColor"
+            style={{ color: cfg.iconColor }}
             strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -449,7 +523,8 @@ function StatusHeader({
             height="22"
             viewBox="0 0 24 24"
             fill="none"
-            stroke={cfg.iconColor}
+            stroke="currentColor"
+            style={{ color: cfg.iconColor }}
             strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -493,34 +568,29 @@ function Spinner() {
 function buildCompletionDetail(
   status: string | null | undefined,
   attendedAt: string | null | undefined
-) {
-  const parts = [`狀態：${attendanceStatusLabel(status)}`]
-  if (attendedAt) parts.push(`簽到時間：${formatDateTime(attendedAt)}`)
-  return parts.join(" · ")
+): LocalizedText {
+  const build = (locale: Locale) => {
+    const en = locale === "en"
+    const parts = [`${en ? "Status: " : "狀態："}${attendanceStatusLabel(status, locale)}`]
+    const time = formatDateTimeForLocale(attendedAt, locale)
+    if (time) parts.push(`${en ? "Checked in at: " : "簽到時間："}${time}`)
+    return parts.join(" · ")
+  }
+  return { zh: build("zh-Hant"), en: build("en") }
 }
 
-function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat("zh-TW", {
-    timeZone: "Asia/Taipei",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  }).format(new Date(value))
+function CheckinFallback() {
+  const { t } = usePreferences()
+  return (
+    <main className="min-h-dvh grid place-items-center">
+      <p className="text-muted">{t("載入中…", "Loading…")}</p>
+    </main>
+  )
 }
 
 export default function CheckinPage() {
   return (
-    <Suspense
-      fallback={
-        <main className="min-h-dvh grid place-items-center">
-          <p className="text-muted">載入中…</p>
-        </main>
-      }
-    >
+    <Suspense fallback={<CheckinFallback />}>
       <CheckinContent />
     </Suspense>
   )

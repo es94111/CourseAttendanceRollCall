@@ -31,7 +31,9 @@ export interface ErrorLogRow {
   method: string | null
   courseName: string | null
   sessionLabel: string | null
+  sessionLabelEn: string | null
   studentDisplay: string | null
+  studentDisplayEn: string | null
   studentId: string | null
   userEmail: string | null
   ipAddress: string | null
@@ -118,9 +120,15 @@ export async function serializeErrorLogs(logs: ErrorEventLike[]): Promise<ErrorL
       method: log.method,
       courseName: course?.name ?? null,
       sessionLabel: sessionOrder ? `第 ${sessionOrder} 次點名` : null,
+      sessionLabelEn: sessionOrder ? `Roll call #${sessionOrder}` : null,
       studentDisplay: student
         ? student.studentCode
           ? `${student.name}（學號 ${student.studentCode}）`
+          : student.name
+        : null,
+      studentDisplayEn: student
+        ? student.studentCode
+          ? `${student.name} (student ID ${student.studentCode})`
           : student.name
         : null,
       studentId: log.studentId,

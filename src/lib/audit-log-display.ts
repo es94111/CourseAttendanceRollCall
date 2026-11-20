@@ -126,13 +126,23 @@ export async function serializeAuditLogs(logs: AuditLogLike[]) {
       if (sessionId && !record.sessionId) record.sessionId = sessionId
       if (studentId && !record.studentId) record.studentId = studentId
       if (course) record.courseName = course.name
-      if (sessionOrder) record.sessionLabel = `第 ${sessionOrder} 次點名`
+      // 中文欄位維持原格式；英文介面使用對應的 *En 欄位（見 audit-log-format.ts）。
+      if (sessionOrder) {
+        record.sessionLabel = `第 ${sessionOrder} 次點名`
+        record.sessionLabelEn = `roll call #${sessionOrder}`
+      }
       if (student) {
         record.studentDisplay = student.studentCode
           ? `${student.name}（學號 ${student.studentCode}）`
           : student.name
+        record.studentDisplayEn = student.studentCode
+          ? `${student.name} (student ID ${student.studentCode})`
+          : student.name
       }
-      if (user) record.userDisplay = `${user.name || "未命名使用者"}（${user.email}）`
+      if (user) {
+        record.userDisplay = `${user.name || "未命名使用者"}（${user.email}）`
+        record.userDisplayEn = `${user.name || "Unnamed user"} (${user.email})`
+      }
     }
 
     return {
