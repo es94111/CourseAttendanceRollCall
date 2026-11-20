@@ -34,6 +34,21 @@ describe("error code catalog lookups", () => {
     }
   })
 
+  it("every catalog entry has an English label and student hint", () => {
+    for (const [code, meta] of Object.entries(ERROR_CODE_META)) {
+      expect(meta.labelEn, `${code} labelEn`).toMatch(/^[\x20-\x7E]+$/)
+      expect(meta.studentHintEn, `${code} studentHintEn`).toMatch(/^[\x20-\x7E]+$/)
+    }
+  })
+
+  it("returns English labels and hints when requested", () => {
+    expect(errorCodeLabel("SESSION_CLOSED", "en")).toBe("Roll call closed")
+    expect(errorCodeStudentHint("TOKEN_INVALID", "en")).toBe(
+      "The QR code is invalid or has expired"
+    )
+    expect(errorCodeStudentHint("SOME_UNKNOWN_CODE", "en")).toBe("An unexpected error occurred")
+  })
+
   it("returns the catalog label for a known code and the raw code for unknown ones", () => {
     expect(errorCodeLabel("SESSION_CLOSED")).toBe("點名已關閉")
     expect(errorCodeLabel("SOME_UNKNOWN_CODE")).toBe("SOME_UNKNOWN_CODE")

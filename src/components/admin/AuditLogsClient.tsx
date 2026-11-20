@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react"
 import { Dialog } from "@/components/shared/Dialog"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import {
   type AuditLogRow,
   auditChangeEntries,
@@ -10,6 +11,27 @@ import {
   formatAuditDescription,
   formatDateTime
 } from "@/lib/audit-log-format"
+import type { LocalizedText } from "@/lib/i18n"
+import { localized } from "@/lib/i18n"
+
+const EVENT_FILTER_OPTIONS: Array<{ value: string; label: LocalizedText }> = [
+  { value: "session_opened", label: { zh: "開啟點名", en: "Start roll call" } },
+  { value: "session_settings_update", label: { zh: "更新點名設定", en: "Roll-call settings" } },
+  { value: "role_change", label: { zh: "角色變更", en: "Role change" } },
+  { value: "export_attendance", label: { zh: "匯出", en: "Export" } },
+  { value: "connection_access_update", label: { zh: "連線限制", en: "Connection rules" } },
+  { value: "connection_access_block", label: { zh: "封鎖連線", en: "Blocked connection" } },
+  { value: "allowed_email_domains_update", label: { zh: "登入網域", en: "Sign-in domains" } },
+  { value: "manual_attendance_override", label: { zh: "手動補登", en: "Manual attendance" } },
+  { value: "leave_record_add", label: { zh: "請假", en: "Leave" } },
+  { value: "void_session", label: { zh: "作廢", en: "Void" } },
+  { value: "delete_student_data", label: { zh: "刪除個資", en: "Delete personal data" } },
+  { value: "delete_user", label: { zh: "刪除使用者", en: "Delete user" } },
+  { value: "ragic_sync", label: { zh: "Ragic 同步成功", en: "Ragic sync succeeded" } },
+  { value: "ragic_sync_failed", label: { zh: "Ragic 同步失敗", en: "Ragic sync failed" } },
+  { value: "ragic_manual_resync", label: { zh: "手動重新同步 Ragic", en: "Manual Ragic resync" } },
+  { value: "log_retention_cleanup", label: { zh: "到期紀錄清理", en: "Expired log cleanup" } }
+]
 
 export function AuditLogsClient({
   initialLogs,
@@ -18,6 +40,7 @@ export function AuditLogsClient({
   initialLogs: AuditLogRow[]
   initialTotal: number
 }) {
+  const { locale, t, apiErrorMessage } = usePreferences()
   const [logs, setLogs] = useState(initialLogs)
   const [total, setTotal] = useState(initialTotal)
   const [page, setPage] = useState(1)
@@ -40,7 +63,7 @@ export function AuditLogsClient({
     const response = await fetch(`/api/audit-logs?${params.toString()}`)
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
-      setError(body.error ?? "查詢稽核日誌失敗")
+      setError(apiErrorMessage(body, "查詢稽核日誌失敗", "Failed to load audit logs"))
       return
     }
     startTransition(() => {
@@ -59,72 +82,73 @@ export function AuditLogsClient({
   }, [actorEmail])
 
   const maxPage = Math.max(1, Math.ceil(total / pageSize))
-  const selectedChanges = selectedLog ? auditChangeEntries(selectedLog) : []
+  const selectedChanges = selectedLog ? auditChangeEntries(selectedLog, locale) : []
+  const noReason = t("未填寫原因", "No reason given")
 
   return (
     <>
       <section className="panel toolbar">
-        <select value={eventType} onChange={(event) => setEventType(event.target.value)}>
-          <option value="">全部事件</option>
-          <option value="session_opened">開啟點名</option>
-          <option value="session_settings_update">更新點名設定</option>
-          <option value="role_change">角色變更</option>
-          <option value="export_attendance">匯出</option>
-          <option value="connection_access_update">連線限制</option>
-          <option value="connection_access_block">封鎖連線</option>
-          <option value="allowed_email_domains_update">登入網域</option>
-          <option value="manual_attendance_override">手動補登</option>
-          <option value="leave_record_add">請假</option>
-          <option value="void_session">作廢</option>
-          <option value="delete_student_data">刪除個資</option>
-          <option value="delete_user">刪除使用者</option>
-          <option value="ragic_sync">Ragic 同步成功</option>
-          <option value="ragic_sync_failed">Ragic 同步失敗</option>
-          <option value="ragic_manual_resync">手動重新同步 Ragic</option>
-          <option value="log_retention_cleanup">到期紀錄清理</option>
+        <select
+          aria-label={t("事件類型", "Event type")}
+          value={eventType}
+          onChange={(event) => setEventType(event.target.value)}
+        >
+          <option value="">{t("全部事件", "All events")}</option>
+          {EVENT_FILTER_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {localized(option.label, locale)}
+            </option>
+          ))}
         </select>
         <input
-          placeholder="操作者 Email"
+          placeholder={t("操作者 Email", "Actor email")}
+          aria-label={t("操作者 Email", "Actor email")}
           value={actorEmail}
           onChange={(event) => setActorEmail(event.target.value)}
         />
         <input
           type="date"
+          aria-label={t("開始日期", "Start date")}
           value={startDate}
           onChange={(event) => setStartDate(event.target.value)}
         />
-        <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
+        <input
+          type="date"
+          aria-label={t("結束日期", "End date")}
+          value={endDate}
+          onChange={(event) => setEndDate(event.target.value)}
+        />
         <button
           className="btn secondary"
           type="button"
           disabled={isPending}
           onClick={() => load(1)}
         >
-          查詢
+          {t("查詢", "Search")}
         </button>
       </section>
-      {error && <p style={{ color: "#b42318" }}>{error}</p>}
+      {error && <p style={{ color: "var(--color-error-text)" }}>{error}</p>}
       <div className="table-scroll audit-log-table">
         <table>
           <thead>
             <tr>
-              <th>事件</th>
-              <th>操作者</th>
-              <th>摘要</th>
-              <th>原因</th>
-              <th>時間</th>
-              <th>操作</th>
+              <th>{t("事件", "Event")}</th>
+              <th>{t("操作者", "Actor")}</th>
+              <th>{t("摘要", "Summary")}</th>
+              <th>{t("原因", "Reason")}</th>
+              <th>{t("時間", "Time")}</th>
+              <th>{t("操作", "Actions")}</th>
             </tr>
           </thead>
           <tbody>
             {logs.map((log) => (
               <tr key={log.id}>
                 <td>
-                  <span className="badge">{eventLabel(log.eventType)}</span>
+                  <span className="badge">{eventLabel(log.eventType, locale)}</span>
                 </td>
                 <td>{log.actorEmail}</td>
-                <td className="audit-log-summary">{formatAuditDescription(log)}</td>
-                <td>{log.reason ?? "未填寫原因"}</td>
+                <td className="audit-log-summary">{formatAuditDescription(log, locale)}</td>
+                <td>{log.reason ?? noReason}</td>
                 <td>{formatDateTime(log.createdAt)}</td>
                 <td>
                   <button
@@ -132,7 +156,7 @@ export function AuditLogsClient({
                     type="button"
                     onClick={() => setSelectedLog(log)}
                   >
-                    詳情
+                    {t("詳情", "Details")}
                   </button>
                 </td>
               </tr>
@@ -147,10 +171,13 @@ export function AuditLogsClient({
           disabled={page <= 1 || isPending}
           onClick={() => load(page - 1)}
         >
-          上一頁
+          {t("上一頁", "Previous")}
         </button>
         <span>
-          第 {page} / {maxPage} 頁，共 {total} 筆
+          {t(
+            `第 ${page} / ${maxPage} 頁，共 ${total} 筆`,
+            `Page ${page} of ${maxPage}, ${total} records`
+          )}
         </span>
         <button
           className="btn secondary"
@@ -158,37 +185,41 @@ export function AuditLogsClient({
           disabled={page >= maxPage || isPending}
           onClick={() => load(page + 1)}
         >
-          下一頁
+          {t("下一頁", "Next")}
         </button>
       </div>
-      <Dialog title="稽核日誌詳情" open={selectedLog !== null} onClose={() => setSelectedLog(null)}>
+      <Dialog
+        title={t("稽核日誌詳情", "Audit log details")}
+        open={selectedLog !== null}
+        onClose={() => setSelectedLog(null)}
+      >
         {selectedLog && (
           <div className="detail-grid">
             <div className="detail-wide audit-detail-summary">
-              <span>變更摘要</span>
-              <strong>{formatAuditDescription(selectedLog)}</strong>
+              <span>{t("變更摘要", "Summary")}</span>
+              <strong>{formatAuditDescription(selectedLog, locale)}</strong>
             </div>
             <div>
-              <span>事件</span>
-              <strong>{eventLabel(selectedLog.eventType)}</strong>
+              <span>{t("事件", "Event")}</span>
+              <strong>{eventLabel(selectedLog.eventType, locale)}</strong>
             </div>
             <div>
-              <span>操作者</span>
+              <span>{t("操作者", "Actor")}</span>
               <strong>{selectedLog.actorEmail}</strong>
             </div>
             <div>
-              <span>時間</span>
+              <span>{t("時間", "Time")}</span>
               <strong>{formatDateTime(selectedLog.createdAt)}</strong>
             </div>
             <div>
-              <span>原因</span>
-              <strong>{selectedLog.reason ?? "未填寫原因"}</strong>
+              <span>{t("原因", "Reason")}</span>
+              <strong>{selectedLog.reason ?? noReason}</strong>
             </div>
             <div className="detail-wide">
-              <span>對象</span>
+              <span>{t("對象", "Target")}</span>
               <table className="audit-detail-table">
                 <tbody>
-                  {auditTargetEntries(selectedLog).map(([label, value]) => (
+                  {auditTargetEntries(selectedLog, locale).map(([label, value]) => (
                     <tr key={label}>
                       <th>{label}</th>
                       <td className={label.endsWith("ID") ? "audit-identifier" : undefined}>
@@ -201,13 +232,13 @@ export function AuditLogsClient({
             </div>
             {selectedChanges.length > 0 && (
               <div className="detail-wide">
-                <span>變更內容</span>
+                <span>{t("變更內容", "Changes")}</span>
                 <table className="audit-detail-table">
                   <thead>
                     <tr>
-                      <th>欄位</th>
-                      <th>變更前</th>
-                      <th>變更後</th>
+                      <th>{t("欄位", "Field")}</th>
+                      <th>{t("變更前", "Before")}</th>
+                      <th>{t("變更後", "After")}</th>
                     </tr>
                   </thead>
                   <tbody>

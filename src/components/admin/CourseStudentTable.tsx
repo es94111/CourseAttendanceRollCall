@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { DeleteStudentDataButton } from "@/components/admin/DeleteStudentDataButton"
 import { EditStudentButton } from "@/components/admin/EditStudentButton"
 import { RemoveStudentFromCourseButton } from "@/components/admin/RemoveStudentFromCourseButton"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 interface CourseStudentRow {
   id: string
@@ -21,6 +22,7 @@ export function CourseStudentTable({
   students: CourseStudentRow[]
   readonly?: boolean
 }) {
+  const { t } = usePreferences()
   const [query, setQuery] = useState("")
   const [sortKey, setSortKey] = useState<"code" | "name" | "email">("code")
   const rows = useMemo(() => {
@@ -43,31 +45,33 @@ export function CourseStudentTable({
     <div>
       <div className="toolbar">
         <input
-          placeholder="搜尋學號、姓名、Email"
+          placeholder={t("搜尋學號、姓名、Email", "Search student ID, name or email")}
+          aria-label={t("搜尋學生", "Search students")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
         <select
+          aria-label={t("排序", "Sort")}
           value={sortKey}
           onChange={(event) => setSortKey(event.target.value as typeof sortKey)}
         >
-          <option value="code">依學號排序</option>
-          <option value="name">依姓名排序</option>
-          <option value="email">依 Email 排序</option>
+          <option value="code">{t("依學號排序", "Sort by student ID")}</option>
+          <option value="name">{t("依姓名排序", "Sort by name")}</option>
+          <option value="email">{t("依 Email 排序", "Sort by email")}</option>
         </select>
       </div>
       {rows.length === 0 ? (
-        <p className="empty-state">沒有符合條件的學生。</p>
+        <p className="empty-state">{t("沒有符合條件的學生。", "No students match.")}</p>
       ) : (
         <table>
           <thead>
             <tr>
-              <th>學號</th>
-              <th>姓名</th>
+              <th>{t("學號", "Student ID")}</th>
+              <th>{t("姓名", "Name")}</th>
               <th>Google Email</th>
-              <th>資料</th>
-              <th>課程</th>
-              <th>個資</th>
+              <th>{t("資料", "Details")}</th>
+              <th>{t("課程", "Course")}</th>
+              <th>{t("個資", "Personal data")}</th>
             </tr>
           </thead>
           <tbody>

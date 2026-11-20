@@ -1,12 +1,11 @@
 import Link from "next/link"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { formatDateTimeForLocale } from "@/lib/i18n"
+import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 
-function formatTaipeiDateTime(date: Date) {
-  return date.toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false })
-}
-
 export default async function DashboardPage() {
+  const { locale, t } = await getPreferences()
   const [courseCount, activeSessions, activeSessionRows, studentCount, archivedCount] =
     await Promise.all([
       prisma.course.count({ where: { status: "active" } }),
@@ -36,31 +35,43 @@ export default async function DashboardPage() {
     href: string
     accent?: boolean
   }> = [
-    { label: "進行中課程", value: courseCount, href: "/courses" },
-    { label: "進行中點名", value: activeSessions, href: "/courses", accent: true },
-    { label: "註冊學生", value: studentCount, href: "/students" },
-    { label: "已封存課程", value: archivedCount, href: "/courses/archived" }
+    { label: t("進行中課程", "Active courses"), value: courseCount, href: "/courses" },
+    {
+      label: t("進行中點名", "Active roll calls"),
+      value: activeSessions,
+      href: "/courses",
+      accent: true
+    },
+    { label: t("註冊學生", "Registered students"), value: studentCount, href: "/students" },
+    {
+      label: t("已封存課程", "Archived courses"),
+      value: archivedCount,
+      href: "/courses/archived"
+    }
   ]
 
   return (
     <main className="shell">
       <PageHeader
-        eyebrow="日常工作"
-        title={`嗨，今天也準備好點名了`}
-        description="先查看進行中的點名；若要開始新點名，請從對應課程進入。"
+        eyebrow={t("日常工作", "Daily work")}
+        title={t("嗨，今天也準備好點名了", "Hi, ready for today's roll calls")}
+        description={t(
+          "先查看進行中的點名；若要開始新點名，請從對應課程進入。",
+          "Check active roll calls first. To start a new one, open the course it belongs to."
+        )}
       >
         <Link className="btn secondary" href="/students">
-          管理學生
+          {t("管理學生", "Manage students")}
         </Link>
         <Link className="btn" href="/courses">
-          前往課程
+          {t("前往課程", "Go to courses")}
         </Link>
       </PageHeader>
 
       <section className="stat-grid">
         {stats.map((stat) => (
           <Link
-            key={stat.label}
+            key={`${stat.href}-${stat.label}`}
             href={stat.href}
             className="stat-card group"
             style={{
@@ -91,13 +102,13 @@ export default async function DashboardPage() {
       <section className="panel data-panel">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <h2>進行中點名</h2>
+            <h2>{t("進行中點名", "Active roll calls")}</h2>
             <p className="text-muted" style={{ marginTop: -6, marginBottom: 14 }}>
-              目前正在開放 QR Code 的課程
+              {t("目前正在開放 QR Code 的課程", "Courses currently showing a QR code")}
             </p>
           </div>
           <Link className="btn secondary" href="/courses">
-            查看課程
+            {t("查看課程", "View courses")}
           </Link>
         </div>
         {activeSessionRows.length === 0 ? (
@@ -105,10 +116,15 @@ export default async function DashboardPage() {
             <span className="empty-icon" aria-hidden>
               ✓
             </span>
-            <h2>目前沒有進行中的點名</h2>
-            <p>需要開始時，先前往課程並確認點名時間。</p>
+            <h2>{t("目前沒有進行中的點名", "No active roll calls")}</h2>
+            <p>
+              {t(
+                "需要開始時，先前往課程並確認點名時間。",
+                "When you are ready, open a course and confirm the roll-call time."
+              )}
+            </p>
             <Link className="btn" href="/courses">
-              選擇課程
+              {t("選擇課程", "Choose a course")}
             </Link>
           </div>
         ) : (
@@ -116,11 +132,11 @@ export default async function DashboardPage() {
             <table>
               <thead>
                 <tr>
-                  <th>課程</th>
-                  <th>第幾次點名</th>
-                  <th>開放時間</th>
-                  <th>結束時間</th>
-                  <th>操作</th>
+                  <th>{t("課程", "Course")}</th>
+                  <th>{t("第幾次點名", "Roll call #")}</th>
+                  <th>{t("開放時間", "Opened at")}</th>
+                  <th>{t("結束時間", "Closes at")}</th>
+                  <th>{t("操作", "Actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -133,12 +149,16 @@ export default async function DashboardPage() {
                   return (
                     <tr key={session.id}>
                       <td>{session.course.name}</td>
-                      <td>第 {sessionOrder} 次點名</td>
-                      <td>{formatTaipeiDateTime(session.createdAt)}</td>
-                      <td>{closeAt ? formatTaipeiDateTime(closeAt) : "未設定"}</td>
+                      <td>{t(`第 ${sessionOrder} 次點名`, `Roll call #${sessionOrder}`)}</td>
+                      <td>{formatDateTimeForLocale(session.createdAt, locale)}</td>
+                      <td>
+                        {closeAt
+                          ? formatDateTimeForLocale(closeAt, locale)
+                          : t("未設定", "Not set")}
+                      </td>
                       <td>
                         <Link className="btn secondary" href={`/sessions/${session.id}`}>
-                          進入點名
+                          {t("進入點名", "Open roll call")}
                         </Link>
                       </td>
                     </tr>
@@ -151,21 +171,21 @@ export default async function DashboardPage() {
       </section>
 
       <section className="panel">
-        <h2>快速操作</h2>
+        <h2>{t("快速操作", "Quick actions")}</h2>
         <p className="text-muted" style={{ marginBottom: 14 }}>
-          常用功能入口
+          {t("常用功能入口", "Shortcuts to common tasks")}
         </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <QuickLink
             href="/courses"
-            title="新增課程"
-            desc="建立課程並指派老師"
+            title={t("新增課程", "Add a course")}
+            desc={t("建立課程並指派老師", "Create a course and assign teachers")}
             icon={<path d="M12 5v14M5 12h14" />}
           />
           <QuickLink
             href="/students"
-            title="匯入學生"
-            desc="批次新增學生名冊"
+            title={t("匯入學生", "Import students")}
+            desc={t("批次新增學生名冊", "Add students to the roster in bulk")}
             icon={
               <>
                 <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -177,8 +197,8 @@ export default async function DashboardPage() {
           />
           <QuickLink
             href="/audit-logs"
-            title="檢視稽核"
-            desc="追蹤系統操作紀錄"
+            title={t("檢視稽核", "Review audits")}
+            desc={t("追蹤系統操作紀錄", "Track system activity")}
             icon={
               <>
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -212,7 +232,7 @@ function QuickLink({
       style={{ textDecoration: "none" }}
     >
       <span
-        className="inline-grid place-items-center w-9 h-9 rounded-lg bg-white text-primary-700 border border-primary-200 shrink-0"
+        className="inline-grid place-items-center w-9 h-9 rounded-lg bg-(--color-surface) text-primary-700 border border-primary-200 shrink-0"
         aria-hidden
       >
         <svg

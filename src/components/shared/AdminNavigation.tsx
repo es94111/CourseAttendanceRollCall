@@ -2,7 +2,10 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { PreferenceControls } from "@/components/shared/PreferenceControls"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
+import { type Locale, type LocalizedText, localized } from "@/lib/i18n"
 
 type IconName =
   | "home"
@@ -18,39 +21,79 @@ type IconName =
 
 interface NavItem {
   href: string
-  label: string
-  description: string
+  label: LocalizedText
+  description: LocalizedText
   icon: IconName
   relatedPrefixes?: string[]
   excludePrefixes?: string[]
 }
 
 const WORK_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "工作總覽", description: "今天的課程與點名", icon: "home" },
+  {
+    href: "/dashboard",
+    label: { zh: "工作總覽", en: "Overview" },
+    description: { zh: "今天的課程與點名", en: "Today's courses and roll calls" },
+    icon: "home"
+  },
   {
     href: "/courses",
-    label: "課程與點名",
-    description: "課程、QR Code、統計",
+    label: { zh: "課程與點名", en: "Courses & roll call" },
+    description: { zh: "課程、QR Code、統計", en: "Courses, QR codes, statistics" },
     icon: "book",
     relatedPrefixes: ["/sessions", "/statistics"],
     excludePrefixes: ["/courses/archived"]
   },
-  { href: "/students", label: "學生名冊", description: "學生資料與課程歸屬", icon: "students" }
+  {
+    href: "/students",
+    label: { zh: "學生名冊", en: "Student roster" },
+    description: { zh: "學生資料與課程歸屬", en: "Student records and enrollments" },
+    icon: "students"
+  }
 ]
 
 const ADMIN_ITEMS: NavItem[] = [
-  { href: "/users", label: "使用者權限", description: "管理角色與存取權", icon: "users" },
-  { href: "/connection-access", label: "連線限制", description: "國家、IP 與 ASN", icon: "shield" },
+  {
+    href: "/users",
+    label: { zh: "使用者權限", en: "User permissions" },
+    description: { zh: "管理角色與存取權", en: "Manage roles and access" },
+    icon: "users"
+  },
+  {
+    href: "/connection-access",
+    label: { zh: "連線限制", en: "Connection rules" },
+    description: { zh: "國家、IP 與 ASN", en: "Country, IP and ASN" },
+    icon: "shield"
+  },
   {
     href: "/allowed-email-domains",
-    label: "登入網域",
-    description: "Google 帳號範圍",
+    label: { zh: "登入網域", en: "Sign-in domains" },
+    description: { zh: "Google 帳號範圍", en: "Allowed Google accounts" },
     icon: "mail"
   },
-  { href: "/audit-logs", label: "稽核日誌", description: "系統操作紀錄", icon: "history" },
-  { href: "/error-logs", label: "錯誤紀錄", description: "學生與系統錯誤代碼", icon: "alert" },
-  { href: "/ragic", label: "Ragic 同步", description: "出缺席副本與重試", icon: "cloud" },
-  { href: "/courses/archived", label: "封存課程", description: "唯讀歷史課程", icon: "archive" }
+  {
+    href: "/audit-logs",
+    label: { zh: "稽核日誌", en: "Audit logs" },
+    description: { zh: "系統操作紀錄", en: "System activity history" },
+    icon: "history"
+  },
+  {
+    href: "/error-logs",
+    label: { zh: "錯誤紀錄", en: "Error logs" },
+    description: { zh: "學生與系統錯誤代碼", en: "Student and system error codes" },
+    icon: "alert"
+  },
+  {
+    href: "/ragic",
+    label: { zh: "Ragic 同步", en: "Ragic sync" },
+    description: { zh: "出缺席副本與重試", en: "Attendance copies and retries" },
+    icon: "cloud"
+  },
+  {
+    href: "/courses/archived",
+    label: { zh: "封存課程", en: "Archived courses" },
+    description: { zh: "唯讀歷史課程", en: "Read-only past courses" },
+    icon: "archive"
+  }
 ]
 
 export function AdminNavigation({
@@ -61,35 +104,57 @@ export function AdminNavigation({
   email: string | null
 }) {
   const pathname = usePathname()
-  const initial = displayName.trim().slice(0, 1).toUpperCase() || "管"
+  const { locale, t } = usePreferences()
+  const initial = displayName.trim().slice(0, 1).toUpperCase() || t("管", "A")
 
   return (
     <aside className="admin-sidebar">
       <div className="admin-sidebar-inner">
-        <Link href="/dashboard" className="admin-brand" aria-label="課程點名管理後台首頁">
+        <Link
+          href="/dashboard"
+          className="admin-brand"
+          aria-label={t("課程點名管理後台首頁", "Roll call admin home")}
+        >
           <span className="admin-brand-mark" aria-hidden>
             <CheckIcon />
           </span>
           <span>
-            <strong>課程點名</strong>
-            <small>管理後台</small>
+            <strong>{t("課程點名", "Roll Call")}</strong>
+            <small>{t("管理後台", "Admin console")}</small>
           </span>
         </Link>
 
-        <nav className="admin-nav" aria-label="管理員主要導覽">
-          <NavGroup label="日常工作" items={WORK_ITEMS} pathname={pathname} />
-          <NavGroup label="系統管理" items={ADMIN_ITEMS} pathname={pathname} />
+        <nav className="admin-nav" aria-label={t("管理員主要導覽", "Admin main navigation")}>
+          <NavGroup
+            label={t("日常工作", "Daily work")}
+            items={WORK_ITEMS}
+            pathname={pathname}
+            locale={locale}
+          />
+          <NavGroup
+            label={t("系統管理", "System")}
+            items={ADMIN_ITEMS}
+            pathname={pathname}
+            locale={locale}
+          />
         </nav>
 
-        <div className="admin-profile">
-          <span className="admin-avatar" aria-hidden>
-            {initial}
-          </span>
-          <span className="admin-profile-copy">
-            <strong>{displayName}</strong>
-            <small>{email ?? "管理員帳號"}</small>
-          </span>
-          <SecureSignOutButton label="登出" className="admin-signout" style={undefined} />
+        <div className="admin-sidebar-footer">
+          <PreferenceControls variant="sidebar" className="admin-preferences" />
+          <div className="admin-profile">
+            <span className="admin-avatar" aria-hidden>
+              {initial}
+            </span>
+            <span className="admin-profile-copy">
+              <strong>{displayName}</strong>
+              <small>{email ?? t("管理員帳號", "Administrator account")}</small>
+            </span>
+            <SecureSignOutButton
+              label={t("登出", "Sign out")}
+              className="admin-signout"
+              style={undefined}
+            />
+          </div>
         </div>
       </div>
     </aside>
@@ -99,11 +164,13 @@ export function AdminNavigation({
 function NavGroup({
   label,
   items,
-  pathname
+  pathname,
+  locale
 }: {
   label: string
   items: NavItem[]
   pathname: string
+  locale: Locale
 }) {
   return (
     <div className="admin-nav-group">
@@ -127,8 +194,8 @@ function NavGroup({
                 <NavIcon name={item.icon} />
               </span>
               <span>
-                <strong>{item.label}</strong>
-                <small>{item.description}</small>
+                <strong>{localized(item.label, locale)}</strong>
+                <small>{localized(item.description, locale)}</small>
               </span>
             </Link>
           )

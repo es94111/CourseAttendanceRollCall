@@ -1,4 +1,7 @@
+"use client"
+
 import Link from "next/link"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 export function PageHeader({
   title,
@@ -15,13 +18,14 @@ export function PageHeader({
   backLabel?: string
   children?: React.ReactNode
 }) {
+  const { t } = usePreferences()
   return (
     <header className="page-header">
       <div className="page-header-copy">
         {backHref && (
           <Link href={backHref} className="page-back-link">
             <span aria-hidden>←</span>
-            {backLabel ?? "返回"}
+            {backLabel ?? t("返回", "Back")}
           </Link>
         )}
         {eyebrow && <p className="page-eyebrow">{eyebrow}</p>}

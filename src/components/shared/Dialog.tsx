@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 export function Dialog({
   title,
@@ -13,6 +14,7 @@ export function Dialog({
   children: React.ReactNode
   onClose: () => void
 }) {
+  const { t } = usePreferences()
   useEffect(() => {
     if (!open) return
     const handleKey = (event: KeyboardEvent) => {
@@ -43,7 +45,7 @@ export function Dialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label="關閉對話視窗"
+            aria-label={t("關閉對話視窗", "Close dialog")}
             className="inline-grid place-items-center shrink-0 rounded-md text-(--color-text-muted) hover:bg-(--color-bg-muted) hover:text-(--color-text) transition-colors"
             style={{ width: 32, height: 32 }}
           >

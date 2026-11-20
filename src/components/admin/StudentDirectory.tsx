@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react"
 import { DeleteStudentButton } from "@/components/admin/DeleteStudentButton"
 import { EditStudentButton } from "@/components/admin/EditStudentButton"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 interface StudentRow {
   id: string
@@ -13,6 +14,7 @@ interface StudentRow {
 }
 
 export function StudentDirectory({ students }: { students: StudentRow[] }) {
+  const { t } = usePreferences()
   const [query, setQuery] = useState("")
   const [linkedOnly, setLinkedOnly] = useState(false)
   const rows = useMemo(() => {
@@ -35,10 +37,17 @@ export function StudentDirectory({ students }: { students: StudentRow[] }) {
     <section className="panel data-panel">
       <div className="panel-header">
         <div>
-          <h2>全部學生</h2>
-          <p>編輯身分資料，或確認學生所屬課程與帳號綁定狀態。</p>
+          <h2>{t("全部學生", "All students")}</h2>
+          <p>
+            {t(
+              "編輯身分資料，或確認學生所屬課程與帳號綁定狀態。",
+              "Edit identity details, or check each student's courses and account link status."
+            )}
+          </p>
         </div>
-        <span className="count-badge">{students.length} 位學生</span>
+        <span className="count-badge">
+          {t(`${students.length} 位學生`, `${students.length} students`)}
+        </span>
       </div>
       <div className="filter-bar">
         <div className="search-field">
@@ -47,18 +56,21 @@ export function StudentDirectory({ students }: { students: StudentRow[] }) {
             <path d="m20 20-4-4" />
           </svg>
           <label className="sr-only" htmlFor="student-search">
-            搜尋學生
+            {t("搜尋學生", "Search students")}
           </label>
           <input
             id="student-search"
             type="search"
-            placeholder="搜尋學號、姓名、Email 或課程"
+            placeholder={t(
+              "搜尋學號、姓名、Email 或課程",
+              "Search student ID, name, email or course"
+            )}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           {query && (
             <button type="button" className="clear-search" onClick={() => setQuery("")}>
-              清除
+              {t("清除", "Clear")}
             </button>
           )}
         </div>
@@ -68,13 +80,18 @@ export function StudentDirectory({ students }: { students: StudentRow[] }) {
             checked={linkedOnly}
             onChange={(event) => setLinkedOnly(event.target.checked)}
           />
-          <span>只看已綁定帳號</span>
+          <span>{t("只看已綁定帳號", "Linked accounts only")}</span>
         </label>
       </div>
       {rows.length === 0 ? (
         <div className="empty-state compact">
-          <h2>沒有符合條件的學生</h2>
-          <p>請調整搜尋文字或取消綁定篩選。</p>
+          <h2>{t("沒有符合條件的學生", "No students match")}</h2>
+          <p>
+            {t(
+              "請調整搜尋文字或取消綁定篩選。",
+              "Try a different search or turn off the linked-account filter."
+            )}
+          </p>
           <button
             className="btn secondary"
             type="button"
@@ -83,7 +100,7 @@ export function StudentDirectory({ students }: { students: StudentRow[] }) {
               setLinkedOnly(false)
             }}
           >
-            清除篩選
+            {t("清除篩選", "Clear filters")}
           </button>
         </div>
       ) : (
@@ -91,32 +108,36 @@ export function StudentDirectory({ students }: { students: StudentRow[] }) {
           <table>
             <thead>
               <tr>
-                <th>學號</th>
-                <th>姓名</th>
+                <th>{t("學號", "Student ID")}</th>
+                <th>{t("姓名", "Name")}</th>
                 <th>Google Email</th>
-                <th>課程</th>
-                <th>資料</th>
-                <th>操作</th>
+                <th>{t("課程", "Courses")}</th>
+                <th>{t("資料", "Details")}</th>
+                <th>{t("操作", "Actions")}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((student) => (
                 <tr key={student.id}>
-                  <td>{student.studentCode ?? <span className="text-muted">未填寫</span>}</td>
+                  <td>
+                    {student.studentCode ?? (
+                      <span className="text-muted">{t("未填寫", "Not provided")}</span>
+                    )}
+                  </td>
                   <td>
                     <strong>{student.name}</strong>
                   </td>
                   <td>
                     {student.googleEmail ? (
-                      <span className="badge success">已綁定</span>
+                      <span className="badge success">{t("已綁定", "Linked")}</span>
                     ) : (
-                      <span className="badge muted">待綁定</span>
+                      <span className="badge muted">{t("待綁定", "Not linked")}</span>
                     )}
                     {student.googleEmail && (
                       <span className="table-secondary email-value">{student.googleEmail}</span>
                     )}
                   </td>
-                  <td>{student.courses.map((course) => course.name).join("、") || "-"}</td>
+                  <td>{student.courses.map((course) => course.name).join(t("、", ", ")) || "-"}</td>
                   <td>
                     <EditStudentButton student={student} />
                   </td>

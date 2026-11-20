@@ -5,11 +5,14 @@ import { QRCodeDisplay } from "@/components/admin/QRCodeDisplay"
 import { RagicSessionPanel } from "@/components/admin/RagicSessionPanel"
 import { SessionControls } from "@/components/admin/SessionControls"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { formatDateTimeForLocale } from "@/lib/i18n"
+import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
-import { isCheckedInAttendanceStatus } from "@/lib/status-label"
+import { isCheckedInAttendanceStatus, sessionStatusLabel } from "@/lib/status-label"
 
 export default async function SessionPage(props: any) {
   const params = await props.params
+  const { locale, t } = await getPreferences()
   const session = await prisma.attendanceSession.findUnique({
     where: { id: params.id },
     include: {
@@ -34,7 +37,7 @@ export default async function SessionPage(props: any) {
     studentId: record.studentId,
     status: record.status,
     attendedAt: isCheckedInAttendanceStatus(record.status)
-      ? (record.attendedAt?.toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) ?? null)
+      ? (record.attendedAt?.toISOString() ?? null)
       : null,
     ipAddress: record.ipAddress,
     ipCountry: record.ipCountry,
@@ -50,27 +53,24 @@ export default async function SessionPage(props: any) {
   return (
     <main className="shell">
       <PageHeader
-        eyebrow="即時點名"
-        title={`${session.course.name} · 第 ${sessionOrder} 次`}
-        description={`官方開始時間 ${session.officialStartTime.toLocaleString("zh-TW", {
-          timeZone: "Asia/Taipei",
-          hour12: false
-        })}`}
+        eyebrow={t("即時點名", "Live roll call")}
+        title={t(
+          `${session.course.name} · 第 ${sessionOrder} 次`,
+          `${session.course.name} · Roll call #${sessionOrder}`
+        )}
+        description={t(
+          `官方開始時間 ${formatDateTimeForLocale(session.officialStartTime, locale)}`,
+          `Official start time ${formatDateTimeForLocale(session.officialStartTime, locale)}`
+        )}
         backHref={`/courses/${session.courseId}`}
-        backLabel="返回課程"
+        backLabel={t("返回課程", "Back to course")}
       >
         <span className={`badge ${session.status}`}>
           {session.status === "active" && <span className="dot" aria-hidden />}
-          {session.status === "active"
-            ? "進行中"
-            : session.status === "closed"
-              ? "已關閉"
-              : session.status === "voided"
-                ? "已作廢"
-                : session.status}
+          {sessionStatusLabel(session.status, locale)}
         </span>
         <Link className="btn secondary" href={`/sessions/${session.id}/display`} target="_blank">
-          開啟投影模式 ↗
+          {t("開啟投影模式 ↗", "Open projector view ↗")}
         </Link>
       </PageHeader>
 
@@ -89,10 +89,17 @@ export default async function SessionPage(props: any) {
       <section className="panel data-panel">
         <div className="panel-header">
           <div>
-            <h2>學生點名記錄</h2>
-            <p>資料會即時更新；需要補登、請假或修正狀態時，請從每列右側操作。</p>
+            <h2>{t("學生點名記錄", "Student attendance")}</h2>
+            <p>
+              {t(
+                "資料會即時更新；需要補登、請假或修正狀態時，請從每列右側操作。",
+                "Data updates live. Use the actions on the right of each row to add a record, add leave or correct a status."
+              )}
+            </p>
           </div>
-          <span className="count-badge">{students.length} 位學生</span>
+          <span className="count-badge">
+            {t(`${students.length} 位學生`, `${students.length} students`)}
+          </span>
         </div>
         <AttendanceTable
           sessionId={session.id}

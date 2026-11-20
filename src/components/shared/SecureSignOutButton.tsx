@@ -1,9 +1,10 @@
 "use client"
 
 import { useState } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 export function SecureSignOutButton({
-  label = "安全登出",
+  label,
   className = "btn secondary",
   returnTo = "/login",
   style
@@ -14,6 +15,7 @@ export function SecureSignOutButton({
   style?: React.CSSProperties
 }) {
   const [isSigningOut, setIsSigningOut] = useState(false)
+  const { t } = usePreferences()
 
   async function secureSignOut() {
     setIsSigningOut(true)
@@ -36,7 +38,7 @@ export function SecureSignOutButton({
       onClick={secureSignOut}
       style={style}
     >
-      {isSigningOut ? "登出中" : label}
+      {isSigningOut ? t("登出中", "Signing out") : (label ?? t("安全登出", "Secure sign-out"))}
     </button>
   )
 }

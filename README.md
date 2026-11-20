@@ -2,7 +2,7 @@
 
 以 Next.js（App Router）打造的全端課程點名系統。管理員可建立課程、匯入學生名單、開啟動態 QR Code 點名 Session；學生使用 Google 帳號掃描 QR Code 完成點名。系統自動統計出席率，並支援含 PII 警告的 CSV 匯出與雙軌稽核日誌。
 
-> **目前版本**：0.12.2（開發中）
+> **目前版本**：0.13.0（開發中）
 > **版本歷程**：[changelog.json](./changelog.json)
 > **功能規格**：[specs/001-course-attendance-rollcall/spec.md](./specs/001-course-attendance-rollcall/spec.md)
 > **實作計畫**：[specs/001-course-attendance-rollcall/plan.md](./specs/001-course-attendance-rollcall/plan.md)
@@ -17,6 +17,7 @@
 - **出席統計與 CSV 匯出**：自動計算出席率，含 PII 警告與稽核日誌的 CSV 匯出（單次上限 30,000 筆）。
 - **稽核日誌**：所有敏感操作同時寫入資料庫與結構化 JSON 檔案，並提供後台查詢頁。
 - **錯誤紀錄**：學生點名與登入過程中發生的錯誤皆以穩定代碼記錄原因、嚴重程度與相關情境（課程、場次、學生、連線位置），管理後台提供專屬查詢頁；學生畫面上的錯誤訊息旁也會顯示同一組代碼，方便回報問題。
+- **介面偏好**：支援淺色、深色與跟隨系統三種主題，以及繁體中文／英文介面切換；首次使用依瀏覽器語言決定，選擇以 Cookie（`ui-theme`、`ui-locale`）保存在瀏覽器，登入前後與登出後皆有效。匯出檔、Ragic 欄位與已儲存的紀錄內容維持中文原樣。
 
 ## 技術堆疊
 
@@ -113,7 +114,7 @@ src/
 │   ├── login/          # 共用登入頁
 │   └── layout.tsx
 ├── components/         # 管理員／學生／共用 UI 元件
-├── lib/                # auth、prisma、qrcode、hmac、csv、logger、audit、error-codes、error-events、attendance-stats 等核心邏輯
+├── lib/                # auth、prisma、qrcode、hmac、csv、logger、audit、error-codes、error-events、attendance-stats、i18n（語系與主題偏好）等核心邏輯
 └── types/
 prisma/
 ├── schema.prisma

@@ -4,19 +4,29 @@ import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useState, useTransition } from "react"
 
 import { Dialog } from "@/components/shared/Dialog"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { useToast } from "@/components/shared/ToastProvider"
+import { formatDateTimeForLocale, type LocalizedText, localized } from "@/lib/i18n"
 import { formatIpLocation } from "@/lib/ip-format"
-import { isCheckedInAttendanceStatus } from "@/lib/status-label"
+import { attendanceStatusLabel, isCheckedInAttendanceStatus } from "@/lib/status-label"
 
-const leaveReasonOptions = ["病假", "事假", "公假", "喪假", "家庭因素", "交通延誤"]
-const overrideReasonOptions = [
-  "學生補簽",
-  "點名誤判",
-  "教師確認出席",
-  "學生請假補登",
-  "操作錯誤修正",
-  "特殊情況調整"
+const leaveReasonOptions: LocalizedText[] = [
+  { zh: "病假", en: "Sick leave" },
+  { zh: "事假", en: "Personal leave" },
+  { zh: "公假", en: "Official leave" },
+  { zh: "喪假", en: "Bereavement leave" },
+  { zh: "家庭因素", en: "Family reasons" },
+  { zh: "交通延誤", en: "Transport delay" }
 ]
+const overrideReasonOptions: LocalizedText[] = [
+  { zh: "學生補簽", en: "Late sign-in by student" },
+  { zh: "點名誤判", en: "Roll-call misjudgment" },
+  { zh: "教師確認出席", en: "Attendance confirmed by teacher" },
+  { zh: "學生請假補登", en: "Leave added afterwards" },
+  { zh: "操作錯誤修正", en: "Correcting an operator error" },
+  { zh: "特殊情況調整", en: "Special-case adjustment" }
+]
+const ATTENDANCE_STATUSES = ["on_time", "late", "leave", "absent"] as const
 
 interface StudentRow {
   id: string
@@ -47,6 +57,7 @@ export function AttendanceTable({
   isSessionActive: boolean
 }) {
   const router = useRouter()
+  const { locale, t, apiErrorMessage } = usePreferences()
   const { showToast } = useToast()
   const [error, setError] = useState("")
   const [rows, setRows] = useState(records)
@@ -78,7 +89,7 @@ export function AttendanceTable({
         status: record.status,
         attendedAt:
           isCheckedInAttendanceStatus(record.status) && record.attendedAt
-            ? new Date(record.attendedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })
+            ? record.attendedAt
             : null,
         ipAddress: record.ipAddress,
         ipCountry: record.ipCountry,
@@ -131,13 +142,13 @@ export function AttendanceTable({
     )
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
-      setError(body.error ?? "出席狀態更新失敗")
+      setError(apiErrorMessage(body, "出席狀態更新失敗", "Failed to update attendance"))
       return
     }
     setOverrideTarget(null)
     setReason("")
     await refreshRecords()
-    showToast("出席狀態已更新", "success")
+    showToast(t("出席狀態已更新", "Attendance updated"), "success")
     startTransition(() => router.refresh())
   }
 
@@ -153,30 +164,30 @@ export function AttendanceTable({
     })
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
-      setError(body.error ?? "新增請假失敗")
+      setError(apiErrorMessage(body, "新增請假失敗", "Failed to add the leave record"))
       return
     }
     setLeaveTarget(null)
     setReason("")
     await refreshRecords()
-    showToast("請假記錄已新增", "success")
+    showToast(t("請假記錄已新增", "Leave record added"), "success")
     startTransition(() => router.refresh())
   }
 
   return (
     <div>
-      {error && <p style={{ color: "#b42318" }}>{error}</p>}
+      {error && <p style={{ color: "var(--color-error-text)" }}>{error}</p>}
       <table>
         <thead>
           <tr>
-            <th>學號</th>
-            <th>學生</th>
-            <th>狀態</th>
-            <th>時間</th>
+            <th>{t("學號", "Student ID")}</th>
+            <th>{t("學生", "Student")}</th>
+            <th>{t("狀態", "Status")}</th>
+            <th>{t("時間", "Time")}</th>
             <th>IP</th>
-            <th>IP 國家</th>
-            <th>裝置</th>
-            <th>操作</th>
+            <th>{t("IP 國家", "IP country")}</th>
+            <th>{t("裝置", "Device")}</th>
+            <th>{t("操作", "Actions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -188,17 +199,10 @@ export function AttendanceTable({
                 <td>{student.name}</td>
                 <td>
                   <span className={`badge ${record?.status ?? "absent"}`}>
-                    {(() => {
-                      const status = record?.status ?? "absent"
-                      if (status === "on_time") return "準時"
-                      if (status === "late") return "遲到"
-                      if (status === "leave") return "請假"
-                      if (status === "absent") return "缺席"
-                      return status
-                    })()}
+                    {attendanceStatusLabel(record?.status ?? "absent", locale)}
                   </span>
                 </td>
-                <td>{record?.attendedAt ?? "-"}</td>
+                <td>{formatDateTimeForLocale(record?.attendedAt, locale) ?? "-"}</td>
                 <td>{record?.ipAddress ?? "-"}</td>
                 <td>{formatIpLocation(record?.ipCountry, record?.ipCountryName) || "-"}</td>
                 <td>{record?.userAgent ?? "-"}</td>
@@ -212,10 +216,11 @@ export function AttendanceTable({
                         setOverrideTarget({ student, status: event.target.value })
                       }}
                     >
-                      <option value="on_time">準時</option>
-                      <option value="late">遲到</option>
-                      <option value="leave">請假</option>
-                      <option value="absent">缺席</option>
+                      {ATTENDANCE_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                          {attendanceStatusLabel(status, locale)}
+                        </option>
+                      ))}
                     </select>
                     <button
                       className="btn secondary"
@@ -226,7 +231,7 @@ export function AttendanceTable({
                         setLeaveTarget(student)
                       }}
                     >
-                      新增請假
+                      {t("新增請假", "Add leave")}
                     </button>
                   </div>
                 </td>
@@ -236,34 +241,41 @@ export function AttendanceTable({
         </tbody>
       </table>
       <Dialog
-        title="覆寫出席狀態"
+        title={t("覆寫出席狀態", "Override attendance")}
         open={overrideTarget !== null}
         onClose={() => setOverrideTarget(null)}
       >
         <p>
-          將 {overrideTarget?.student.name} 改為 {overrideTarget?.status}
-          。請留下原因，方便稽核追蹤。
+          {t(
+            `將 ${overrideTarget?.student.name ?? ""} 改為「${attendanceStatusLabel(overrideTarget?.status, locale)}」。請留下原因，方便稽核追蹤。`,
+            `Change ${overrideTarget?.student.name ?? ""} to “${attendanceStatusLabel(overrideTarget?.status, locale)}”. Please leave a reason for the audit trail.`
+          )}
         </p>
         <div className="toolbar" style={{ marginBottom: 12 }}>
           {overrideReasonOptions.map((option) => (
             <button
-              key={option}
+              key={option.zh}
               className="btn secondary"
               type="button"
               disabled={isPending}
-              onClick={() => setReason(option)}
+              onClick={() => setReason(localized(option, locale))}
             >
-              {option}
+              {localized(option, locale)}
             </button>
           ))}
         </div>
         <div className="field">
-          <label htmlFor="override-reason">原因，可自行修改或補充</label>
+          <label htmlFor="override-reason">
+            {t("原因，可自行修改或補充", "Reason (you can edit or add details)")}
+          </label>
           <textarea
             id="override-reason"
             rows={4}
             value={reason}
-            placeholder="選擇上方常用原因，或直接輸入自訂原因"
+            placeholder={t(
+              "選擇上方常用原因，或直接輸入自訂原因",
+              "Pick a common reason above or type your own"
+            )}
             onChange={(event) => setReason(event.target.value)}
           />
         </div>
@@ -274,7 +286,7 @@ export function AttendanceTable({
             disabled={isPending}
             onClick={() => setOverrideTarget(null)}
           >
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button
             className="btn"
@@ -282,32 +294,46 @@ export function AttendanceTable({
             disabled={isPending || !reason.trim()}
             onClick={override}
           >
-            確認更新
+            {t("確認更新", "Update")}
           </button>
         </div>
       </Dialog>
-      <Dialog title="新增請假記錄" open={leaveTarget !== null} onClose={() => setLeaveTarget(null)}>
-        <p>為 {leaveTarget?.name} 新增請假記錄。</p>
+      <Dialog
+        title={t("新增請假記錄", "Add leave record")}
+        open={leaveTarget !== null}
+        onClose={() => setLeaveTarget(null)}
+      >
+        <p>
+          {t(
+            `為 ${leaveTarget?.name ?? ""} 新增請假記錄。`,
+            `Add a leave record for ${leaveTarget?.name ?? ""}.`
+          )}
+        </p>
         <div className="toolbar" style={{ marginBottom: 12 }}>
           {leaveReasonOptions.map((option) => (
             <button
-              key={option}
+              key={option.zh}
               className="btn secondary"
               type="button"
               disabled={isPending}
-              onClick={() => setReason(option)}
+              onClick={() => setReason(localized(option, locale))}
             >
-              {option}
+              {localized(option, locale)}
             </button>
           ))}
         </div>
         <div className="field">
-          <label htmlFor="leave-reason">請假原因，可自行修改或補充</label>
+          <label htmlFor="leave-reason">
+            {t("請假原因，可自行修改或補充", "Leave reason (you can edit or add details)")}
+          </label>
           <textarea
             id="leave-reason"
             rows={4}
             value={reason}
-            placeholder="選擇上方常用原因，或直接輸入自訂原因"
+            placeholder={t(
+              "選擇上方常用原因，或直接輸入自訂原因",
+              "Pick a common reason above or type your own"
+            )}
             onChange={(event) => setReason(event.target.value)}
           />
         </div>
@@ -318,7 +344,7 @@ export function AttendanceTable({
             disabled={isPending}
             onClick={() => setLeaveTarget(null)}
           >
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button
             className="btn"
@@ -326,7 +352,7 @@ export function AttendanceTable({
             disabled={isPending || !reason.trim()}
             onClick={addLeave}
           >
-            新增
+            {t("新增", "Add")}
           </button>
         </div>
       </Dialog>

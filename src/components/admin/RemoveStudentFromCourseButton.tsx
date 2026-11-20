@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation"
 import { useState, useTransition } from "react"
 import { Dialog } from "@/components/shared/Dialog"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 export function RemoveStudentFromCourseButton({
   courseId,
@@ -12,6 +13,7 @@ export function RemoveStudentFromCourseButton({
   studentId: string
 }) {
   const router = useRouter()
+  const { t, apiErrorMessage } = usePreferences()
   const [error, setError] = useState("")
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -23,7 +25,7 @@ export function RemoveStudentFromCourseButton({
     })
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
-      setError(body.error ?? "移除學生失敗")
+      setError(apiErrorMessage(body, "移除學生失敗", "Failed to remove the student"))
       return
     }
     setConfirmOpen(false)
@@ -38,11 +40,20 @@ export function RemoveStudentFromCourseButton({
         disabled={isPending}
         onClick={() => setConfirmOpen(true)}
       >
-        {isPending ? "移除中" : "移出課程"}
+        {isPending ? t("移除中", "Removing") : t("移出課程", "Remove from course")}
       </button>
-      {error && <span style={{ color: "#b42318", marginLeft: 8 }}>{error}</span>}
-      <Dialog title="移出課程" open={confirmOpen} onClose={() => setConfirmOpen(false)}>
-        <p>確定要將此學生從課程移除？既有點名紀錄會保留。</p>
+      {error && <span style={{ color: "var(--color-error-text)", marginLeft: 8 }}>{error}</span>}
+      <Dialog
+        title={t("移出課程", "Remove from course")}
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+      >
+        <p>
+          {t(
+            "確定要將此學生從課程移除？既有點名紀錄會保留。",
+            "Remove this student from the course? Existing attendance records are kept."
+          )}
+        </p>
         <div className="toolbar dialog-actions">
           <button
             className="btn secondary"
@@ -50,10 +61,10 @@ export function RemoveStudentFromCourseButton({
             disabled={isPending}
             onClick={() => setConfirmOpen(false)}
           >
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button className="btn" type="button" disabled={isPending} onClick={onClick}>
-            確認移除
+            {t("確認移除", "Remove")}
           </button>
         </div>
       </Dialog>

@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { attendanceStatusLabel } from "@/lib/status-label"
 
 interface DetailRow {
@@ -22,6 +23,7 @@ interface AttendanceSummaryRow {
 }
 
 export function MyAttendanceTable({ rows }: { rows: AttendanceSummaryRow[] }) {
+  const { locale, t } = usePreferences()
   const [courseQuery, setCourseQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState("all")
   const [expanded, setExpanded] = useState<string | null>(rows[0]?.courseId ?? null)
@@ -48,32 +50,34 @@ export function MyAttendanceTable({ rows }: { rows: AttendanceSummaryRow[] }) {
             <path d="m20 20-4-4" />
           </svg>
           <label className="sr-only" htmlFor="attendance-course-search">
-            搜尋課程
+            {t("搜尋課程", "Search courses")}
           </label>
           <input
             id="attendance-course-search"
             type="search"
-            placeholder="搜尋課程"
+            placeholder={t("搜尋課程", "Search courses")}
             value={courseQuery}
             onChange={(event) => setCourseQuery(event.target.value)}
           />
         </div>
         <div className="filter-select">
-          <label htmlFor="attendance-status-filter">顯示</label>
+          <label htmlFor="attendance-status-filter">{t("顯示", "Show")}</label>
           <select
             id="attendance-status-filter"
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
           >
-            <option value="all">全部課程</option>
-            <option value="low">出席率低於 80%</option>
-            <option value="absent">有缺席</option>
-            <option value="late">有遲到</option>
+            <option value="all">{t("全部課程", "All courses")}</option>
+            <option value="low">{t("出席率低於 80%", "Attendance below 80%")}</option>
+            <option value="absent">{t("有缺席", "With absences")}</option>
+            <option value="late">{t("有遲到", "With late arrivals")}</option>
           </select>
         </div>
       </section>
       {filteredRows.length === 0 ? (
-        <div className="empty-state">沒有符合條件的出席記錄</div>
+        <div className="empty-state">
+          {t("沒有符合條件的出席記錄", "No attendance records match these filters")}
+        </div>
       ) : (
         <div className="attendance-cards">
           {filteredRows.map((row) => (
@@ -81,11 +85,16 @@ export function MyAttendanceTable({ rows }: { rows: AttendanceSummaryRow[] }) {
               <div className="attendance-card-header">
                 <div>
                   <h2>{row.courseName}</h2>
-                  <p className="text-muted">共 {row.details.length} 次點名紀錄</p>
+                  <p className="text-muted">
+                    {t(
+                      `共 ${row.details.length} 次點名紀錄`,
+                      `${row.details.length} roll-call records`
+                    )}
+                  </p>
                 </div>
                 <div className={`attendance-rate ${row.attendanceRate < 80 ? "warning" : ""}`}>
                   <strong>{row.attendanceRate}%</strong>
-                  <span>出席率</span>
+                  <span>{t("出席率", "Attendance")}</span>
                 </div>
                 <button
                   className="btn secondary"
@@ -93,24 +102,26 @@ export function MyAttendanceTable({ rows }: { rows: AttendanceSummaryRow[] }) {
                   aria-expanded={expanded === row.courseId}
                   onClick={() => setExpanded(expanded === row.courseId ? null : row.courseId)}
                 >
-                  {expanded === row.courseId ? "收合明細" : "查看明細"}
+                  {expanded === row.courseId
+                    ? t("收合明細", "Hide details")
+                    : t("查看明細", "Show details")}
                 </button>
               </div>
               <div className="stat-grid compact">
                 <div className="stat-card">
-                  <span>準時</span>
+                  <span>{attendanceStatusLabel("on_time", locale)}</span>
                   <strong>{row.onTimeCount}</strong>
                 </div>
                 <div className="stat-card">
-                  <span>遲到</span>
+                  <span>{attendanceStatusLabel("late", locale)}</span>
                   <strong>{row.lateCount}</strong>
                 </div>
                 <div className="stat-card">
-                  <span>請假</span>
+                  <span>{attendanceStatusLabel("leave", locale)}</span>
                   <strong>{row.leaveCount}</strong>
                 </div>
                 <div className="stat-card">
-                  <span>缺席</span>
+                  <span>{attendanceStatusLabel("absent", locale)}</span>
                   <strong>{row.absentCount}</strong>
                 </div>
               </div>
@@ -119,9 +130,9 @@ export function MyAttendanceTable({ rows }: { rows: AttendanceSummaryRow[] }) {
                   <table>
                     <thead>
                       <tr>
-                        <th>課次時間</th>
-                        <th>狀態</th>
-                        <th>點名時間</th>
+                        <th>{t("課次時間", "Session time")}</th>
+                        <th>{t("狀態", "Status")}</th>
+                        <th>{t("點名時間", "Check-in time")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -130,7 +141,7 @@ export function MyAttendanceTable({ rows }: { rows: AttendanceSummaryRow[] }) {
                           <td>{detail.date}</td>
                           <td>
                             <span className={`badge ${detail.status}`}>
-                              {attendanceStatusLabel(detail.status)}
+                              {attendanceStatusLabel(detail.status, locale)}
                             </span>
                           </td>
                           <td>{detail.attendedAt ?? "-"}</td>

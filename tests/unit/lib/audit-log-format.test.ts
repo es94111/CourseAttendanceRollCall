@@ -138,4 +138,56 @@ describe("audit log formatting", () => {
       }
     ])
   })
+
+  it("describes and labels audit logs in English when requested", () => {
+    const log = manualLog({
+      target: {
+        attendanceRecordId: "record-1",
+        courseName: "資料結構",
+        sessionLabel: "第 3 次點名",
+        sessionLabelEn: "roll call #3",
+        studentDisplay: "王小明（學號 112000001）",
+        studentDisplayEn: "王小明 (student ID 112000001)"
+      }
+    })
+    expect(formatAuditDescription(log, "en")).toBe(
+      "Added roll call #3 of “資料結構” for 王小明 (student ID 112000001) with status “Leave”"
+    )
+    expect(auditTargetEntries(log, "en")).toEqual([
+      ["Course", "資料結構"],
+      ["Roll call", "roll call #3"],
+      ["Student", "王小明 (student ID 112000001)"],
+      ["Attendance record ID", "record-1"]
+    ])
+    expect(auditChangeEntries(log, "en")).toEqual([
+      { key: "status", label: "Attendance status", oldValue: "No record yet", newValue: "Leave" },
+      {
+        key: "attendedAt",
+        label: "Check-in time",
+        oldValue: "—",
+        newValue: "2026/07/29 20:17:37"
+      },
+      {
+        key: "isManual",
+        label: "Record type",
+        oldValue: "—",
+        newValue: "Manual entry / adjustment"
+      }
+    ])
+  })
+
+  it("translates the legacy “all time” export range in English", () => {
+    const log: AuditLogRow = {
+      id: "audit-export",
+      eventType: "export_attendance",
+      actorEmail: "admin@example.edu",
+      target: { courseName: "資料結構", startDate: "全部時間", endDate: "全部時間", total: 12 },
+      reason: null,
+      createdAt: "2026-08-29T10:00:00+08:00"
+    }
+    expect(formatAuditDescription(log, "en")).toBe(
+      "Exported attendance for “資料結構” for all time, 12 records"
+    )
+    expect(formatAuditDescription(log)).toBe("匯出課程「資料結構」全部時間 的點名資料，共 12 筆")
+  })
 })

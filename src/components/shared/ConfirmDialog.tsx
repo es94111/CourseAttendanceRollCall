@@ -2,12 +2,13 @@
 
 import { useState } from "react"
 import { Dialog } from "@/components/shared/Dialog"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 export function ConfirmDialog({
   title,
   message,
   onConfirm,
-  confirmText = "確認"
+  confirmText
 }: {
   title: string
   message: string
@@ -15,16 +16,18 @@ export function ConfirmDialog({
   confirmText?: string
 }) {
   const [open, setOpen] = useState(false)
+  const { t } = usePreferences()
+  const confirmLabel = confirmText ?? t("確認", "Confirm")
   return (
     <>
       <button className="btn secondary" type="button" onClick={() => setOpen(true)}>
-        {confirmText}
+        {confirmLabel}
       </button>
       <Dialog title={title} open={open} onClose={() => setOpen(false)}>
         <p>{message}</p>
         <div className="toolbar dialog-actions">
           <button className="btn secondary" type="button" onClick={() => setOpen(false)}>
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button
             className="btn"
@@ -34,7 +37,7 @@ export function ConfirmDialog({
               onConfirm()
             }}
           >
-            {confirmText}
+            {confirmLabel}
           </button>
         </div>
       </Dialog>

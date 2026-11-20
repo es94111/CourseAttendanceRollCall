@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useState, useTransition } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 function todayDateTime(time: string) {
   const now = new Date()
@@ -63,6 +64,7 @@ export function OpenSessionForm({
   activeSessionId?: string
 }) {
   const router = useRouter()
+  const { t, apiErrorMessage } = usePreferences()
   const [error, setError] = useState("")
   const [isSaving, setIsSaving] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -98,22 +100,22 @@ export function OpenSessionForm({
     const officialStart = String(formData.get("officialStartTime") ?? "")
     const officialStartDate = new Date(officialStart)
     if (!officialStart || Number.isNaN(officialStartDate.getTime())) {
-      setError("請輸入有效的官方開始時間")
+      setError(t("請輸入有效的官方開始時間", "Please enter a valid official start time"))
       return
     }
     const autoExpireMinutes = Number(formData.get("autoExpireMinutes") || 90)
     const qrCodeValiditySeconds = Number(formData.get("qrCodeValiditySeconds") || 15)
     const gracePeriodSeconds = Number(formData.get("gracePeriodSeconds") || 60)
     if (!Number.isFinite(autoExpireMinutes) || autoExpireMinutes <= 0) {
-      setError("自動逾時分鐘必須大於 0")
+      setError(t("自動逾時分鐘必須大於 0", "Auto-close minutes must be greater than 0"))
       return
     }
     if (!Number.isFinite(qrCodeValiditySeconds) || qrCodeValiditySeconds < 5) {
-      setError("QR Code 有效秒數必須至少 5 秒")
+      setError(t("QR Code 有效秒數必須至少 5 秒", "QR code validity must be at least 5 seconds"))
       return
     }
     if (!Number.isFinite(gracePeriodSeconds) || gracePeriodSeconds <= 0) {
-      setError("QR 寬限秒數必須大於 0")
+      setError(t("QR 寬限秒數必須大於 0", "QR grace seconds must be greater than 0"))
       return
     }
     const payload = {
@@ -131,7 +133,7 @@ export function OpenSessionForm({
     const body = await response.json().catch(() => ({}))
     setIsSaving(false)
     if (!response.ok) {
-      setError(body.error ?? "開啟點名失敗")
+      setError(apiErrorMessage(body, "開啟點名失敗", "Failed to start the roll call"))
       return
     }
     saveAdvancedSettings(courseId, { autoExpireMinutes, qrCodeValiditySeconds, gracePeriodSeconds })
@@ -142,17 +144,27 @@ export function OpenSessionForm({
     <section className="panel session-launcher">
       <div className="panel-header">
         <div>
-          <h2>{activeSessionId ? "點名正在進行" : "設定點名時間"}</h2>
+          <h2>
+            {activeSessionId
+              ? t("點名正在進行", "Roll call in progress")
+              : t("設定點名時間", "Set the roll-call time")}
+          </h2>
           <p>
             {activeSessionId
-              ? "學生目前仍可掃描 QR Code，請回到點名頁查看即時人數。"
-              : "遲到時間會以「官方開始時間」為基準，不受建立 QR Code 的時間影響。"}
+              ? t(
+                  "學生目前仍可掃描 QR Code，請回到點名頁查看即時人數。",
+                  "Students can still scan the QR code. Go back to the roll-call page to see live counts."
+                )
+              : t(
+                  "遲到時間會以「官方開始時間」為基準，不受建立 QR Code 的時間影響。",
+                  "Lateness is measured from the official start time, not from when the QR code is created."
+                )}
           </p>
         </div>
         {activeSessionId && (
           <span className="badge active">
             <span className="dot" aria-hidden />
-            進行中
+            {t("進行中", "Active")}
           </span>
         )}
       </div>
@@ -168,21 +180,28 @@ export function OpenSessionForm({
             </svg>
           </span>
           <div>
-            <strong>此課程已有進行中的點名</strong>
-            <p>同一門課同時間只能有一個點名 Session。</p>
+            <strong>
+              {t("此課程已有進行中的點名", "This course already has an active roll call")}
+            </strong>
+            <p>
+              {t(
+                "同一門課同時間只能有一個點名 Session。",
+                "A course can have only one roll-call session at a time."
+              )}
+            </p>
           </div>
           <button
             className="btn accent"
             type="button"
             onClick={() => router.push(`/sessions/${activeSessionId}`)}
           >
-            回到即時點名
+            {t("回到即時點名", "Back to live roll call")}
           </button>
         </div>
       ) : (
         <form onSubmit={onSubmit}>
           <div className="field session-time-field">
-            <label htmlFor="official-start-time">官方開始時間</label>
+            <label htmlFor="official-start-time">{t("官方開始時間", "Official start time")}</label>
             <input
               id="official-start-time"
               name="officialStartTime"
@@ -190,17 +209,26 @@ export function OpenSessionForm({
               defaultValue={defaultOfficialStartTime}
               required
             />
-            <span className="hint">請確認日期與時間正確；建立後仍可關閉或作廢本次點名。</span>
+            <span className="hint">
+              {t(
+                "請確認日期與時間正確；建立後仍可關閉或作廢本次點名。",
+                "Check the date and time. You can still close or void this roll call after creating it."
+              )}
+            </span>
           </div>
 
           <details className="advanced-settings">
             <summary>
-              進階設定
-              <span>{restoredFromSaved ? "已套用上次使用的設定" : "一般情況可使用預設值"}</span>
+              {t("進階設定", "Advanced settings")}
+              <span>
+                {restoredFromSaved
+                  ? t("已套用上次使用的設定", "Using your last settings")
+                  : t("一般情況可使用預設值", "Defaults work for most cases")}
+              </span>
             </summary>
             <div className="form-grid">
               <div className="field">
-                <label htmlFor="auto-expire-minutes">自動關閉</label>
+                <label htmlFor="auto-expire-minutes">{t("自動關閉", "Auto-close after")}</label>
                 <div className="input-suffix">
                   <input
                     id="auto-expire-minutes"
@@ -213,11 +241,11 @@ export function OpenSessionForm({
                     }
                     required
                   />
-                  <span>分鐘</span>
+                  <span>{t("分鐘", "min")}</span>
                 </div>
               </div>
               <div className="field">
-                <label htmlFor="qr-validity-seconds">QR Code 輪換</label>
+                <label htmlFor="qr-validity-seconds">{t("QR Code 輪換", "QR code rotation")}</label>
                 <div className="input-suffix">
                   <input
                     id="qr-validity-seconds"
@@ -230,11 +258,11 @@ export function OpenSessionForm({
                     }
                     required
                   />
-                  <span>秒</span>
+                  <span>{t("秒", "s")}</span>
                 </div>
               </div>
               <div className="field">
-                <label htmlFor="grace-period-seconds">登入寬限</label>
+                <label htmlFor="grace-period-seconds">{t("登入寬限", "Sign-in grace")}</label>
                 <div className="input-suffix">
                   <input
                     id="grace-period-seconds"
@@ -247,14 +275,19 @@ export function OpenSessionForm({
                     }
                     required
                   />
-                  <span>秒</span>
+                  <span>{t("秒", "s")}</span>
                 </div>
               </div>
             </div>
             <div className="advanced-settings-footer">
-              <span>送出後會自動記住這些數值，供下次點名使用。</span>
+              <span>
+                {t(
+                  "送出後會自動記住這些數值，供下次點名使用。",
+                  "These values are remembered for your next roll call after you submit."
+                )}
+              </span>
               <button type="button" className="reset-defaults-btn" onClick={resetAdvancedSettings}>
-                恢復預設值
+                {t("恢復預設值", "Restore defaults")}
               </button>
             </div>
           </details>
@@ -264,14 +297,16 @@ export function OpenSessionForm({
             type="submit"
             disabled={isPending || isSaving}
           >
-            {isPending || isSaving ? "正在建立 QR Code…" : "建立並顯示 QR Code"}
+            {isPending || isSaving
+              ? t("正在建立 QR Code…", "Creating QR code…")
+              : t("建立並顯示 QR Code", "Create and show QR code")}
           </button>
         </form>
       )}
 
       {error && (
         <div className="status-card error" role="alert">
-          <strong>無法開啟點名</strong>
+          <strong>{t("無法開啟點名", "Could not start the roll call")}</strong>
           <p style={{ margin: 0 }}>{error}</p>
         </div>
       )}

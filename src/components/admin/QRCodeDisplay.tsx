@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
+import { sessionStatusLabel } from "@/lib/status-label"
 
 export function QRCodeDisplay({
   sessionId,
@@ -9,6 +11,7 @@ export function QRCodeDisplay({
   sessionId: string
   initialStatus: string
 }) {
+  const { locale, t } = usePreferences()
   const [qr, setQr] = useState<string>("")
   const [remaining, setRemaining] = useState(0)
   const [total, setTotal] = useState(0)
@@ -65,7 +68,7 @@ export function QRCodeDisplay({
       {status === "active" ? (
         <>
           {qr ? (
-            <img src={qr} alt="點名 QR Code" width={320} height={320} />
+            <img src={qr} alt={t("點名 QR Code", "Roll-call QR code")} width={320} height={320} />
           ) : (
             <div
               className="grid place-items-center"
@@ -76,7 +79,7 @@ export function QRCodeDisplay({
                 borderRadius: "var(--radius-md)"
               }}
             >
-              <p className="text-muted">QR Code 載入中…</p>
+              <p className="text-muted">{t("QR Code 載入中…", "Loading QR code…")}</p>
             </div>
           )}
 
@@ -85,7 +88,7 @@ export function QRCodeDisplay({
               className="flex items-center justify-between mb-2 text-sm"
               style={{ color: "var(--color-text-muted)" }}
             >
-              <span>QR Code 將於</span>
+              <span>{t("QR Code 將於", "QR code refreshes in")}</span>
               <span
                 className="tabular font-semibold"
                 style={{
@@ -93,9 +96,9 @@ export function QRCodeDisplay({
                   fontSize: "1rem"
                 }}
               >
-                {remaining} 秒
+                {t(`${remaining} 秒`, `${remaining} s`)}
               </span>
-              <span>後更新</span>
+              <span>{t("後更新", "")}</span>
             </div>
             <div
               className="h-2 w-full rounded-full overflow-hidden"
@@ -142,12 +145,16 @@ export function QRCodeDisplay({
               <line x1="14" y1="14" x2="21" y2="21" />
             </svg>
           </div>
-          <h2>QR Code 已停用</h2>
+          <h2>{t("QR Code 已停用", "QR code disabled")}</h2>
           <p className="text-muted">
-            Session 狀態：<span className={`badge ${status}`}>{status}</span>
+            {t("Session 狀態：", "Session status: ")}
+            <span className={`badge ${status}`}>{sessionStatusLabel(status, locale)}</span>
           </p>
           <p className="text-muted">
-            此頁面保留作為本次點名的結束摘要，學生不能再掃描此 QR Code 送出點名。
+            {t(
+              "此頁面保留作為本次點名的結束摘要，學生不能再掃描此 QR Code 送出點名。",
+              "This page remains as a summary of this roll call. Students can no longer check in with this QR code."
+            )}
           </p>
         </div>
       )}

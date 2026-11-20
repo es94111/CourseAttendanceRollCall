@@ -3,7 +3,10 @@
 import { useRouter } from "next/navigation"
 import { useEffect, useState, useTransition } from "react"
 import { Dialog } from "@/components/shared/Dialog"
+import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { useToast } from "@/components/shared/ToastProvider"
+import { formatDateTimeForLocale } from "@/lib/i18n"
+import { attendanceStatusLabel, sessionStatusLabel } from "@/lib/status-label"
 
 interface Counts {
   onTimeCount: number
@@ -34,6 +37,7 @@ export function SessionControls({
   autoExpireMinutes: number | null
 }) {
   const router = useRouter()
+  const { locale, t, apiErrorMessage } = usePreferences()
   const { showToast } = useToast()
   const [status, setStatus] = useState(initialStatus)
   const [counts, setCounts] = useState(initialCounts)
@@ -79,7 +83,7 @@ export function SessionControls({
     })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) {
-      setError(payload.error ?? "操作失敗")
+      setError(apiErrorMessage(payload, "操作失敗", "The action failed"))
       return false
     }
     startTransition(() => router.refresh())
@@ -90,7 +94,7 @@ export function SessionControls({
     const nextValue = Number(qrCodeValiditySeconds)
     setError("")
     if (!Number.isFinite(nextValue) || nextValue < 5) {
-      setError("QR Code 有效秒數必須至少 5 秒")
+      setError(t("QR Code 有效秒數必須至少 5 秒", "QR code validity must be at least 5 seconds"))
       return
     }
     setIsUpdatingSettings(true)
@@ -102,10 +106,16 @@ export function SessionControls({
     const payload = await response.json().catch(() => ({}))
     setIsUpdatingSettings(false)
     if (!response.ok) {
-      setError(payload.error ?? "更新 QR Code 有效秒數失敗")
+      setError(
+        apiErrorMessage(
+          payload,
+          "更新 QR Code 有效秒數失敗",
+          "Failed to update the QR code validity"
+        )
+      )
       return
     }
-    showToast("QR Code 有效秒數已更新", "success")
+    showToast(t("QR Code 有效秒數已更新", "QR code validity updated"), "success")
     startTransition(() => router.refresh())
   }
 
@@ -114,7 +124,7 @@ export function SessionControls({
     if (!ok) return
     setStatus("closed")
     setCloseOpen(false)
-    showToast("點名已關閉", "success")
+    showToast(t("點名已關閉", "Roll call closed"), "success")
   }
 
   async function voidSession() {
@@ -125,7 +135,7 @@ export function SessionControls({
     setStatus("voided")
     setVoidOpen(false)
     setVoidReason("")
-    showToast("Session 已作廢", "success")
+    showToast(t("Session 已作廢", "Session voided"), "success")
   }
 
   async function reopenSession() {
@@ -133,7 +143,7 @@ export function SessionControls({
     if (!ok) return
     setStatus("active")
     setReopenOpen(false)
-    showToast("點名已重新開啟", "success")
+    showToast(t("點名已重新開啟", "Roll call reopened"), "success")
   }
 
   const finished = status !== "active"
@@ -147,7 +157,7 @@ export function SessionControls({
     : null
   const closeCountdownText =
     remainingCloseSeconds === null
-      ? "未設定"
+      ? t("未設定", "Not set")
       : `${Math.floor(remainingCloseSeconds / 60)
           .toString()
           .padStart(2, "0")}:${(remainingCloseSeconds % 60).toString().padStart(2, "0")}`
@@ -157,23 +167,29 @@ export function SessionControls({
       <div className="flex items-start justify-between flex-wrap gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 mb-2">
-            <h2 style={{ margin: 0 }}>即時點名狀態</h2>
+            <h2 style={{ margin: 0 }}>{t("即時點名狀態", "Live roll-call status")}</h2>
             <span className={`badge ${status === "active" ? "active" : status}`}>
               {status === "active" && <span className="dot" aria-hidden />}
-              {status === "active"
-                ? "進行中"
-                : status === "closed"
-                  ? "已關閉"
-                  : status === "voided"
-                    ? "已作廢"
-                    : status}
+              {sessionStatusLabel(status, locale)}
             </span>
           </div>
 
           {finished && (
             <p className="text-muted" style={{ marginBottom: 8, fontSize: "0.875rem" }}>
-              本次 Session 已{status === "closed" ? "關閉" : status === "voided" ? "作廢" : "結束"}
-              ，QR Code 已停用。
+              {status === "closed"
+                ? t(
+                    "本次 Session 已關閉，QR Code 已停用。",
+                    "This session is closed. The QR code is disabled."
+                  )
+                : status === "voided"
+                  ? t(
+                      "本次 Session 已作廢，QR Code 已停用。",
+                      "This session is voided. The QR code is disabled."
+                    )
+                  : t(
+                      "本次 Session 已結束，QR Code 已停用。",
+                      "This session has ended. The QR code is disabled."
+                    )}
             </p>
           )}
         </div>
@@ -185,7 +201,7 @@ export function SessionControls({
             disabled={isPending || status !== "active"}
             onClick={() => setCloseOpen(true)}
           >
-            關閉點名
+            {t("關閉點名", "Close roll call")}
           </button>
           {(status === "closed" || status === "expired") && (
             <button
@@ -194,7 +210,7 @@ export function SessionControls({
               disabled={isPending}
               onClick={() => setReopenOpen(true)}
             >
-              重新開啟點名
+              {t("重新開啟點名", "Reopen roll call")}
             </button>
           )}
           <button
@@ -203,7 +219,7 @@ export function SessionControls({
             disabled={isPending || status !== "closed"}
             onClick={() => setVoidOpen(true)}
           >
-            作廢 Session
+            {t("作廢 Session", "Void session")}
           </button>
         </div>
       </div>
@@ -211,7 +227,7 @@ export function SessionControls({
       {/* Stats */}
       <div className="stat-grid compact" style={{ marginTop: 16 }}>
         <div className="stat-card">
-          <span>已點名</span>
+          <span>{t("已點名", "Checked in")}</span>
           <strong>
             {counts.totalCount}
             <span style={{ fontSize: "1rem", color: "var(--color-text-muted)", fontWeight: 500 }}>
@@ -221,15 +237,15 @@ export function SessionControls({
           </strong>
         </div>
         <div className="stat-card">
-          <span>準時</span>
+          <span>{attendanceStatusLabel("on_time", locale)}</span>
           <strong style={{ color: "var(--color-success)" }}>{counts.onTimeCount}</strong>
         </div>
         <div className="stat-card">
-          <span>遲到</span>
+          <span>{attendanceStatusLabel("late", locale)}</span>
           <strong style={{ color: "var(--color-warning)" }}>{counts.lateCount}</strong>
         </div>
         <div className="stat-card">
-          <span>出席率</span>
+          <span>{t("出席率", "Attendance")}</span>
           <strong>
             {attendancePct}
             <span style={{ fontSize: "1rem", color: "var(--color-text-muted)", fontWeight: 500 }}>
@@ -238,7 +254,7 @@ export function SessionControls({
           </strong>
         </div>
         <div className="stat-card">
-          <span>{finished ? "點名狀態" : "距離關閉"}</span>
+          <span>{finished ? t("點名狀態", "Roll-call status") : t("距離關閉", "Closes in")}</span>
           <strong
             className="tabular"
             style={{
@@ -248,7 +264,7 @@ export function SessionControls({
                   : "var(--color-primary-900)"
             }}
           >
-            {finished ? "已結束" : closeCountdownText}
+            {finished ? t("已結束", "Ended") : closeCountdownText}
           </strong>
         </div>
       </div>
@@ -256,11 +272,14 @@ export function SessionControls({
       {!finished && (
         <p className="text-muted text-sm" style={{ marginTop: 10, marginBottom: 0 }}>
           {autoCloseAt
-            ? `此點名將於 ${autoCloseAt.toLocaleString("zh-TW", {
-                timeZone: "Asia/Taipei",
-                hour12: false
-              })} 自動關閉。`
-            : "此點名未設定自動關閉時間，需由管理員手動關閉。"}
+            ? t(
+                `此點名將於 ${formatDateTimeForLocale(autoCloseAt, locale)} 自動關閉。`,
+                `This roll call closes automatically at ${formatDateTimeForLocale(autoCloseAt, locale)}.`
+              )
+            : t(
+                "此點名未設定自動關閉時間，需由管理員手動關閉。",
+                "No auto-close time is set. An administrator must close this roll call manually."
+              )}
         </p>
       )}
 
@@ -272,7 +291,7 @@ export function SessionControls({
         aria-valuenow={attendancePct}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-label={`出席率 ${attendancePct}%`}
+        aria-label={t(`出席率 ${attendancePct}%`, `Attendance ${attendancePct}%`)}
       >
         <div
           className="h-full transition-[width] duration-500 ease-out"
@@ -299,7 +318,7 @@ export function SessionControls({
         >
           <span
             className="inline-grid place-items-center w-8 h-8 rounded-full shrink-0"
-            style={{ background: "var(--color-success-soft)", color: "#14532d" }}
+            style={{ background: "var(--color-success-soft)", color: "var(--color-success-text)" }}
             aria-hidden
           >
             <svg
@@ -324,15 +343,13 @@ export function SessionControls({
               </span>
             </div>
             {counts.latest.attendedAt && (
-              <div className="text-muted text-xs tabular">{counts.latest.attendedAt}</div>
+              <div className="text-muted text-xs tabular">
+                {formatDateTimeForLocale(counts.latest.attendedAt, locale)}
+              </div>
             )}
           </div>
           <span className={`badge ${counts.latest.status}`}>
-            {counts.latest.status === "on_time"
-              ? "準時"
-              : counts.latest.status === "late"
-                ? "遲到"
-                : counts.latest.status}
+            {attendanceStatusLabel(counts.latest.status, locale)}
           </span>
         </div>
       )}
@@ -341,7 +358,9 @@ export function SessionControls({
       <div className="mt-5 pt-4 border-t" style={{ borderColor: "var(--color-border)" }}>
         <div className="flex items-end gap-3 flex-wrap">
           <div className="field" style={{ marginBottom: 0, flex: "1 1 200px", minWidth: 0 }}>
-            <label htmlFor="qr-validity-seconds">QR Code 有效秒數</label>
+            <label htmlFor="qr-validity-seconds">
+              {t("QR Code 有效秒數", "QR code validity (seconds)")}
+            </label>
             <input
               id="qr-validity-seconds"
               type="number"
@@ -350,7 +369,12 @@ export function SessionControls({
               disabled={finished || isUpdatingSettings}
               onChange={(event) => setQrCodeValiditySeconds(event.target.value)}
             />
-            <span className="hint">最少 5 秒，數字越小防作弊性越高</span>
+            <span className="hint">
+              {t(
+                "最少 5 秒，數字越小防作弊性越高",
+                "Minimum 5 seconds. Smaller values make cheating harder"
+              )}
+            </span>
           </div>
           <button
             className="btn secondary"
@@ -358,20 +382,29 @@ export function SessionControls({
             disabled={finished || isUpdatingSettings}
             onClick={updateQrCodeValidity}
           >
-            {isUpdatingSettings ? "更新中…" : "更新秒數"}
+            {isUpdatingSettings ? t("更新中…", "Updating…") : t("更新秒數", "Update seconds")}
           </button>
         </div>
       </div>
 
       {error && (
         <div className="status-card error" role="alert">
-          <strong>無法完成操作</strong>
+          <strong>{t("無法完成操作", "Could not complete the action")}</strong>
           <p style={{ margin: 0 }}>{error}</p>
         </div>
       )}
 
-      <Dialog title="關閉點名" open={closeOpen} onClose={() => setCloseOpen(false)}>
-        <p>關閉後學生將無法再使用目前 QR Code 點名。確定要關閉本次點名？</p>
+      <Dialog
+        title={t("關閉點名", "Close roll call")}
+        open={closeOpen}
+        onClose={() => setCloseOpen(false)}
+      >
+        <p>
+          {t(
+            "關閉後學生將無法再使用目前 QR Code 點名。確定要關閉本次點名？",
+            "After closing, students can no longer check in with the current QR code. Close this roll call?"
+          )}
+        </p>
         <div className="toolbar dialog-actions">
           <button
             className="btn secondary"
@@ -379,19 +412,29 @@ export function SessionControls({
             disabled={isPending}
             onClick={() => setCloseOpen(false)}
           >
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button className="btn" type="button" disabled={isPending} onClick={closeSession}>
-            確認關閉
+            {t("確認關閉", "Close")}
           </button>
         </div>
       </Dialog>
 
-      <Dialog title="重新開啟點名" open={reopenOpen} onClose={() => setReopenOpen(false)}>
+      <Dialog
+        title={t("重新開啟點名", "Reopen roll call")}
+        open={reopenOpen}
+        onClose={() => setReopenOpen(false)}
+      >
         <p>
-          重新開啟後 QR Code 會重新輪換，學生可再次掃描完成點名。
+          {t(
+            "重新開啟後 QR Code 會重新輪換，學生可再次掃描完成點名。",
+            "After reopening, the QR code rotates again and students can scan it to check in."
+          )}
           {status === "expired" &&
-            " 此 Session 原本因逾時自動關閉，重新開啟後將不再自動關閉，需由管理員手動關閉。"}
+            t(
+              " 此 Session 原本因逾時自動關閉，重新開啟後將不再自動關閉，需由管理員手動關閉。",
+              " This session was closed automatically when it timed out. After reopening it will not close automatically, so an administrator must close it."
+            )}
         </p>
         <div className="toolbar dialog-actions">
           <button
@@ -400,26 +443,36 @@ export function SessionControls({
             disabled={isPending}
             onClick={() => setReopenOpen(false)}
           >
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button className="btn" type="button" disabled={isPending} onClick={reopenSession}>
-            確認重新開啟
+            {t("確認重新開啟", "Reopen")}
           </button>
         </div>
       </Dialog>
 
-      <Dialog title="作廢 Session" open={voidOpen} onClose={() => setVoidOpen(false)}>
+      <Dialog
+        title={t("作廢 Session", "Void session")}
+        open={voidOpen}
+        onClose={() => setVoidOpen(false)}
+      >
         <p className="text-muted" style={{ marginTop: 0 }}>
-          作廢後此次點名結果將標記為無效，請填寫原因供稽核追蹤。
+          {t(
+            "作廢後此次點名結果將標記為無效，請填寫原因供稽核追蹤。",
+            "Voiding marks this roll call's results as invalid. Please give a reason for the audit trail."
+          )}
         </p>
         <div className="field">
-          <label htmlFor="void-reason">作廢原因</label>
+          <label htmlFor="void-reason">{t("作廢原因", "Reason for voiding")}</label>
           <textarea
             id="void-reason"
             value={voidReason}
             onChange={(event) => setVoidReason(event.target.value)}
             rows={4}
-            placeholder="例：系統異常導致部分學生無法點名"
+            placeholder={t(
+              "例：系統異常導致部分學生無法點名",
+              "e.g. A system issue prevented some students from checking in"
+            )}
           />
         </div>
         <div className="toolbar dialog-actions">
@@ -429,7 +482,7 @@ export function SessionControls({
             disabled={isPending}
             onClick={() => setVoidOpen(false)}
           >
-            取消
+            {t("取消", "Cancel")}
           </button>
           <button
             className="btn danger"
@@ -437,7 +490,7 @@ export function SessionControls({
             disabled={isPending || !voidReason.trim()}
             onClick={voidSession}
           >
-            確認作廢
+            {t("確認作廢", "Void")}
           </button>
         </div>
       </Dialog>

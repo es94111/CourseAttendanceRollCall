@@ -63,7 +63,9 @@ describe("serializeAuditLogs", () => {
       studentId: "student-1",
       courseName: "資料結構",
       sessionLabel: "第 2 次點名",
-      studentDisplay: "王小明（學號 112000001）"
+      sessionLabelEn: "roll call #2",
+      studentDisplay: "王小明（學號 112000001）",
+      studentDisplayEn: "王小明 (student ID 112000001)"
     })
   })
 })
