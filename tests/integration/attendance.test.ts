@@ -35,6 +35,7 @@ const prismaMock = vi.hoisted(() => ({
   errorEvent: {
     create: vi.fn(async () => ({}))
   },
+  $queryRaw: vi.fn(),
   $transaction: vi.fn((...args: unknown[]): Promise<unknown> => Promise.resolve(args))
 }))
 
@@ -79,6 +80,7 @@ vi.mock("@/lib/audit", () => ({
 const SESSION_ID = "session-1"
 const SESSION_BASE = {
   id: SESSION_ID,
+  courseId: "course-1",
   status: "active",
   autoExpireMinutes: null,
   qrCodeValiditySeconds: 15,
@@ -137,6 +139,7 @@ async function callPost(request: Request) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  prismaMock.$queryRaw.mockResolvedValue([{ status: "active" }])
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
   )
@@ -337,6 +340,44 @@ describe("POST /api/attendance — rejection paths", () => {
         })
       })
     )
+  })
+
+  it("rejects check-ins for an archived course even if a legacy session is still active", async () => {
+    const session = makeSession()
+    stubHappyPath(makeSession({ course: { ...session.course, status: "archived" } }))
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.create.mockResolvedValue({
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "late",
+      attendedAt: new Date()
+    })
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: "SESSION_CLOSED" })
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
+  it("does not bind a student or write attendance when the course is archived before the write", async () => {
+    stubHappyPath()
+    prismaMock.student.findFirst.mockResolvedValue({ ...STUDENT, userId: null })
+    prismaMock.student.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.create.mockResolvedValue({
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "late",
+      attendedAt: new Date()
+    })
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "archived" }])
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(403)
+    expect(prismaMock.student.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
   })
 
   it("rejects a student not enrolled in the course", async () => {

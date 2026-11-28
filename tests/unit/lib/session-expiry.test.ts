@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest"
-import { attendanceStatus } from "@/lib/session-expiry"
+import { describe, expect, it, vi } from "vitest"
+
+const sessionDb = vi.hoisted(() => ({
+  findUnique: vi.fn(),
+  updateManyAndReturn: vi.fn()
+}))
+const finalize = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/prisma", () => ({ prisma: { attendanceSession: sessionDb } }))
+vi.mock("@/lib/ragic-sync", () => ({ safelyFinalizeSessionRagicSync: finalize }))
+
+import { attendanceStatus, expireSessionIfNeeded } from "@/lib/session-expiry"
 
 describe("attendanceStatus", () => {
   it("uses the official start time as the late threshold baseline", () => {
@@ -30,5 +39,23 @@ describe("attendanceStatus", () => {
     const attendedAt = new Date("2026-05-20T12:35:00+08:00")
 
     expect(attendanceStatus(attendedAt, officialStartTime, 20)).toBe("late")
+  })
+})
+
+describe("expireSessionIfNeeded", () => {
+  it("keeps a session that was closed while its expiry was being evaluated", async () => {
+    const snapshot = {
+      status: "active",
+      autoExpireMinutes: 5,
+      createdAt: new Date(Date.now() - 10 * 60_000)
+    }
+    sessionDb.findUnique.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
+      ...snapshot,
+      status: "closed"
+    })
+    sessionDb.updateManyAndReturn.mockResolvedValue([])
+
+    expect(await expireSessionIfNeeded("session-1")).toMatchObject({ status: "closed" })
+    expect(finalize).not.toHaveBeenCalled()
   })
 })

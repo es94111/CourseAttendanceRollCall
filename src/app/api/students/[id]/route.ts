@@ -1,4 +1,5 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
@@ -59,21 +60,16 @@ export async function DELETE(request: Request, props: any) {
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除學生", 400)
-    const student = await prisma.student.findUnique({ where: { id: params.id } })
-    if (!student) return error("學生不存在", 404)
-    if (student.userId === guard.user.id) return error("不可透過刪除學生刪除自己的管理員帳號", 400)
-    if (student.userId) {
-      const linkedUser = await prisma.user.findUnique({
-        where: { id: student.userId },
-        select: { role: true }
+    await withAdminUserTransaction(guard.user.id, async (tx) => {
+      const student = await tx.student.findUnique({
+        where: { id: params.id },
+        include: { user: { select: { role: true } } }
       })
-      if (linkedUser?.role === "admin") {
-        const adminCount = await prisma.user.count({ where: { role: "admin" } })
-        if (adminCount <= 1) return error("系統至少需保留 1 位管理員，無法刪除", 409)
+      if (!student) throw new ApiRouteError("學生不存在", 404)
+      if (student.userId === guard.user.id) {
+        throw new ApiRouteError("不可透過刪除學生刪除自己的管理員帳號", 400)
       }
-    }
-
-    await prisma.$transaction(async (tx) => {
+      await assertAdminRemains(tx, student.user?.role)
       await tx.attendanceRecord.deleteMany({ where: { studentId: params.id } })
       await tx.leaveRecord.deleteMany({ where: { studentId: params.id } })
       await tx.courseEnrollment.deleteMany({ where: { studentId: params.id } })

@@ -23,7 +23,7 @@ export function DeleteArchivedCourseButton({
     setError("")
     setIsDeleting(true)
     try {
-      const response = await fetch(`/api/courses/${courseId}`, { method: "DELETE" })
+      const response = await fetch(`/api/courses/${courseId}?permanent=true`, { method: "DELETE" })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
         setError(apiErrorMessage(body, "刪除課程失敗", "Failed to delete the course"))

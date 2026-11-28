@@ -29,6 +29,7 @@ export interface AuditWriteOptions {
 export interface AuditTransactionOptions extends AuditWriteOptions {
   maxWaitMs?: number
   timeoutMs?: number
+  isolationLevel?: Prisma.TransactionIsolationLevel
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3
@@ -216,7 +217,8 @@ export async function withAuditTransaction<T>(
         },
         {
           maxWait: options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS,
-          timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+          timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          isolationLevel: options.isolationLevel
         }
       )
       writeAuditFileEntries(pending)

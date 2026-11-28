@@ -15,10 +15,27 @@ const prismaMock = vi.hoisted(() => ({
   attendanceSession: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),
+    findMany: vi.fn(),
     create: vi.fn(),
-    update: vi.fn()
+    update: vi.fn(),
+    updateManyAndReturn: vi.fn(),
+    deleteMany: vi.fn()
+  },
+  attendanceRecord: {
+    count: vi.fn(),
+    deleteMany: vi.fn()
+  },
+  leaveRecord: {
+    deleteMany: vi.fn()
+  },
+  courseEnrollment: {
+    deleteMany: vi.fn()
   },
   course: {
+    update: vi.fn(),
+    delete: vi.fn()
+  },
+  session: {
     findUnique: vi.fn()
   },
   auditLog: {
@@ -27,6 +44,7 @@ const prismaMock = vi.hoisted(() => ({
   errorEvent: {
     create: vi.fn(async () => ({}))
   },
+  $queryRaw: vi.fn(),
   $transaction: vi.fn((...args: unknown[]): Promise<unknown> => Promise.resolve(args))
 }))
 
@@ -59,20 +77,15 @@ vi.mock("@/lib/qrcode", () => ({
   buildCheckinUrl: vi.fn(() => "http://localhost:3000/checkin")
 }))
 
+import { DELETE as archiveCourse } from "@/app/api/courses/[id]/route"
 import { POST as createSession } from "@/app/api/courses/[id]/sessions/route"
 import { POST as closeSession } from "@/app/api/sessions/[id]/close/route"
 import { POST as reopenSession } from "@/app/api/sessions/[id]/reopen/route"
+import { GET as sessionStream } from "@/app/api/sessions/[id]/stream/route"
 import { POST as voidSession } from "@/app/api/sessions/[id]/void/route"
 
 const COURSE_ID = "course-1"
 const SESSION_ID = "session-1"
-
-const COURSE = {
-  id: COURSE_ID,
-  name: "測試課程",
-  status: "active",
-  lateThresholdMinutes: 10
-}
 
 function minutesAgo(minutes: number) {
   return new Date(Date.now() - minutes * 60_000)
@@ -109,6 +122,12 @@ function adminRequest(body?: unknown) {
 const routeParams = (id = SESSION_ID) => ({ params: Promise.resolve({ id }) })
 const courseRouteParams = (id = COURSE_ID) => ({ params: Promise.resolve({ id }) })
 
+function courseDeletionRequest(permanent = false) {
+  const url = new URL(`/api/courses/${COURSE_ID}`, "http://localhost:3000")
+  if (permanent) url.searchParams.set("permanent", "true")
+  return new Request(url, { method: "DELETE" })
+}
+
 // Route handlers accept (Request, { params }) and resolve to Response | void
 // under Next.js typed routes; assert a response came back and narrow once here.
 type SessionRouteHandler = (
@@ -124,14 +143,97 @@ async function callPost(handler: SessionRouteHandler, request: Request, props: u
 
 beforeEach(() => {
   vi.clearAllMocks()
+  prismaMock.$queryRaw.mockResolvedValue([{ status: "active" }])
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
   )
 })
 
+describe("DELETE /api/courses/[id] — archive", () => {
+  it("closes active sessions when archiving and preserves historical records", async () => {
+    prismaMock.attendanceSession.updateManyAndReturn.mockResolvedValue([{ id: SESSION_ID }])
+
+    const response = await callPost(archiveCourse, courseDeletionRequest(), courseRouteParams())
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ message: "課程已封存" })
+    expect(prismaMock.attendanceSession.updateManyAndReturn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { courseId: COURSE_ID, status: "active" },
+        data: { status: "closed" }
+      })
+    )
+  })
+
+  it("leaves history in place when an archive request is repeated", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "archived" }])
+
+    const response = await callPost(archiveCourse, courseDeletionRequest(), courseRouteParams())
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ message: "課程已封存" })
+    expect(prismaMock.attendanceRecord.deleteMany).not.toHaveBeenCalled()
+    expect(prismaMock.course.delete).not.toHaveBeenCalled()
+  })
+
+  it("rejects explicit permanent deletion of an active course", async () => {
+    const response = await callPost(archiveCourse, courseDeletionRequest(true), courseRouteParams())
+
+    expect(response.status).toBe(409)
+    expect(prismaMock.course.update).not.toHaveBeenCalled()
+    expect(prismaMock.course.delete).not.toHaveBeenCalled()
+  })
+
+  it("still accepts explicitly requested permanent deletion of an archived course", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "archived" }])
+    prismaMock.attendanceSession.findMany.mockResolvedValue([{ id: SESSION_ID }])
+
+    const response = await callPost(archiveCourse, courseDeletionRequest(true), courseRouteParams())
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ message: "課程已刪除" })
+    expect(prismaMock.attendanceRecord.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: { in: [SESSION_ID] } }
+    })
+    expect(prismaMock.course.delete).toHaveBeenCalledWith({ where: { id: COURSE_ID } })
+  })
+})
+
+describe("GET /api/sessions/[id]/stream — administrator session lifetime", () => {
+  it("ends the stream before the next QR update after the login session expires", async () => {
+    vi.useFakeTimers()
+    const abort = new AbortController()
+    try {
+      prismaMock.session.findUnique.mockResolvedValue({ expires: new Date(Date.now() + 1000) })
+      prismaMock.attendanceSession.findUnique.mockResolvedValue(
+        makeSession({ course: { enrollments: [] }, records: [] })
+      )
+      prismaMock.attendanceRecord.count.mockResolvedValue(0)
+      const response = await callPost(
+        sessionStream,
+        new Request("http://localhost:3000/api/sessions/session-1/stream", {
+          headers: { cookie: "authjs.session-token=test-admin-session" },
+          signal: abort.signal
+        }),
+        routeParams()
+      )
+      if (!response.body) throw new Error("Expected a stream response body")
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      expect(decoder.decode((await reader.read()).value)).toContain("event: qrcode_update")
+      expect(decoder.decode((await reader.read()).value)).toContain("event: attendance_count")
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await reader.read()).toMatchObject({ done: true })
+    } finally {
+      abort.abort()
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe("POST /api/courses/[id]/sessions — opening rules (FR-007c)", () => {
   it("creates an active session when the course is active and no session is open", async () => {
-    prismaMock.course.findUnique.mockResolvedValue(COURSE)
     prismaMock.attendanceSession.findFirst.mockResolvedValue(null)
     prismaMock.attendanceSession.create.mockResolvedValue(makeSession({ status: "active" }))
 
@@ -155,7 +257,6 @@ describe("POST /api/courses/[id]/sessions — opening rules (FR-007c)", () => {
   })
 
   it("refuses to open a second session while one is already active (FR-007c)", async () => {
-    prismaMock.course.findUnique.mockResolvedValue(COURSE)
     prismaMock.attendanceSession.findFirst.mockResolvedValue(makeSession())
 
     const response = await callPost(
@@ -173,7 +274,7 @@ describe("POST /api/courses/[id]/sessions — opening rules (FR-007c)", () => {
   })
 
   it("refuses to open a session for an archived course (FR-002)", async () => {
-    prismaMock.course.findUnique.mockResolvedValue({ ...COURSE, status: "archived" })
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "archived" }])
 
     const response = await callPost(
       createSession,
@@ -255,9 +356,8 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
   })
 
   it("refuses to reopen a session of an archived course", async () => {
-    prismaMock.attendanceSession.findUnique.mockResolvedValue(
-      makeSession({ status: "closed", course: { status: "archived" } })
-    )
+    prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "closed" }))
+    prismaMock.$queryRaw.mockResolvedValue([{ status: "archived" }])
 
     const response = await callPost(reopenSession, adminRequest(), routeParams())
 

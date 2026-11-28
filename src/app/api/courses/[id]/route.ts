@@ -1,5 +1,7 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
+import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 import { serializeCourse } from "@/lib/serializers"
 import { coursePatchSchema } from "@/lib/validation"
 
@@ -53,15 +55,29 @@ export async function PUT(request: Request, props: any) {
   }
 }
 
-export async function DELETE(_request: Request, props: any) {
+export async function DELETE(request: Request, props: any) {
   const params = await props.params
   const guard = await requireAdmin()
   if ("response" in guard) return guard.response
   try {
-    const existing = await prisma.course.findUnique({ where: { id: params.id } })
-    if (!existing) return error("課程不存在", 404)
-    if (existing.status === "archived") {
-      await prisma.$transaction(async (tx) => {
+    const permanent = new URL(request.url).searchParams.get("permanent") === "true"
+    const closedSessions = await prisma.$transaction(
+      async (tx) => {
+        const course = await lockCourse(tx, params.id, "manage")
+        if (!course) throw new ApiRouteError("課程不存在", 404)
+        if (!permanent) {
+          if (course.status === "archived") return []
+          await tx.course.update({ where: { id: params.id }, data: { status: "archived" } })
+          return tx.attendanceSession.updateManyAndReturn({
+            where: { courseId: params.id, status: "active" },
+            data: { status: "closed" },
+            select: { id: true }
+          })
+        }
+
+        if (course.status !== "archived") {
+          throw new ApiRouteError("只能永久刪除已封存的課程", 409)
+        }
         const sessions = await tx.attendanceSession.findMany({
           where: { courseId: params.id },
           select: { id: true }
@@ -75,11 +91,12 @@ export async function DELETE(_request: Request, props: any) {
         }
         await tx.courseEnrollment.deleteMany({ where: { courseId: params.id } })
         await tx.course.delete({ where: { id: params.id } })
-      })
-      return json({ message: "課程已刪除" })
-    }
-    await prisma.course.update({ where: { id: params.id }, data: { status: "archived" } })
-    return json({ message: "課程已封存" })
+        return []
+      },
+      { isolationLevel: "ReadCommitted" }
+    )
+    await Promise.all(closedSessions.map(({ id }) => safelyFinalizeSessionRagicSync(id)))
+    return json({ message: permanent ? "課程已刪除" : "課程已封存" })
   } catch (cause) {
     return handleRouteError(cause)
   }

@@ -1,10 +1,12 @@
 import { requireAdmin } from "@/lib/api"
+import { getAdminStreamSessionCheck } from "@/lib/auth-session"
 import { getCourseStatistics } from "@/lib/course-statistics"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
   const guard = await requireAdmin()
   if ("response" in guard) return guard.response
+  const isAuthorized = await getAdminStreamSessionCheck(request, guard.user.id)
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({
@@ -44,6 +46,10 @@ export async function GET(request: Request, props: any) {
         try {
           const result = await getCourseStatistics(params.id)
           if (closed) return
+          if (!(await isAuthorized())) {
+            close()
+            return
+          }
           if (!result.hasActiveSession) {
             emit("statistics_stream_closed", { reason: "no_active_session" })
             close()

@@ -1,6 +1,5 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { withAuditTransaction } from "@/lib/audit"
-import { prisma } from "@/lib/prisma"
+import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { roleSchema } from "@/lib/validation"
 
 export async function PUT(request: Request, props: any) {
@@ -11,10 +10,13 @@ export async function PUT(request: Request, props: any) {
   const parsed = await parseJson(request, roleSchema)
   if ("response" in parsed) return parsed.response
   try {
-    const existing = await prisma.user.findUnique({ where: { id: params.id } })
-    if (!existing) return error("使用者不存在", 404)
     // 角色異動與稽核在同一交易：稽核寫不進去就不會留下已改權限卻沒有紀錄的情況。
-    await withAuditTransaction(async (tx, audit) => {
+    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
+      const existing = await tx.user.findUnique({ where: { id: params.id } })
+      if (!existing) throw new ApiRouteError("使用者不存在", 404)
+      if (parsed.data.role === "student") {
+        await assertAdminRemains(tx, existing.role, "系統至少需保留 1 位管理員，無法降權")
+      }
       await tx.user.update({ where: { id: params.id }, data: { role: parsed.data.role } })
       await audit({
         eventType: "role_change",

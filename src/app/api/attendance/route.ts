@@ -1,6 +1,7 @@
-import { error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
+import { lockCourse } from "@/lib/course-lifecycle"
 import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
@@ -12,14 +13,6 @@ import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { getIpShareLimit } from "@/lib/system-settings"
 import { toTaipeiIso } from "@/lib/time"
 import { attendanceSchema } from "@/lib/validation"
-
-/** 學生在本流程中被其他帳號搶先綁定；用例外讓交易回滾後再回覆 409。 */
-class StudentBindingConflict extends Error {
-  constructor() {
-    super("student already bound")
-    this.name = "StudentBindingConflict"
-  }
-}
 
 export async function POST(request: Request) {
   const guard = await requireUser()
@@ -70,13 +63,17 @@ export async function POST(request: Request) {
         }
       })
     }
-    if (session.status !== "active")
-      return error("Session 已關閉", 403, {
-        ...requestMeta,
-        code: "SESSION_CLOSED",
-        courseId: session.courseId,
-        detail: { sessionStatus: session.status }
-      })
+    if (session.course.status !== "active" || session.status !== "active")
+      return error(
+        session.course.status === "archived" ? "課程已封存，無法點名" : "Session 已關閉",
+        403,
+        {
+          ...requestMeta,
+          code: "SESSION_CLOSED",
+          courseId: session.courseId,
+          detail: { sessionStatus: session.status, courseStatus: session.course.status }
+        }
+      )
     const clientIp = getClientIpMetadata(request.headers)
     const ipinfo = await lookupIpinfo(clientIp.ipAddress)
     const ipCountry = ipinfo.ipCountry ?? clientIp.ipCountry
@@ -207,18 +204,35 @@ export async function POST(request: Request) {
         })
       }
     }
-    let bindMethod: "email" | "name_match" = "email"
-    if (!student.userId || student.googleEmail !== userEmail) {
-      bindMethod = matchedByName ? "name_match" : "email"
-      // 交易回呼內不會保留 let 變數的窄化結果，先固定成 const 供交易使用。
-      const boundStudent = student
-      // 綁定與稽核同一交易：稽核失敗時綁定會回滾，不會出現已綁定卻沒有紀錄的學生資料。
-      const bindConflict = { ...requestMeta, code: "STUDENT_ALREADY_BOUND" as const }
-      try {
-        await withAuditTransaction(async (tx, audit) => {
+    const attendee = student
+    // 取得課程鎖後重查狀態，與封存共用同一個寫入順序。綁定、稽核和點名一起提交。
+    const record = await withAuditTransaction(
+      async (tx, audit) => {
+        const course = await lockCourse(tx, session.courseId, "check-in")
+        if (course?.status !== "active") {
+          throw new ApiRouteError("課程已封存，無法點名", 403, {
+            code: "SESSION_CLOSED",
+            courseId: session.courseId,
+            studentId: attendee.id
+          })
+        }
+        const currentSession = await tx.attendanceSession.findUnique({
+          where: { id: session.id },
+          select: { status: true }
+        })
+        if (currentSession?.status !== "active") {
+          throw new ApiRouteError("Session 已關閉", 403, {
+            code: "SESSION_CLOSED",
+            courseId: session.courseId,
+            studentId: attendee.id
+          })
+        }
+
+        if (!attendee.userId || attendee.googleEmail !== userEmail) {
+          const bindMethod = matchedByName ? "name_match" : "email"
           const claimed = await tx.student.updateMany({
             where: {
-              id: boundStudent.id,
+              id: attendee.id,
               AND: [
                 { OR: [{ userId: null }, { userId: guard.user.id }] },
                 {
@@ -231,18 +245,24 @@ export async function POST(request: Request) {
             },
             data: { userId: guard.user.id, googleEmail: userEmail }
           })
-          if (claimed.count !== 1) throw new StudentBindingConflict()
+          if (claimed.count !== 1) {
+            throw new ApiRouteError("學生資料已綁定其他帳號，請聯絡課程管理員", 409, {
+              code: "STUDENT_ALREADY_BOUND",
+              courseId: session.courseId,
+              studentId: attendee.id
+            })
+          }
           await audit({
             eventType: "student_email_bind",
             actorId: guard.user.id,
             actorEmail: userEmail,
             target: {
-              studentId: boundStudent.id,
-              studentCode: boundStudent.studentCode,
-              studentName: boundStudent.name,
+              studentId: attendee.id,
+              studentCode: attendee.studentCode,
+              studentName: attendee.name,
               bindMethod
             },
-            oldValue: { googleEmail: boundStudent.googleEmail, userId: boundStudent.userId },
+            oldValue: { googleEmail: attendee.googleEmail, userId: attendee.userId },
             newValue: {
               googleEmail: userEmail,
               userId: guard.user.id,
@@ -253,39 +273,30 @@ export async function POST(request: Request) {
               userAgent: request.headers.get("user-agent")
             }
           })
-        })
-      } catch (cause) {
-        if (cause instanceof StudentBindingConflict) {
-          return error("學生資料已綁定其他帳號，請聯絡課程管理員", 409, {
-            ...bindConflict,
-            courseId: session.courseId,
-            studentId: student.id
-          })
         }
-        throw cause
-      }
-    }
 
-    const attendedAt = new Date()
-    // FR-015: officialStartTime is the sole late-judgment baseline — the admin
-    // may open the QR session before or after the official class start.
-    const status = attendanceStatus(
-      attendedAt,
-      session.officialStartTime,
-      session.course.lateThresholdMinutes
+        const attendedAt = new Date()
+        // FR-015: only the official start time determines whether attendance is late.
+        const status = attendanceStatus(
+          attendedAt,
+          session.officialStartTime,
+          session.course.lateThresholdMinutes
+        )
+        return tx.attendanceRecord.create({
+          data: {
+            sessionId: session.id,
+            studentId: attendee.id,
+            status,
+            attendedAt,
+            ipAddress: clientIp.ipAddress,
+            ipCountry,
+            ipCountryName: ipinfo.ipCountryName,
+            userAgent
+          }
+        })
+      },
+      { isolationLevel: "ReadCommitted" }
     )
-    const record = await prisma.attendanceRecord.create({
-      data: {
-        sessionId: session.id,
-        studentId: student.id,
-        status,
-        attendedAt,
-        ipAddress: clientIp.ipAddress,
-        ipCountry,
-        ipCountryName: ipinfo.ipCountryName,
-        userAgent: request.headers.get("user-agent")
-      }
-    })
     await safelyEnqueueRagicSync(record.sessionId, record.studentId)
     return json({
       message: "點名成功",

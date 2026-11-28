@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/api"
+import { getAdminStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
@@ -49,6 +50,7 @@ export async function GET(request: Request, props: any) {
   const params = await props.params
   const guard = await requireAdmin()
   if ("response" in guard) return guard.response
+  const isAuthorized = await getAdminStreamSessionCheck(request, guard.user.id)
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({
@@ -77,7 +79,21 @@ export async function GET(request: Request, props: any) {
           return false
         }
       }
+      const enqueueAuthorized = async (payload: string) => {
+        if (closed) return false
+        try {
+          if (await isAuthorized()) return enqueue(payload)
+        } catch {
+          // 資料庫無法確認權限時也關閉連線。
+        }
+        close()
+        return false
+      }
       request.signal.addEventListener("abort", close)
+      if (request.signal.aborted) {
+        close()
+        return
+      }
       const sendQr = async () => {
         try {
           if (closed) return
@@ -88,7 +104,7 @@ export async function GET(request: Request, props: any) {
             return
           }
           if (session.status !== "active") {
-            enqueue(
+            await enqueueAuthorized(
               event("session_status_changed", {
                 sessionId: params.id,
                 oldStatus: "active",
@@ -113,7 +129,7 @@ export async function GET(request: Request, props: any) {
           )
           const qrcodeDataUrl = await generateQRCodeDataURL(checkinUrl)
           if (
-            !enqueue(
+            !(await enqueueAuthorized(
               event("qrcode_update", {
                 token,
                 checkinUrl,
@@ -123,7 +139,7 @@ export async function GET(request: Request, props: any) {
                 validitySeconds: session.qrCodeValiditySeconds,
                 remainingSeconds: Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000))
               })
-            )
+            ))
           ) {
             return
           }
@@ -135,8 +151,8 @@ export async function GET(request: Request, props: any) {
             )
           }
           void attendanceCountEvent(params.id)
-            .then((payload) => {
-              if (payload) enqueue(payload)
+            .then(async (payload) => {
+              if (payload) await enqueueAuthorized(payload)
             })
             .catch(() => {
               // QR rotation should not be blocked by attendance summary refresh.

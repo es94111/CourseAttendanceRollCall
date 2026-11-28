@@ -3,6 +3,7 @@ import NextAuth from "next-auth"
 import Google from "next-auth/providers/google"
 import { extractEmailDomain } from "@/lib/auth-domain"
 import { resolveSignInRole } from "@/lib/auth-role"
+import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
@@ -18,7 +19,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   session: { strategy: "database" },
   cookies: {
     sessionToken: {
-      name: `${process.env.NODE_ENV === "production" ? "__Secure-" : ""}authjs.session-token`,
+      name: SESSION_TOKEN_COOKIE_NAME,
       options: {
         httpOnly: true,
         sameSite: "lax",

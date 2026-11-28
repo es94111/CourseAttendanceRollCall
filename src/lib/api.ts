@@ -19,6 +19,17 @@ export function json(data: unknown, init?: ResponseInit) {
 
 export type ErrorOptions = ErrorEventContext & { code?: ErrorEventCode }
 
+export class ApiRouteError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly options?: ErrorOptions
+  ) {
+    super(message)
+    this.name = "ApiRouteError"
+  }
+}
+
 /**
  * 回應錯誤給呼叫端，並同步（不等待）記錄一筆 ErrorEvent 供管理後台「錯誤紀錄」
  * 頁面查詢。未指定 code 時依 HTTP 狀態碼套用預設代碼，確保每個錯誤回應都帶有
@@ -91,6 +102,9 @@ export async function parseJson<T>(request: Request, schema: ZodSchema<T>) {
 }
 
 export function handleRouteError(cause: unknown, context?: ErrorEventContext) {
+  if (cause instanceof ApiRouteError) {
+    return error(cause.message, cause.status, { ...context, ...cause.options })
+  }
   const message = cause instanceof Error ? cause.message : String(cause)
   logger.error("api_error", { error: message })
   return error("伺服器內部錯誤", 500, {
