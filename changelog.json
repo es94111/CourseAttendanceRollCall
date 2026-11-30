@@ -1,6 +1,18 @@
 {
-  "currentVersion": "0.13.2",
+  "currentVersion": "0.13.3",
   "releases": [
+    {
+      "version": "0.13.3",
+      "date": "2026-11-30",
+      "title": "更新課程點名系統的套件與檢查工具",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "更新課程點名系統的執行依賴與檢查工具，並驗證點名、學生管理和資料庫操作可以維持原有行為。"
+        }
+      ]
+    },
     {
       "version": "0.13.2",
       "date": "2026-11-28",
