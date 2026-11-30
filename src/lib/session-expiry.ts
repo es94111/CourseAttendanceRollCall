@@ -1,12 +1,19 @@
+import type { AttendanceSession } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
+
+export function isPastSessionDeadline(
+  session: Pick<AttendanceSession, "createdAt" | "autoExpireMinutes">,
+  now = Date.now()
+) {
+  const { autoExpireMinutes, createdAt } = session
+  return Boolean(autoExpireMinutes && now > createdAt.getTime() + autoExpireMinutes * 60_000)
+}
 
 export async function expireSessionIfNeeded(sessionId: string) {
   const session = await prisma.attendanceSession.findUnique({ where: { id: sessionId } })
   if (!session) return null
-  if (session.status !== "active" || !session.autoExpireMinutes) return session
-  const expiresAt = session.createdAt.getTime() + session.autoExpireMinutes * 60_000
-  if (Date.now() <= expiresAt) return session
+  if (session.status !== "active" || !isPastSessionDeadline(session)) return session
   // 逾時檢查可能落後於封存或重新開啟，只有仍使用原逾時設定的活動時段可以轉為逾時。
   const [expired] = await prisma.attendanceSession.updateManyAndReturn({
     where: { id: sessionId, status: "active", autoExpireMinutes: session.autoExpireMinutes },

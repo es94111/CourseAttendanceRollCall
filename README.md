@@ -233,7 +233,7 @@ Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。
 ```bash
 docker build \
   -f docker/Dockerfile \
-  -t ghcr.io/<owner>/course-attendance-rollcall:latest \
+  -t ghcr.io/<owner>/courseattendancerollcall:latest \
   .
 ```
 
@@ -266,7 +266,7 @@ docker run -d \
   --env-file .env.production \
   -v /var/log/rollcall:/app/logs \
   -p 3000:3000 \
-  ghcr.io/<owner>/course-attendance-rollcall:latest
+  ghcr.io/<owner>/courseattendancerollcall:latest
 ```
 
 ### 方法四：CI/CD 自動建置與推送

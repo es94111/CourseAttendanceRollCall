@@ -130,6 +130,7 @@ function makeRequest(token: string, sessionId = SESSION_ID) {
 
 function stubHappyPath(session = makeSession()) {
   prismaMock.attendanceSession.findUnique.mockResolvedValue(session)
+  prismaMock.$queryRaw.mockResolvedValue([session])
   prismaMock.student.findFirst.mockResolvedValue(STUDENT)
   prismaMock.courseEnrollment.findUnique.mockResolvedValue({ id: "enroll-1" })
   prismaMock.systemSetting.findUnique.mockResolvedValue(null)
@@ -146,7 +147,7 @@ async function callPost(request: Request) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  prismaMock.$queryRaw.mockResolvedValue([{ status: "active" }])
+  prismaMock.$queryRaw.mockResolvedValue([makeSession()])
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
   )
@@ -175,7 +176,9 @@ describe("POST /api/attendance — same-IP limit", () => {
     )
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
   })
+})
 
+describe("POST /api/attendance — session and QR deadlines", () => {
   it("does not write attendance if the session expires before it can be locked", async () => {
     stubHappyPath()
     prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
@@ -189,6 +192,54 @@ describe("POST /api/attendance — same-IP limit", () => {
     expect((await response.json()).code).toBe("SESSION_CLOSED")
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
   })
+
+  it.each([
+    {
+      label: "session deadline",
+      autoExpireMinutes: 1,
+      tokenAgeMs: 0,
+      code: "SESSION_CLOSED",
+      status: 403
+    },
+    {
+      label: "QR grace period",
+      autoExpireMinutes: null,
+      tokenAgeMs: 74_000,
+      code: "TOKEN_INVALID",
+      status: 400
+    }
+  ])(
+    "rejects a request that crosses the $label before taking the session lock",
+    async (scenario) => {
+      const startTime = Date.now()
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(startTime)
+      try {
+        const session = makeSession({
+          createdAt: new Date(startTime - 59_000),
+          autoExpireMinutes: scenario.autoExpireMinutes
+        })
+        stubHappyPath(session)
+        prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+        prismaMock.$queryRaw
+          .mockResolvedValueOnce([{ status: "active" }])
+          .mockImplementationOnce(async () => {
+            vi.setSystemTime(startTime + 2_000)
+            return [session]
+          })
+
+        const response = await callPost(
+          makeRequest(generateToken(SESSION_ID, startTime - scenario.tokenAgeMs))
+        )
+
+        expect(response.status).toBe(scenario.status)
+        expect((await response.json()).code).toBe(scenario.code)
+        expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
 })
 
 describe("POST /api/attendance — late judgment baseline (F-1 / FR-015)", () => {

@@ -12,7 +12,7 @@
 
 ## 技術背景（Technical Context）
 
-**語言／版本**：TypeScript 6.x + Node.js 24 LTS（Next.js 16 要求）
+**語言／版本**：TypeScript 7.x + Node.js 26 LTS
 
 **主要依賴**：
 - `next`（最新版，App Router）

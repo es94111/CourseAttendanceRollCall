@@ -119,6 +119,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.images.outputs.names }}
+          flavor: latest=false
           tags: |
             type=ref,event=branch
             type=ref,event=tag
