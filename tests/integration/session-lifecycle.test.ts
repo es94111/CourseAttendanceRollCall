@@ -81,6 +81,7 @@ import { DELETE as archiveCourse } from "@/app/api/courses/[id]/route"
 import { POST as createSession } from "@/app/api/courses/[id]/sessions/route"
 import { POST as closeSession } from "@/app/api/sessions/[id]/close/route"
 import { POST as reopenSession } from "@/app/api/sessions/[id]/reopen/route"
+import { PATCH as changeSessionSettings } from "@/app/api/sessions/[id]/route"
 import { GET as sessionStream } from "@/app/api/sessions/[id]/stream/route"
 import { POST as voidSession } from "@/app/api/sessions/[id]/void/route"
 
@@ -313,8 +314,10 @@ describe("POST /api/sessions/[id]/close — close rules (FR-007a)", () => {
     expect(response.status).toBe(200)
   })
 
-  it("refuses to close a voided session (voided is terminal)", async () => {
-    prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "voided" }))
+  it("preserves a session voided before it acquires the course lock", async () => {
+    prismaMock.attendanceSession.findUnique
+      .mockResolvedValueOnce(makeSession({ status: "closed" }))
+      .mockResolvedValueOnce(makeSession({ status: "voided" }))
 
     const response = await callPost(closeSession, adminRequest(), routeParams())
 
@@ -443,8 +446,10 @@ describe("POST /api/sessions/[id]/void — void rules (FR-007)", () => {
     })
   })
 
-  it("refuses to void an active session without closing first", async () => {
-    prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "active" }))
+  it("preserves a session reopened before it acquires the course lock", async () => {
+    prismaMock.attendanceSession.findUnique
+      .mockResolvedValueOnce(makeSession({ status: "closed" }))
+      .mockResolvedValueOnce(makeSession({ status: "active" }))
 
     const response = await callPost(voidSession, adminRequest({ reason: "誤開" }), routeParams())
 
@@ -457,5 +462,25 @@ describe("POST /api/sessions/[id]/void — void rules (FR-007)", () => {
 
     expect(response.status).toBe(400)
     expect(prismaMock.attendanceSession.findUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe("PATCH /api/sessions/[id] — settings lifecycle", () => {
+  it("does not change or audit settings when the conditional write finds an expired session", async () => {
+    prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession())
+    prismaMock.attendanceSession.updateManyAndReturn.mockResolvedValue([])
+
+    const response = await callPost(
+      changeSessionSettings,
+      adminRequest({ qrCodeValiditySeconds: 30 }),
+      routeParams()
+    )
+
+    expect(response.status).toBe(403)
+    expect(prismaMock.attendanceSession.updateManyAndReturn).toHaveBeenCalledWith({
+      where: { id: SESSION_ID, status: "active" },
+      data: { qrCodeValiditySeconds: 30 }
+    })
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled()
   })
 })

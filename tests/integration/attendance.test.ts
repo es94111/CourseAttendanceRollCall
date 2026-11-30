@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { POST } from "@/app/api/attendance/route"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
 import { generateToken } from "@/lib/hmac"
+import { getClientIpMetadata } from "@/lib/request-ip"
 
 // Route-level integration tests for the check-in critical path.
 // The Prisma client and external integrations are mocked at the module
@@ -35,7 +36,7 @@ const prismaMock = vi.hoisted(() => ({
   errorEvent: {
     create: vi.fn(async () => ({}))
   },
-  $queryRaw: vi.fn(),
+  $queryRaw: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
   $transaction: vi.fn((...args: unknown[]): Promise<unknown> => Promise.resolve(args))
 }))
 
@@ -56,6 +57,12 @@ vi.mock("next/headers", () => ({
 vi.mock("@/lib/connection-access", () => ({
   checkConnectionAccess: vi.fn(async () => ({ allowed: true, reason: null, rule: null })),
   evaluateConnectionAccess: vi.fn(async () => ({ allowed: true, reason: null, rule: null }))
+}))
+vi.mock("@/lib/request-ip", () => ({
+  getClientIpMetadata: vi.fn(() => ({
+    ipAddress: null as string | null,
+    ipCountry: null as string | null
+  }))
 }))
 vi.mock("@/lib/ipinfo", () => ({
   lookupIpinfo: vi.fn(async () => ({
@@ -143,6 +150,45 @@ beforeEach(() => {
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
   )
+})
+
+describe("POST /api/attendance — same-IP limit", () => {
+  it("checks capacity after serializing writes for the session and IP", async () => {
+    stubHappyPath()
+    vi.mocked(getClientIpMetadata).mockReturnValueOnce({ ipAddress: "192.0.2.10", ipCountry: null })
+    prismaMock.systemSetting.findUnique.mockResolvedValue({ value: "1" })
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.count.mockResolvedValue(1)
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(429)
+    expect((await response.json()).code).toBe("IP_SHARE_LIMIT_EXCEEDED")
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(3)
+    const [advisoryLock, ...parameters] = prismaMock.$queryRaw.mock.calls[1]
+    const [sessionLock] = prismaMock.$queryRaw.mock.calls[2]
+    expect(String(advisoryLock)).toContain("pg_advisory_xact_lock")
+    expect(String(sessionLock)).toContain("FOR SHARE")
+    expect(parameters).toEqual([SESSION_ID, "192.0.2.10"])
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
+      prismaMock.attendanceRecord.count.mock.invocationCallOrder[0]
+    )
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
+  it("does not write attendance if the session expires before it can be locked", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([{ status: "active" }])
+      .mockResolvedValueOnce([{ status: "expired" }])
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(403)
+    expect((await response.json()).code).toBe("SESSION_CLOSED")
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
 })
 
 describe("POST /api/attendance — late judgment baseline (F-1 / FR-015)", () => {

@@ -1,6 +1,26 @@
 {
-  "currentVersion": "0.13.3",
+  "currentVersion": "0.13.4",
   "releases": [
+    {
+      "version": "0.13.4",
+      "date": "2026-11-30",
+      "title": "修正點名競態與建置安全警告",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "關閉、作廢與修改點名場次時，會再次確認場次狀態。相同場次與連線 IP 的點名上限也會在寫入前一併檢查，避免同時送出多筆請求時超過設定值。"
+        },
+        {
+          "tag": "fixed",
+          "text": "學生點名頁可以在瀏覽器授權後使用相機重新掃描 QR Code。"
+        },
+        {
+          "tag": "improved",
+          "text": "建置與測試改用 Node.js 26 LTS。容器更新 zlib，並將登入憑證改由部署環境在啟動時提供。"
+        }
+      ]
+    },
     {
       "version": "0.13.3",
       "date": "2026-11-30",

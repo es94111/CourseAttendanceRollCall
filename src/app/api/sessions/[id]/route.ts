@@ -1,5 +1,6 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
+import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
 import { sessionSettingsPatchSchema } from "@/lib/validation"
@@ -34,26 +35,39 @@ export async function PATCH(request: Request, props: any) {
   const parsed = await parseJson(request, sessionSettingsPatchSchema)
   if ("response" in parsed) return parsed.response
   try {
-    const existing = await prisma.attendanceSession.findUnique({ where: { id: params.id } })
+    const existing = await prisma.attendanceSession.findUnique({
+      where: { id: params.id },
+      select: { courseId: true }
+    })
     if (!existing) return error("點名 Session 不存在", 404)
-    if (existing.status !== "active") return error("只能修改進行中的 Session", 403)
 
     // 場次設定與稽核同一交易：稽核失敗時設定不會變更。
-    const session = await withAuditTransaction(async (tx, audit) => {
-      const updated = await tx.attendanceSession.update({
-        where: { id: params.id },
-        data: { qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds }
-      })
-      await audit({
-        eventType: "session_settings_update",
-        actorId: guard.user.id,
-        actorEmail: guard.user.email ?? "",
-        target: { sessionId: params.id, courseId: existing.courseId },
-        oldValue: { qrCodeValiditySeconds: existing.qrCodeValiditySeconds },
-        newValue: { qrCodeValiditySeconds: updated.qrCodeValiditySeconds }
-      })
-      return updated
-    })
+    const session = await withAuditTransaction(
+      async (tx, audit) => {
+        const course = await lockCourse(tx, existing.courseId, "manage")
+        if (!course) throw new ApiRouteError("點名 Session 不存在", 404)
+        const current = await tx.attendanceSession.findUnique({
+          where: { id: params.id },
+          select: { qrCodeValiditySeconds: true }
+        })
+        if (!current) throw new ApiRouteError("點名 Session 不存在", 404)
+        const [updated] = await tx.attendanceSession.updateManyAndReturn({
+          where: { id: params.id, status: "active" },
+          data: { qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds }
+        })
+        if (!updated) throw new ApiRouteError("只能修改進行中的 Session", 403)
+        await audit({
+          eventType: "session_settings_update",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: { sessionId: params.id, courseId: existing.courseId },
+          oldValue: { qrCodeValiditySeconds: current.qrCodeValiditySeconds },
+          newValue: { qrCodeValiditySeconds: updated.qrCodeValiditySeconds }
+        })
+        return updated
+      },
+      { isolationLevel: "ReadCommitted" }
+    )
     return json(session)
   } catch (cause) {
     return handleRouteError(cause)

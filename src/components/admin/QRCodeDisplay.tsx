@@ -1,5 +1,6 @@
 "use client"
 
+import Image from "next/image"
 import { useEffect, useState } from "react"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { sessionStatusLabel } from "@/lib/status-label"
@@ -68,7 +69,13 @@ export function QRCodeDisplay({
       {status === "active" ? (
         <>
           {qr ? (
-            <img src={qr} alt={t("點名 QR Code", "Roll-call QR code")} width={320} height={320} />
+            <Image
+              src={qr}
+              alt={t("點名 QR Code", "Roll-call QR code")}
+              width={320}
+              height={320}
+              unoptimized
+            />
           ) : (
             <div
               className="grid place-items-center"

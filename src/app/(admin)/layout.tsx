@@ -7,7 +7,7 @@ import { getPreferences } from "@/lib/i18n-server"
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const session = await auth()
-  if (!session?.user || session.user.role !== "admin") redirect("/login")
+  if (session?.user?.role !== "admin") redirect("/login")
 
   // API routes enforce connection rules via requireUser/requireAdmin; SSR pages
   // must enforce them too, otherwise blocked sources can still read PII that

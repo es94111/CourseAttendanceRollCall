@@ -31,19 +31,12 @@ jobs:
           push: false
           load: true
           tags: app:scan
-          build-args: |
-            DATABASE_URL=postgresql://postgres:password@localhost:5432/rollcall
-            NEXTAUTH_URL=http://localhost:3000
-            NEXTAUTH_SECRET=ci-nextauth-secret-with-at-least-thirty-two-chars
-            GOOGLE_CLIENT_ID=ci-google-client-id
-            GOOGLE_CLIENT_SECRET=ci-google-client-secret
-            QR_SECRET=ci-qr-secret-with-at-least-thirty-two-characters
-            ADMIN_EMAILS=admin@example.edu
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Run Trivy vulnerability scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.76.2
           image-ref: app:scan
           format: table
           severity: CRITICAL,HIGH

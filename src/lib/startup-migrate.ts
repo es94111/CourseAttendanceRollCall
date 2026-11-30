@@ -165,7 +165,8 @@ function resolvePrismaBinary(): string | null {
     path.join(process.cwd(), "node_modules", "prisma", "build", "index.js")
   ]
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate
+    // 正式容器提供 Prisma CLI，standalone 建置則由 Next.js 設定追蹤所需檔案。
+    if (existsSync(/* turbopackIgnore: true */ candidate)) return candidate
   }
   return null
 }

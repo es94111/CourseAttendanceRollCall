@@ -414,6 +414,14 @@ a:hover {
   color: var(--color-primary-900);
 }
 
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
@@ -422,14 +430,6 @@ textarea:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
 }
 
 ::selection {
@@ -503,16 +503,6 @@ textarea {
     transform var(--duration-fast) var(--ease-out);
 }
 
-.btn:hover:not(:disabled) {
-  --btn-bg: var(--color-primary-strong);
-  --btn-bd: var(--color-primary-strong);
-  box-shadow: var(--shadow-sm);
-}
-
-.btn:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -568,6 +558,7 @@ textarea {
   letter-spacing: 0.01em;
 }
 
+/* biome-ignore-start lint/style/noDescendingSpecificity: Keep field borders after the focus ring so the existing radius priority is preserved. */
 .field input,
 .field select,
 .field textarea,
@@ -601,26 +592,9 @@ textarea {
   line-height: 1.5;
 }
 
-.field input:hover:not(:disabled),
-.field select:hover:not(:disabled),
-.field textarea:hover:not(:disabled) {
-  border-color: var(--color-primary-300);
-}
-
-.field input:focus,
-.field select:focus,
-.field textarea:focus {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-focus-ring);
-}
-
-.field input:disabled,
-.field select:disabled,
-.field textarea:disabled {
-  background: var(--color-bg-muted);
-  color: var(--color-text-muted);
-  cursor: not-allowed;
-}
+/*
+  biome-ignore-end lint/style/noDescendingSpecificity: End base field styles.
+*/
 
 .field .hint {
   font-size: 0.8125rem;
@@ -651,14 +625,6 @@ thead th {
   top: 0;
 }
 
-thead th:first-child {
-  border-top-left-radius: var(--radius-md);
-}
-
-thead th:last-child {
-  border-top-right-radius: var(--radius-md);
-}
-
 tbody td {
   padding: 12px;
   text-align: left;
@@ -672,10 +638,6 @@ tbody tr {
 
 tbody tr:hover {
   background: var(--color-primary-50);
-}
-
-tbody tr:last-child td {
-  border-bottom: 0;
 }
 
 /* ===========================================================
@@ -945,24 +907,23 @@ tbody tr:last-child td {
   border-left-color: var(--color-success);
   background: var(--color-success-soft);
 }
-.status-card.success strong {
-  color: var(--color-success-text);
+
+.audit-detail-summary strong {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-primary-900);
+  font-size: 1rem;
+  line-height: 1.55;
 }
 
 .status-card.error {
   border-left-color: var(--color-danger);
   background: var(--color-danger-soft);
 }
-.status-card.error strong {
-  color: var(--color-danger-text);
-}
 
 .status-card.info {
   border-left-color: var(--color-info);
   background: var(--color-info-soft);
-}
-.status-card.info strong {
-  color: var(--color-info-text);
 }
 
 /* 錯誤代碼小標籤：在學生／管理員畫面上以等寬字體標示穩定錯誤代碼 */
@@ -1032,14 +993,6 @@ tbody tr:last-child td {
   background: var(--color-primary-50);
 }
 
-.audit-detail-summary strong {
-  display: block;
-  margin-top: 6px;
-  color: var(--color-primary-900);
-  font-size: 1rem;
-  line-height: 1.55;
-}
-
 .audit-detail-table {
   margin-top: 8px;
   table-layout: fixed;
@@ -1051,6 +1004,14 @@ tbody tr:last-child td {
   overflow-wrap: anywhere;
 }
 
+thead th:first-child {
+  border-top-left-radius: var(--radius-md);
+}
+
+thead th:last-child {
+  border-top-right-radius: var(--radius-md);
+}
+
 .audit-detail-table tbody th {
   width: 28%;
   border-bottom: 1px solid var(--color-border);
@@ -1059,10 +1020,6 @@ tbody tr:last-child td {
   font-weight: 600;
   text-align: left;
   vertical-align: top;
-}
-
-.audit-detail-table tbody tr:last-child th {
-  border-bottom: 0;
 }
 
 .audit-identifier {
@@ -1435,12 +1392,6 @@ body {
   height: 23px;
 }
 
-.admin-brand > span:last-child,
-.student-app-header .brand > span:last-child {
-  display: grid;
-  line-height: 1.25;
-}
-
 .admin-brand strong {
   font-size: 1.0625rem;
   letter-spacing: 0.02em;
@@ -1521,11 +1472,6 @@ body {
 .admin-nav-icon svg {
   width: 19px;
   height: 19px;
-}
-
-.admin-nav-link > span:last-child {
-  display: grid;
-  min-width: 0;
 }
 
 .admin-nav-link strong {
@@ -1641,13 +1587,6 @@ body {
   letter-spacing: -0.035em;
 }
 
-.page-header-copy > p:not(.page-eyebrow) {
-  max-width: 680px;
-  margin: 8px 0 0;
-  color: var(--color-text-muted);
-  font-size: 0.95rem;
-}
-
 .page-back-link {
   display: inline-flex;
   align-items: center;
@@ -1670,6 +1609,7 @@ body {
   flex-wrap: wrap;
 }
 
+/* biome-ignore lint/style/noDescendingSpecificity: This surface override does not set the sibling rule’s margin. */
 .panel {
   border-color: var(--color-panel-border);
   border-radius: 16px;
@@ -1717,21 +1657,6 @@ body {
   padding: 0;
 }
 
-.data-panel > .panel-header,
-.data-panel > .filter-bar,
-.data-panel > .filter-summary {
-  margin-left: 22px;
-  margin-right: 22px;
-}
-
-.data-panel > .panel-header {
-  padding-top: 22px;
-}
-
-.data-panel > .empty-state {
-  margin: 0 22px 22px;
-}
-
 .table-scroll {
   width: 100%;
   overflow-x: auto;
@@ -1753,8 +1678,16 @@ body {
   font-size: 0.71rem;
 }
 
+.audit-detail-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+
 .data-panel tbody td {
   padding: 15px 16px;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .data-panel tbody tr:last-child td {
@@ -1791,11 +1724,6 @@ body {
     transform var(--duration-fast);
 }
 
-.course-name-link:hover span {
-  opacity: 1;
-  transform: translateX(0);
-}
-
 .actions-column {
   width: 1%;
   white-space: nowrap;
@@ -1806,12 +1734,6 @@ body {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.row-actions .btn {
-  min-height: 34px;
-  padding: 0 10px;
-  font-size: 0.78rem;
 }
 
 .filter-bar,
@@ -1893,6 +1815,37 @@ body {
   font-size: 0.75rem;
 }
 
+.data-panel > .panel-header,
+.data-panel > .filter-bar,
+.data-panel > .filter-summary {
+  margin-left: 22px;
+  margin-right: 22px;
+}
+
+.data-panel > .panel-header {
+  padding-top: 22px;
+}
+
+.data-panel > .empty-state {
+  margin: 0 22px 22px;
+}
+
+.row-actions .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+}
+
+.btn:hover:not(:disabled) {
+  --btn-bg: var(--color-primary-strong);
+  --btn-bd: var(--color-primary-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
 .check-filter {
   display: inline-flex;
   align-items: center;
@@ -1972,6 +1925,10 @@ a.stat-card:hover {
     linear-gradient(135deg, var(--color-create-card-from) 0%, var(--color-create-card-to) 100%);
 }
 
+.section-heading {
+  justify-content: flex-start;
+}
+
 .create-course-card .section-heading {
   align-items: center;
   margin-bottom: 0;
@@ -1981,10 +1938,6 @@ a.stat-card:hover {
   padding-top: 20px;
   margin-top: 18px;
   border-top: 1px solid var(--color-primary-200);
-}
-
-.section-heading {
-  justify-content: flex-start;
 }
 
 .section-heading-icon {
@@ -2002,10 +1955,6 @@ a.stat-card:hover {
 .section-heading-icon svg {
   width: 19px;
   height: 19px;
-}
-
-.section-heading > div:nth-child(2) {
-  flex: 1 1 auto;
 }
 
 .form-grid {
@@ -2069,6 +2018,10 @@ a.stat-card:hover {
 .course-overview > div {
   padding: 16px 18px;
   border-right: 1px solid var(--color-border);
+}
+
+.section-heading > div:nth-child(2) {
+  flex: 1 1 auto;
 }
 
 .course-overview > div:last-child {
@@ -2164,12 +2117,6 @@ a.stat-card:hover {
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
-}
-
-.advanced-settings summary span {
-  color: var(--color-text-muted);
-  font-size: 0.72rem;
-  font-weight: 500;
 }
 
 .advanced-settings[open] summary {
@@ -2341,11 +2288,6 @@ a.stat-card:hover {
   font-weight: 850;
 }
 
-.file-drop > span:nth-child(2) {
-  display: grid;
-  min-width: 0;
-}
-
 .file-drop strong,
 .file-drop small {
   overflow: hidden;
@@ -2371,6 +2313,27 @@ a.stat-card:hover {
   clip: rect(0 0 0 0);
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+.field input:disabled,
+.field select:disabled,
+.field textarea:disabled {
+  background: var(--color-bg-muted);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.field input:hover:not(:disabled),
+.field select:hover:not(:disabled),
+.field textarea:hover:not(:disabled) {
+  border-color: var(--color-primary-300);
 }
 
 .import-result {
@@ -2422,6 +2385,13 @@ a.stat-card:hover {
   font-size: 0.8rem;
 }
 
+.page-header-copy > p:not(.page-eyebrow) {
+  max-width: 680px;
+  margin: 8px 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+}
+
 .attendance-rate {
   display: grid;
   min-width: 74px;
@@ -2443,10 +2413,6 @@ a.stat-card:hover {
   line-height: 1.2;
 }
 
-.attendance-rate.warning strong {
-  color: var(--color-warning-strong);
-}
-
 .attendance-rate span {
   color: var(--color-text-muted);
   font-size: 0.64rem;
@@ -2458,8 +2424,8 @@ a.stat-card:hover {
   border-radius: 11px;
 }
 
-.student-app-header .brand small,
-.student-account small {
+.student-account small,
+.student-app-header .brand small {
   display: block;
   color: var(--color-text-muted);
   font-size: 0.68rem;
@@ -2480,6 +2446,57 @@ a.stat-card:hover {
 .student-account strong {
   color: var(--color-primary-900);
   font-size: 0.8rem;
+}
+
+/*
+  Component states and structural overrides
+*/
+
+.advanced-settings summary span {
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.course-name-link:hover span {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.admin-brand > span:last-child {
+  display: grid;
+  line-height: 1.25;
+}
+
+.admin-nav-link > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.file-drop > span:nth-child(2) {
+  display: grid;
+  min-width: 0;
+}
+
+.student-app-header .brand > span:last-child {
+  display: grid;
+  line-height: 1.25;
+}
+
+.status-card.success strong {
+  color: var(--color-success-text);
+}
+
+.status-card.error strong {
+  color: var(--color-danger-text);
+}
+
+.status-card.info strong {
+  color: var(--color-info-text);
+}
+
+.attendance-rate.warning strong {
+  color: var(--color-warning-strong);
 }
 
 .sr-only {
@@ -2696,10 +2713,6 @@ a.stat-card:hover {
     flex-wrap: wrap;
   }
 
-  .create-course-card .section-heading .btn {
-    width: 100%;
-  }
-
   .form-grid,
   .advanced-settings .form-grid {
     grid-template-columns: 1fr;
@@ -2842,6 +2855,10 @@ a.stat-card:hover {
     grid-column: 1 / -1;
     width: 100%;
   }
+
+  .create-course-card .section-heading .btn {
+    width: 100%;
+  }
 }
 
 @media (max-width: 480px) {
@@ -2867,11 +2884,6 @@ a.stat-card:hover {
     grid-template-columns: 1fr;
   }
 
-  .student-summary .stat-card:last-child,
-  .course-overview > div:last-child {
-    grid-column: auto;
-  }
-
   .course-overview {
     grid-template-columns: 1fr;
   }
@@ -2881,6 +2893,11 @@ a.stat-card:hover {
   .course-overview > div:nth-child(even) {
     border-right: 0;
     border-bottom: 1px solid var(--color-border);
+  }
+
+  .student-summary .stat-card:last-child,
+  .course-overview > div:last-child {
+    grid-column: auto;
   }
 
   .course-overview > div:last-child {

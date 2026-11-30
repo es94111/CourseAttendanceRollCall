@@ -1,3 +1,4 @@
+import type { SessionStatus } from "@prisma/client"
 import { ApiRouteError, error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
@@ -184,26 +185,7 @@ export async function POST(request: Request) {
       })
     }
     const ipShareLimit = await getIpShareLimit()
-    if (ipShareLimit > 0 && clientIp.ipAddress) {
-      const recentSameIp = await prisma.attendanceRecord.count({
-        where: {
-          sessionId: session.id,
-          ipAddress: clientIp.ipAddress,
-          studentId: { not: student.id }
-        }
-      })
-      if (recentSameIp >= ipShareLimit) {
-        return error("此連線已為多位學生簽到，請改由本人裝置完成點名", 429, {
-          ...requestMeta,
-          code: "IP_SHARE_LIMIT_EXCEEDED",
-          courseId: session.courseId,
-          studentId: student.id,
-          ipAddress: clientIp.ipAddress,
-          ipCountry,
-          detail: { ipShareLimit, recentSameIp }
-        })
-      }
-    }
+    const limitedIpAddress = ipShareLimit > 0 ? clientIp.ipAddress : null
     const attendee = student
     // 取得課程鎖後重查狀態，與封存共用同一個寫入順序。綁定、稽核和點名一起提交。
     const record = await withAuditTransaction(
@@ -216,16 +198,43 @@ export async function POST(request: Request) {
             studentId: attendee.id
           })
         }
-        const currentSession = await tx.attendanceSession.findUnique({
-          where: { id: session.id },
-          select: { status: true }
-        })
+        if (limitedIpAddress) {
+          // 相同場次、相同來源 IP 的計數與寫入必須依序完成。
+          await tx.$queryRaw`
+            SELECT 1 FROM pg_advisory_xact_lock(hashtext(${session.id}), hashtext(${limitedIpAddress}))
+          `
+        }
+        // 多位學生可同時點名。自動逾時與其他場次狀態異動會等這筆交易結束。
+        const [currentSession] = await tx.$queryRaw<{ status: SessionStatus }[]>`
+          SELECT "status"::text AS "status" FROM "attendance_sessions"
+          WHERE "id" = ${session.id} FOR SHARE
+        `
         if (currentSession?.status !== "active") {
           throw new ApiRouteError("Session 已關閉", 403, {
             code: "SESSION_CLOSED",
             courseId: session.courseId,
             studentId: attendee.id
           })
+        }
+
+        if (limitedIpAddress) {
+          const recentSameIp = await tx.attendanceRecord.count({
+            where: {
+              sessionId: session.id,
+              ipAddress: limitedIpAddress,
+              studentId: { not: attendee.id }
+            }
+          })
+          if (recentSameIp >= ipShareLimit) {
+            throw new ApiRouteError("此連線已為多位學生簽到，請改由本人裝置完成點名", 429, {
+              code: "IP_SHARE_LIMIT_EXCEEDED",
+              courseId: session.courseId,
+              studentId: attendee.id,
+              ipAddress: limitedIpAddress,
+              ipCountry,
+              detail: { ipShareLimit, recentSameIp }
+            })
+          }
         }
 
         if (!attendee.userId || attendee.googleEmail !== userEmail) {
