@@ -9,8 +9,8 @@
 | 工具 | 最低版本 | 說明 |
 |------|---------|------|
 | Docker Desktop | 4.x | 容器化本地開發環境 |
-| Node.js | 20 LTS | 本地開發（選用，Docker 已包含） |
-| pnpm | 9.x | 套件管理工具（或 npm/yarn 亦可） |
+| Node.js | 26 LTS | 本地開發（選用，Docker 已包含） |
+| npm | 隨 Node.js 安裝 | 依 `package-lock.json` 安裝套件 |
 | Google Cloud Console 帳號 | — | 設定 OAuth 2.0 憑證 |
 
 ---
@@ -29,10 +29,10 @@ cd CourseAttendanceRollCall
 複製範本並填入實際值：
 
 ```bash
-cp .env.example .env.local
+cp .env.example .env
 ```
 
-編輯 `.env.local`：
+編輯 `.env`：
 
 ```env
 # 資料庫（Docker Compose 本地開發）
@@ -61,7 +61,7 @@ ADMIN_EMAILS="admin@school.edu,teacher@school.edu"
 2. 建立「OAuth 2.0 Client ID」，類型選「Web application」
 3. 加入授權來源：`http://localhost:3000`
 4. 加入 Callback URL：`http://localhost:3000/api/auth/callback/google`
-5. 複製 Client ID 與 Client Secret 填入 `.env.local`
+5. 複製 Client ID 與 Client Secret 填入 `.env`
 
 ---
 
@@ -70,33 +70,31 @@ ADMIN_EMAILS="admin@school.edu,teacher@school.edu"
 ### 方式 A：Docker Compose（推薦）
 
 ```bash
-# 啟動 PostgreSQL + 應用程式
-docker compose up -d
+# 啟動 PostgreSQL 與應用程式。應用程式啟動時會套用資料庫遷移。
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 
 # 查看日誌
-docker compose logs -f app
-
-# 執行資料庫 Migration
-docker compose exec app pnpm prisma migrate dev
+docker compose --env-file .env -f docker/docker-compose.yml logs -f app
 
 # 停止環境
-docker compose down
+docker compose --env-file .env -f docker/docker-compose.yml down
 ```
 
 ### 方式 B：僅 PostgreSQL 用 Docker，Next.js 本地執行
 
 ```bash
 # 啟動 PostgreSQL
-docker compose up -d db
+docker compose --env-file .env -f docker/docker-compose.yml up -d db
 
 # 安裝依賴
-pnpm install
+npm ci
 
-# 執行資料庫 Migration
-pnpm prisma migrate dev
+# 產生 Prisma Client 並套用資料庫遷移
+npm run prisma:generate
+npx prisma migrate deploy
 
 # 啟動 Next.js 開發伺服器
-pnpm dev
+npm run dev
 ```
 
 ---
@@ -114,7 +112,7 @@ pnpm dev
 
 ## 6. 初始管理員設定
 
-1. 確認 `.env.local` 的 `ADMIN_EMAILS` 包含你的 Google Email
+1. 確認 `.env` 的 `ADMIN_EMAILS` 包含你的 Google Email
 2. 開啟 `http://localhost:3000/login`
 3. 點擊「以 Google 帳號登入」
 4. 完成 Google OAuth 後，系統自動將你的帳號設為 `admin`
@@ -126,25 +124,25 @@ pnpm dev
 
 ```bash
 # 執行測試
-pnpm test
+npm test
 
 # 執行特定測試檔
-pnpm vitest run tests/unit/lib/hmac.test.ts
+npm test -- tests/unit/lib/hmac.test.ts
 
 # Prisma Studio（資料庫 GUI）
-pnpm prisma studio
+npx prisma studio
 
 # 建立新 Migration
-pnpm prisma migrate dev --name add_new_field
+npx prisma migrate dev --name add_new_field
 
 # 重置資料庫（清除所有資料並重新 migrate）
-pnpm prisma migrate reset
+npx prisma migrate reset
 
 # 型別檢查
-pnpm tsc --noEmit
+npx tsc --noEmit
 
-# 程式碼格式化
-pnpm lint
+# 程式碼檢查
+npm run check
 ```
 
 ---

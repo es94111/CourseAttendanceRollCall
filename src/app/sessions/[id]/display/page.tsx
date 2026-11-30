@@ -12,7 +12,7 @@ import { sessionStatusLabel } from "@/lib/status-label"
 export default async function SessionDisplayPage(props: any) {
   const params = await props.params
   const sessionUser = await auth()
-  if (!sessionUser?.user || sessionUser.user.role !== "admin") redirect("/login")
+  if (sessionUser?.user?.role !== "admin") redirect("/login")
 
   // This page streams live check-in tokens; keep it under the same
   // connection rules as the API that issues them.

@@ -1,3 +1,4 @@
+import type { AttendanceSession } from "@prisma/client"
 import { ApiRouteError, error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
@@ -8,11 +9,38 @@ import { lookupIpinfo } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { getClientIpMetadata } from "@/lib/request-ip"
-import { attendanceStatus, expireSessionIfNeeded } from "@/lib/session-expiry"
+import {
+  attendanceStatus,
+  expireSessionIfNeeded,
+  isPastSessionDeadline
+} from "@/lib/session-expiry"
 import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { getIpShareLimit } from "@/lib/system-settings"
 import { toTaipeiIso } from "@/lib/time"
 import { attendanceSchema } from "@/lib/validation"
+
+type TokenSettings = Pick<
+  AttendanceSession,
+  "courseId" | "gracePeriodSeconds" | "qrCodeValiditySeconds"
+>
+type LockedSession = TokenSettings &
+  Pick<AttendanceSession, "status" | "createdAt" | "autoExpireMinutes">
+
+function assertCheckinToken(
+  token: string,
+  sessionId: string,
+  { courseId, gracePeriodSeconds, qrCodeValiditySeconds }: TokenSettings,
+  now = Date.now()
+) {
+  const result = verifyToken(token, gracePeriodSeconds, now, qrCodeValiditySeconds)
+  if (!result.valid || result.sessionId !== sessionId) {
+    throw new ApiRouteError("點名連結已失效，請重新掃描最新的 QR Code", 400, {
+      code: "TOKEN_INVALID",
+      courseId,
+      detail: { qrCodeValiditySeconds, gracePeriodSeconds }
+    })
+  }
+}
 
 export async function POST(request: Request) {
   const guard = await requireUser()
@@ -46,23 +74,7 @@ export async function POST(request: Request) {
     })
     if (!session)
       return error("點名 Session 不存在", 404, { ...requestMeta, code: "SESSION_NOT_FOUND" })
-    const tokenResult = verifyToken(
-      parsed.data.token,
-      session.gracePeriodSeconds,
-      Date.now(),
-      session.qrCodeValiditySeconds
-    )
-    if (!tokenResult.valid || tokenResult.sessionId !== parsed.data.sessionId) {
-      return error("點名連結已失效，請重新掃描最新的 QR Code", 400, {
-        ...requestMeta,
-        code: "TOKEN_INVALID",
-        courseId: session.courseId,
-        detail: {
-          qrCodeValiditySeconds: session.qrCodeValiditySeconds,
-          gracePeriodSeconds: session.gracePeriodSeconds
-        }
-      })
-    }
+    assertCheckinToken(parsed.data.token, parsed.data.sessionId, session)
     if (session.course.status !== "active" || session.status !== "active")
       return error(
         session.course.status === "archived" ? "課程已封存，無法點名" : "Session 已關閉",
@@ -184,26 +196,7 @@ export async function POST(request: Request) {
       })
     }
     const ipShareLimit = await getIpShareLimit()
-    if (ipShareLimit > 0 && clientIp.ipAddress) {
-      const recentSameIp = await prisma.attendanceRecord.count({
-        where: {
-          sessionId: session.id,
-          ipAddress: clientIp.ipAddress,
-          studentId: { not: student.id }
-        }
-      })
-      if (recentSameIp >= ipShareLimit) {
-        return error("此連線已為多位學生簽到，請改由本人裝置完成點名", 429, {
-          ...requestMeta,
-          code: "IP_SHARE_LIMIT_EXCEEDED",
-          courseId: session.courseId,
-          studentId: student.id,
-          ipAddress: clientIp.ipAddress,
-          ipCountry,
-          detail: { ipShareLimit, recentSameIp }
-        })
-      }
-    }
+    const limitedIpAddress = ipShareLimit > 0 ? clientIp.ipAddress : null
     const attendee = student
     // 取得課程鎖後重查狀態，與封存共用同一個寫入順序。綁定、稽核和點名一起提交。
     const record = await withAuditTransaction(
@@ -216,16 +209,50 @@ export async function POST(request: Request) {
             studentId: attendee.id
           })
         }
-        const currentSession = await tx.attendanceSession.findUnique({
-          where: { id: session.id },
-          select: { status: true }
-        })
-        if (currentSession?.status !== "active") {
+        if (limitedIpAddress) {
+          // 相同場次、相同來源 IP 的計數與寫入必須依序完成。
+          await tx.$queryRaw`
+            SELECT 1 FROM pg_advisory_xact_lock(hashtext(${session.id}), hashtext(${limitedIpAddress}))
+          `
+        }
+        // 多位學生可同時點名。自動逾時與其他場次狀態異動會等這筆交易結束。
+        const [currentSession] = await tx.$queryRaw<LockedSession[]>`
+          SELECT "status"::text AS "status", "courseId", "createdAt", "autoExpireMinutes",
+                 "gracePeriodSeconds", "qrCodeValiditySeconds"
+          FROM "attendance_sessions"
+          WHERE "id" = ${session.id} FOR SHARE
+        `
+        const attendedAt = new Date()
+        if (
+          currentSession?.status !== "active" ||
+          isPastSessionDeadline(currentSession, attendedAt.getTime())
+        ) {
           throw new ApiRouteError("Session 已關閉", 403, {
             code: "SESSION_CLOSED",
             courseId: session.courseId,
             studentId: attendee.id
           })
+        }
+        assertCheckinToken(parsed.data.token, session.id, currentSession, attendedAt.getTime())
+
+        if (limitedIpAddress) {
+          const recentSameIp = await tx.attendanceRecord.count({
+            where: {
+              sessionId: session.id,
+              ipAddress: limitedIpAddress,
+              studentId: { not: attendee.id }
+            }
+          })
+          if (recentSameIp >= ipShareLimit) {
+            throw new ApiRouteError("此連線已為多位學生簽到，請改由本人裝置完成點名", 429, {
+              code: "IP_SHARE_LIMIT_EXCEEDED",
+              courseId: session.courseId,
+              studentId: attendee.id,
+              ipAddress: limitedIpAddress,
+              ipCountry,
+              detail: { ipShareLimit, recentSameIp }
+            })
+          }
         }
 
         if (!attendee.userId || attendee.googleEmail !== userEmail) {
@@ -275,7 +302,6 @@ export async function POST(request: Request) {
           })
         }
 
-        const attendedAt = new Date()
         // FR-015: only the official start time determines whether attendance is late.
         const status = attendanceStatus(
           attendedAt,

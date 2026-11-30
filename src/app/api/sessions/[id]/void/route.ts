@@ -1,6 +1,7 @@
 import { z } from "zod"
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
+import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
@@ -14,23 +15,37 @@ export async function POST(request: Request, props: any) {
   )
   if ("response" in parsed) return parsed.response
   try {
-    const session = await prisma.attendanceSession.findUnique({ where: { id: params.id } })
-    if (!session) return error("點名 Session 不存在", 404)
-    if (session.status === "active") return error("進行中的 Session 需先關閉後才能作廢", 400)
-    // 作廢與稽核同一交易：稽核失敗時場次不會被作廢。
-    await withAuditTransaction(async (tx, audit) => {
-      await tx.attendanceSession.update({
-        where: { id: params.id },
-        data: { status: "voided", voidReason: parsed.data.reason }
-      })
-      await audit({
-        eventType: "void_session",
-        actorId: guard.user.id,
-        actorEmail: guard.user.email ?? "",
-        target: { sessionId: params.id, courseId: session.courseId },
-        reason: parsed.data.reason
-      })
+    const existing = await prisma.attendanceSession.findUnique({
+      where: { id: params.id },
+      select: { courseId: true }
     })
+    if (!existing) return error("點名 Session 不存在", 404)
+    // 作廢與稽核同一交易：稽核失敗時場次不會被作廢。
+    await withAuditTransaction(
+      async (tx, audit) => {
+        const course = await lockCourse(tx, existing.courseId, "manage")
+        if (!course) throw new ApiRouteError("點名 Session 不存在", 404)
+        const session = await tx.attendanceSession.findUnique({
+          where: { id: params.id },
+          select: { status: true }
+        })
+        if (!session) throw new ApiRouteError("點名 Session 不存在", 404)
+        if (session.status === "active")
+          throw new ApiRouteError("進行中的 Session 需先關閉後才能作廢", 400)
+        await tx.attendanceSession.update({
+          where: { id: params.id },
+          data: { status: "voided", voidReason: parsed.data.reason }
+        })
+        await audit({
+          eventType: "void_session",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: { sessionId: params.id, courseId: existing.courseId },
+          reason: parsed.data.reason
+        })
+      },
+      { isolationLevel: "ReadCommitted" }
+    )
     await safelyFinalizeSessionRagicSync(params.id)
     return json({ message: "Session 已作廢" })
   } catch (cause) {

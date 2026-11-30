@@ -9,7 +9,7 @@ import { getPreferences } from "@/lib/i18n-server"
 
 export default async function StudentLayout({ children }: { children: React.ReactNode }) {
   const session = await auth()
-  if (!session?.user || session.user.role !== "student") redirect("/login")
+  if (session?.user?.role !== "student") redirect("/login")
 
   // Keep SSR pages under the same connection rules as the API routes.
   const requestHeaders = await headers()

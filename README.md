@@ -2,7 +2,7 @@
 
 以 Next.js（App Router）打造的全端課程點名系統。管理員可建立課程、匯入學生名單、開啟動態 QR Code 點名 Session；學生使用 Google 帳號掃描 QR Code 完成點名。系統自動統計出席率，並支援含 PII 警告的 CSV 匯出與雙軌稽核日誌。
 
-> **目前版本**：0.13.2（開發中）
+> **目前版本**：0.13.4（開發中）
 > **版本歷程**：[changelog.json](./changelog.json)
 > **功能規格**：[specs/001-course-attendance-rollcall/spec.md](./specs/001-course-attendance-rollcall/spec.md)
 > **實作計畫**：[specs/001-course-attendance-rollcall/plan.md](./specs/001-course-attendance-rollcall/plan.md)
@@ -37,7 +37,7 @@
 
 ### 必要環境
 
-- Node.js 24 LTS 以上（Next.js 16 要求）
+- Node.js 26 LTS（CI 與 Docker 使用同一個主版本）
 - PostgreSQL（建議透過 Docker 啟動）
 - Google Cloud Console 取得的 OAuth 2.0 Client ID／Secret
 
@@ -233,11 +233,11 @@ Worker script 預設最多等待 10 分鐘（`scripts/ragic-sync-cron.mjs`）。
 ```bash
 docker build \
   -f docker/Dockerfile \
-  -t ghcr.io/<owner>/course-attendance-rollcall:latest \
+  -t ghcr.io/<owner>/courseattendancerollcall:latest \
   .
 ```
 
-> Build args（`DATABASE_URL` 等）僅在 build 階段需要，runner 階段透過部署平台的環境變數注入即可。建置時可傳入 CI 假值（如 `.github/workflows/docker-ci.yml` 的設定），因為 `prisma generate` 與 `next build` 不需要實際連線資料庫。
+> `prisma generate` 與 `next build` 可在沒有資料庫連線或登入憑證的環境執行。啟動容器時，再由部署平台注入下列執行時環境變數。
 
 #### 3. 部署到目標平台
 
@@ -266,7 +266,7 @@ docker run -d \
   --env-file .env.production \
   -v /var/log/rollcall:/app/logs \
   -p 3000:3000 \
-  ghcr.io/<owner>/course-attendance-rollcall:latest
+  ghcr.io/<owner>/courseattendancerollcall:latest
 ```
 
 ### 方法四：CI/CD 自動建置與推送
