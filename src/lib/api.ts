@@ -118,7 +118,9 @@ export type StaffGuardResult = { user: StaffUser } | { response: NextResponse }
  */
 export async function requireStaff(): Promise<StaffGuardResult> {
   const result = await requireUser()
-  if ("response" in result) return result
+  // requireUser 的推論回傳型別是帶 optional 鍵的聯集，`in` 無法判別，
+  // 改以 response 是否有值收窄並重組回傳物件，確保型別乾淨。
+  if (result.response) return { response: result.response }
   if (result.user.role !== "admin" && result.user.role !== "user")
     return { response: forbidden(result.user) }
   const context = await loadStaffPermissionContext(result.user.id, result.user.role)
