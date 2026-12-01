@@ -16,11 +16,17 @@ interface CourseStudentRow {
 export function CourseStudentTable({
   courseId,
   students,
-  readonly = false
+  readonly = false,
+  archived = false,
+  canDeleteData = true
 }: {
   courseId: string
   students: CourseStudentRow[]
+  /** 編輯／移出名單的唯讀（課程封存或缺少 student_update）。 */
   readonly?: boolean
+  /** 課程是否已封存：個資刪除只受此狀態與 student_delete 權限影響，不受編輯權限連動。 */
+  archived?: boolean
+  canDeleteData?: boolean
 }) {
   const { t } = usePreferences()
   const [query, setQuery] = useState("")
@@ -88,7 +94,13 @@ export function CourseStudentTable({
                     <RemoveStudentFromCourseButton courseId={courseId} studentId={student.id} />
                   )}
                 </td>
-                <td>{readonly ? "-" : <DeleteStudentDataButton studentId={student.id} />}</td>
+                <td>
+                  {archived || !canDeleteData ? (
+                    "-"
+                  ) : (
+                    <DeleteStudentDataButton studentId={student.id} />
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

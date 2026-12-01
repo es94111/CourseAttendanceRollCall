@@ -8,6 +8,7 @@ datasource db {
 
 enum UserRole {
   admin
+  user
   student
 }
 
@@ -67,6 +68,7 @@ enum AuditEventType {
   auth_logout
   audit_log_view
   error_log_view
+  user_permissions_update
 }
 
 enum RagicSyncStatus {
@@ -120,6 +122,9 @@ model User {
   emailVerified DateTime?
   image         String?
   role          UserRole  @default(student)
+  // 課程存取是否受限獨立於 courseAccess 列數保存：受限使用者的最後一門授權課程
+  // 被刪除時 cascade 會移除該列，若以「無列＝不限」推論將意外解除限制。
+  courseAccessRestricted Boolean @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -127,8 +132,45 @@ model User {
   sessions Session[]
   student Student?
   createdSessions AttendanceSession[] @relation("CreatedByAdmin")
+  permissionOverrides UserPermission[]
+  courseAccess CourseAccess[]
 
   @@map("users")
+}
+
+// 一般使用者（user 角色）的個別權限覆寫：未覆寫的權限鍵使用程式碼中的角色預設值
+// （src/lib/permissions.ts）。管理員不需要覆寫（全權），學生不需要覆寫（一律拒絕）。
+model UserPermission {
+  id        String   @id @default(cuid())
+  userId    String
+  key       String
+  allowed   Boolean
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([userId])
+  @@map("user_permissions")
+}
+
+// 課程存取限制清單：一般使用者的 User.courseAccessRestricted 為 true 時，僅能存取
+// 本表列出的課程（可為空清單＝看不到任何課程）；flag 為 false 代表未受限制。
+// 管理員不受此表影響。
+model CourseAccess {
+  id        String   @id @default(cuid())
+  userId    String
+  courseId  String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+  @@map("course_access")
 }
 
 model Account {
@@ -203,6 +245,7 @@ model Course {
 
   enrollments CourseEnrollment[]
   sessions AttendanceSession[]
+  accessGrants CourseAccess[]
 
   @@map("courses")
 }

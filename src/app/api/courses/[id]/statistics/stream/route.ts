@@ -1,12 +1,14 @@
-import { requireAdmin } from "@/lib/api"
-import { getAdminStreamSessionCheck } from "@/lib/auth-session"
+import { courseAccessError, requireStaff } from "@/lib/api"
+import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { getCourseStatistics } from "@/lib/course-statistics"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
-  const isAuthorized = await getAdminStreamSessionCheck(request, guard.user.id)
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
+  const isAuthorized = await getStaffStreamSessionCheck(request, guard.user.id, params.id)
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({

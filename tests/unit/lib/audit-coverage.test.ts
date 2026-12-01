@@ -134,7 +134,7 @@ describe("audit event type coverage", () => {
     for (const type of NEW_EVENT_TYPES) {
       expect(AUDIT_EVENT_TYPES).toContain(type)
     }
-    expect(AUDIT_EVENT_TYPES).toHaveLength(36)
+    expect(AUDIT_EVENT_TYPES).toHaveLength(37)
     expect(new Set(AUDIT_EVENT_TYPES).size).toBe(AUDIT_EVENT_TYPES.length)
   })
 

@@ -5,20 +5,50 @@ import { useMemo, useState, useTransition } from "react"
 import { Dialog } from "@/components/shared/Dialog"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { useToast } from "@/components/shared/ToastProvider"
+import type { PermissionKey } from "@/lib/permissions"
+
+type Role = "admin" | "user" | "student"
+type OverrideChoice = "default" | "allow" | "deny"
 
 interface UserRow {
   id: string
   email: string
   name: string | null
-  role: "admin" | "student"
+  role: Role
+}
+
+interface UserPermissionData {
+  userId: string
+  overrides: Partial<Record<PermissionKey, boolean>>
+  restricted: boolean
+  courseIds: string[]
+}
+
+interface CourseOption {
+  id: string
+  name: string
+  status: "active" | "archived"
+}
+
+interface PermissionMeta {
+  key: PermissionKey
+  labelZh: string
+  labelEn: string
+  defaultAllowed: boolean
 }
 
 export function UserRoleManager({
   users,
-  currentUserId
+  currentUserId,
+  permissionData,
+  courses,
+  permissionMeta
 }: {
   users: UserRow[]
   currentUserId: string
+  permissionData: UserPermissionData[]
+  courses: CourseOption[]
+  permissionMeta: PermissionMeta[]
 }) {
   const router = useRouter()
   const { t, apiErrorMessage } = usePreferences()
@@ -28,9 +58,13 @@ export function UserRoleManager({
   const [roleFilter, setRoleFilter] = useState("all")
   const [pendingChange, setPendingChange] = useState<{
     user: UserRow
-    role: "admin" | "student"
+    role: Role
   } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<UserRow | null>(null)
+  const [editingUser, setEditingUser] = useState<UserRow | null>(null)
+  const [draftChoices, setDraftChoices] = useState<Record<string, OverrideChoice>>({})
+  const [draftCourseIds, setDraftCourseIds] = useState<string[]>([])
+  const [draftRestricted, setDraftRestricted] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   const adminCount = useMemo(() => users.filter((user) => user.role === "admin").length, [users])
@@ -49,6 +83,20 @@ export function UserRoleManager({
 
   function isLastAdmin(user: UserRow) {
     return user.role === "admin" && adminCount <= 1
+  }
+
+  function openPermissionEditor(user: UserRow) {
+    const data = permissionData.find((item) => item.userId === user.id)
+    const choices: Record<string, OverrideChoice> = {}
+    for (const meta of permissionMeta) {
+      const override = data?.overrides[meta.key]
+      choices[meta.key] = override === undefined ? "default" : override ? "allow" : "deny"
+    }
+    setDraftChoices(choices)
+    setDraftCourseIds(data?.courseIds ?? [])
+    setDraftRestricted(data?.restricted ?? false)
+    setError("")
+    setEditingUser(user)
   }
 
   async function updateRole() {
@@ -83,6 +131,39 @@ export function UserRoleManager({
     startTransition(() => router.refresh())
   }
 
+  async function savePermissions() {
+    if (!editingUser) return
+    setError("")
+    const permissions: Record<string, boolean | null> = {}
+    for (const meta of permissionMeta) {
+      const choice = draftChoices[meta.key] ?? "default"
+      permissions[meta.key] = choice === "default" ? null : choice === "allow"
+    }
+    const response = await fetch(`/api/users/${editingUser.id}/permissions`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        permissions,
+        courseIds: draftCourseIds,
+        restricted: draftRestricted
+      })
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(apiErrorMessage(body, "權限更新失敗", "Failed to update permissions"))
+      return
+    }
+    showToast(t("使用者權限已更新", "User permissions updated"), "success")
+    setEditingUser(null)
+    startTransition(() => router.refresh())
+  }
+
+  function toggleDraftCourse(courseId: string) {
+    setDraftCourseIds((current) =>
+      current.includes(courseId) ? current.filter((id) => id !== courseId) : [...current, courseId]
+    )
+  }
+
   return (
     <section className="panel">
       <div className="toolbar">
@@ -99,6 +180,7 @@ export function UserRoleManager({
         >
           <option value="all">{t("全部角色", "All roles")}</option>
           <option value="admin">admin</option>
+          <option value="user">user</option>
           <option value="student">student</option>
         </select>
         <span className="text-muted">
@@ -137,10 +219,11 @@ export function UserRoleManager({
                       value={user.role}
                       disabled={isPending || isSelf || lastAdmin}
                       onChange={(event) =>
-                        setPendingChange({ user, role: event.target.value as "admin" | "student" })
+                        setPendingChange({ user, role: event.target.value as Role })
                       }
                     >
                       <option value="student">student</option>
+                      <option value="user">user</option>
                       <option value="admin">admin</option>
                     </select>
                     {isSelf && (
@@ -155,15 +238,27 @@ export function UserRoleManager({
                     )}
                   </td>
                   <td>
-                    <button
-                      className="btn secondary"
-                      type="button"
-                      disabled={deleteDisabled}
-                      title={deleteTitle}
-                      onClick={() => setPendingDelete(user)}
-                    >
-                      {t("刪除", "Delete")}
-                    </button>
+                    <div className="toolbar">
+                      {user.role === "user" && !isSelf && (
+                        <button
+                          className="btn secondary"
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => openPermissionEditor(user)}
+                        >
+                          {t("細粒度權限", "Permissions")}
+                        </button>
+                      )}
+                      <button
+                        className="btn secondary"
+                        type="button"
+                        disabled={deleteDisabled}
+                        title={deleteTitle}
+                        onClick={() => setPendingDelete(user)}
+                      >
+                        {t("刪除", "Delete")}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               )
@@ -218,6 +313,97 @@ export function UserRoleManager({
           </button>
           <button className="btn" type="button" disabled={isPending} onClick={deleteUser}>
             {t("確認刪除", "Delete")}
+          </button>
+        </div>
+      </Dialog>
+      <Dialog
+        title={t("細粒度權限設定", "Granular permissions")}
+        open={editingUser !== null}
+        onClose={() => setEditingUser(null)}
+      >
+        <p>
+          {t(
+            `設定 ${editingUser?.email ?? ""} 的個別權限與可存取課程。每項權限可設為「預設」（依角色預設值）、「允許」或「拒絕」。`,
+            `Configure individual permissions and course access for ${editingUser?.email ?? ""}. Each permission can follow the role default, be allowed, or be denied.`
+          )}
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>{t("權限", "Permission")}</th>
+              <th>{t("設定", "Setting")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {permissionMeta.map((meta) => (
+              <tr key={meta.key}>
+                <td>{t(meta.labelZh, meta.labelEn)}</td>
+                <td>
+                  <select
+                    aria-label={t(meta.labelZh, meta.labelEn)}
+                    value={draftChoices[meta.key] ?? "default"}
+                    onChange={(event) =>
+                      setDraftChoices((current) => ({
+                        ...current,
+                        [meta.key]: event.target.value as OverrideChoice
+                      }))
+                    }
+                  >
+                    <option value="default">
+                      {t(
+                        `預設（${meta.defaultAllowed ? "允許" : "拒絕"}）`,
+                        `Default (${meta.defaultAllowed ? "allow" : "deny"})`
+                      )}
+                    </option>
+                    <option value="allow">{t("允許", "Allow")}</option>
+                    <option value="deny">{t("拒絕", "Deny")}</option>
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3>{t("可存取課程", "Accessible courses")}</h3>
+        <label style={{ display: "block" }}>
+          <input
+            type="checkbox"
+            checked={draftRestricted}
+            onChange={(event) => setDraftRestricted(event.target.checked)}
+          />{" "}
+          {t("限制可存取課程", "Restrict accessible courses")}
+        </label>
+        <p className="text-muted">
+          {t(
+            "未啟用限制時可存取全部課程；啟用後僅能存取勾選的課程（未勾選任何課程＝看不到任何課程）。限制不會因授權課程被刪除而自動解除。",
+            "Without the restriction the user can access all courses. When enabled, only the selected courses are accessible (selecting none means no course is accessible). The restriction is not lifted automatically when a granted course is deleted."
+          )}
+        </p>
+        <div>
+          {courses.map((course) => (
+            <label key={course.id} style={{ display: "block" }}>
+              <input
+                type="checkbox"
+                disabled={!draftRestricted}
+                checked={draftCourseIds.includes(course.id)}
+                onChange={() => toggleDraftCourse(course.id)}
+              />{" "}
+              {course.name}
+              {course.status === "archived" ? t("（已封存）", " (archived)") : ""}
+            </label>
+          ))}
+        </div>
+        {error && <p style={{ color: "var(--color-error-text)" }}>{error}</p>}
+        <div className="toolbar dialog-actions">
+          <button
+            className="btn secondary"
+            type="button"
+            disabled={isPending}
+            onClick={() => setEditingUser(null)}
+          >
+            {t("取消", "Cancel")}
+          </button>
+          <button className="btn" type="button" disabled={isPending} onClick={savePermissions}>
+            {t("儲存權限", "Save permissions")}
           </button>
         </div>
       </Dialog>

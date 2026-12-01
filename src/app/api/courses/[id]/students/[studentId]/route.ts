@@ -1,11 +1,13 @@
-import { handleRouteError, json, requireAdmin } from "@/lib/api"
+import { courseAccessError, handleRouteError, json, requirePermission } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_update")
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   try {
     // 移除名單與稽核同一交易：稽核失敗時移除會回滾。
     await withAuditTransaction(async (tx, audit) => {

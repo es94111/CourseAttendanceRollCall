@@ -205,7 +205,10 @@ describe("GET /api/sessions/[id]/stream — administrator session lifetime", () 
     vi.useFakeTimers()
     const abort = new AbortController()
     try {
-      prismaMock.session.findUnique.mockResolvedValue({ expires: new Date(Date.now() + 1000) })
+      prismaMock.session.findUnique.mockResolvedValue({
+        expires: new Date(Date.now() + 1000),
+        user: { role: "admin", courseAccess: [] }
+      })
       prismaMock.attendanceSession.findUnique.mockResolvedValue(
         makeSession({ course: { enrollments: [] }, records: [] })
       )

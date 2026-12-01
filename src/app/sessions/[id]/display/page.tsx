@@ -6,13 +6,14 @@ import { auth } from "@/lib/auth"
 import { checkConnectionAccess } from "@/lib/connection-access"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
+import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 import { sessionStatusLabel } from "@/lib/status-label"
 
 export default async function SessionDisplayPage(props: any) {
   const params = await props.params
   const sessionUser = await auth()
-  if (sessionUser?.user?.role !== "admin") redirect("/login")
+  if (sessionUser?.user?.role !== "admin" && sessionUser?.user?.role !== "user") redirect("/login")
 
   // This page streams live check-in tokens; keep it under the same
   // connection rules as the API that issues them.
@@ -25,6 +26,8 @@ export default async function SessionDisplayPage(props: any) {
     include: { course: true }
   })
   if (!session) notFound()
+  const staff = await loadStaffPermissionContext(sessionUser.user.id, sessionUser.user.role)
+  if (!canAccessCourse(staff.restrictedCourseIds, session.courseId)) notFound()
   const { locale, t } = await getPreferences()
 
   return (

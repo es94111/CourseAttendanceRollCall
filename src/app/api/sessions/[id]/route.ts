@@ -1,4 +1,13 @@
-import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  ApiRouteError,
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  requireStaff,
+  sessionAccessError
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
@@ -7,7 +16,7 @@ import { sessionSettingsPatchSchema } from "@/lib/validation"
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
   try {
     await expireSessionIfNeeded(params.id)
@@ -16,6 +25,8 @@ export async function GET(_request: Request, props: any) {
       include: { course: { include: { enrollments: true } }, records: true }
     })
     if (!session) return error("點名 Session 不存在", 404)
+    const accessError = sessionAccessError(guard.user, session.courseId)
+    if (accessError) return accessError
     return json({
       ...session,
       onTimeCount: session.records.filter((record) => record.status === "on_time").length,
@@ -30,7 +41,7 @@ export async function GET(_request: Request, props: any) {
 
 export async function PATCH(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("session_update")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, sessionSettingsPatchSchema)
   if ("response" in parsed) return parsed.response
@@ -40,6 +51,8 @@ export async function PATCH(request: Request, props: any) {
       select: { courseId: true }
     })
     if (!existing) return error("點名 Session 不存在", 404)
+    const accessError = sessionAccessError(guard.user, existing.courseId)
+    if (accessError) return accessError
 
     // 場次設定與稽核同一交易：稽核失敗時設定不會變更。
     const session = await withAuditTransaction(

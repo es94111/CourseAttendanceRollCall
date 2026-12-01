@@ -5,6 +5,6 @@ export default async function PostLoginPage() {
   const session = await auth()
   if (!session?.user) redirect("/login")
 
-  if (session.user.role === "admin") redirect("/dashboard")
+  if (session.user.role === "admin" || session.user.role === "user") redirect("/dashboard")
   redirect("/my-attendance")
 }

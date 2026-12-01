@@ -2,13 +2,22 @@ import Link from "next/link"
 import { CourseForm } from "@/components/admin/CourseForm"
 import { CourseListTable } from "@/components/admin/CourseListTable"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { getPreferences } from "@/lib/i18n-server"
+import { loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 
 export default async function CoursesPage() {
   const { t } = await getPreferences()
+  const session = await auth()
+  const staff = session?.user
+    ? await loadStaffPermissionContext(session.user.id, session.user.role)
+    : null
   const courses = await prisma.course.findMany({
-    where: { status: "active" },
+    where: {
+      status: "active",
+      ...(staff?.restrictedCourseIds ? { id: { in: staff.restrictedCourseIds } } : {})
+    },
     include: { _count: { select: { enrollments: true } } },
     orderBy: { createdAt: "desc" }
   })
@@ -26,8 +35,9 @@ export default async function CoursesPage() {
           {t("查看封存課程", "View archived courses")}
         </Link>
       </PageHeader>
-      <CourseForm />
+      {staff?.permissions.course_create && <CourseForm />}
       <CourseListTable
+        canDeleteCourse={staff?.permissions.course_delete ?? false}
         courses={courses.map((course) => ({
           id: course.id,
           name: course.name,

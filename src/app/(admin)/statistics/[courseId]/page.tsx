@@ -1,12 +1,20 @@
+import { notFound } from "next/navigation"
 import { StatisticsPanel } from "@/components/admin/StatisticsPanel"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { calculateStats } from "@/lib/attendance-stats"
+import { auth } from "@/lib/auth"
 import { getPreferences } from "@/lib/i18n-server"
+import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 
 export default async function StatisticsPage(props: any) {
   const params = await props.params
   const { t } = await getPreferences()
+  const session = await auth()
+  const staff = session?.user
+    ? await loadStaffPermissionContext(session.user.id, session.user.role)
+    : null
+  if (!staff || !canAccessCourse(staff.restrictedCourseIds, params.courseId)) notFound()
   const course = await prisma.course.findUnique({
     where: { id: params.courseId },
     include: {
@@ -41,6 +49,7 @@ export default async function StatisticsPage(props: any) {
         backLabel={t("返回課程", "Back to course")}
       />
       <StatisticsPanel
+        canExport={staff.permissions.attendance_export}
         courseId={params.courseId}
         initialRows={rows.map((row) => ({
           studentId: row.id,

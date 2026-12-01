@@ -2,13 +2,25 @@ import Link from "next/link"
 import { DeleteArchivedCourseButton } from "@/components/admin/DeleteArchivedCourseButton"
 import { DataTable } from "@/components/shared/DataTable"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
+import { loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 
 export default async function ArchivedCoursesPage() {
   const { locale, t } = await getPreferences()
-  const courses = await prisma.course.findMany({ where: { status: "archived" } })
+  const session = await auth()
+  const staff = session?.user
+    ? await loadStaffPermissionContext(session.user.id, session.user.role)
+    : null
+  const canDeleteCourse = staff?.permissions.course_delete ?? false
+  const courses = await prisma.course.findMany({
+    where: {
+      status: "archived",
+      ...(staff?.restrictedCourseIds ? { id: { in: staff.restrictedCourseIds } } : {})
+    }
+  })
   return (
     <main className="shell">
       <PageHeader
@@ -63,9 +75,12 @@ export default async function ArchivedCoursesPage() {
               {
                 key: "actions",
                 header: t("操作", "Actions"),
-                render: (row) => (
-                  <DeleteArchivedCourseButton courseId={row.id} courseName={row.name} />
-                )
+                render: (row) =>
+                  canDeleteCourse ? (
+                    <DeleteArchivedCourseButton courseId={row.id} courseName={row.name} />
+                  ) : (
+                    <span className="text-muted">{t("僅供檢視", "View only")}</span>
+                  )
               }
             ]}
           />

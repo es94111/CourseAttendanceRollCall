@@ -1,16 +1,16 @@
-import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
-import { ApiRouteError, error, handleRouteError, json, requireAdmin } from "@/lib/api"
+import { assertAdminRemains, withPermissionTransaction } from "@/lib/admin-users"
+import { ApiRouteError, error, handleRouteError, json, requirePermission } from "@/lib/api"
 import { safelyResyncStudentRagicSync } from "@/lib/ragic-sync"
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_delete")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除個資", 400)
     // 個資刪除與稽核同一交易：稽核失敗時不會留下已刪除但沒有紀錄的資料。
-    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
+    await withPermissionTransaction(guard.user.id, "student_delete", async (tx, audit) => {
       const student = await tx.student.findUnique({
         where: { id: params.id },
         include: { user: { select: { role: true } } }
@@ -18,6 +18,15 @@ export async function DELETE(request: Request, props: any) {
       if (!student) throw new ApiRouteError("學生不存在", 404)
       if (student.userId === guard.user.id) {
         throw new ApiRouteError("不可透過學生資料刪除自己的管理員帳號", 400)
+      }
+      // 同完整刪除：綁定工作人員帳號時，個資刪除會一併刪除該帳號，僅管理員可為。
+      if (
+        student.userId &&
+        student.user &&
+        student.user.role !== "student" &&
+        guard.user.role !== "admin"
+      ) {
+        throw new ApiRouteError("學生綁定的帳號為工作人員帳號，僅管理員可刪除", 403)
       }
       await assertAdminRemains(tx, student.user?.role)
       if (student.userId) await tx.user.delete({ where: { id: student.userId } })

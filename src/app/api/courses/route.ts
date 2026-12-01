@@ -1,4 +1,4 @@
-import { handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { handleRouteError, json, parseJson, requirePermission, requireStaff } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -6,11 +6,15 @@ import { serializeCourse } from "@/lib/serializers"
 import { courseSchema } from "@/lib/validation"
 
 export async function GET() {
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
   try {
     const courses = await prisma.course.findMany({
-      where: { status: "active" },
+      where: {
+        status: "active",
+        // 受限使用者只看得到自己可存取的課程。
+        ...(guard.user.restrictedCourseIds ? { id: { in: guard.user.restrictedCourseIds } } : {})
+      },
       include: { _count: { select: { enrollments: true } } },
       orderBy: { createdAt: "desc" }
     })
@@ -21,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requirePermission("course_create")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, courseSchema)
   if ("response" in parsed) return parsed.response
@@ -29,6 +33,13 @@ export async function POST(request: Request) {
     // 建立與稽核同一交易：稽核失敗時課程不會建立。
     const course = await withAuditTransaction(async (tx, audit) => {
       const created = await tx.course.create({ data: parsed.data })
+      // 受課程限制的建立者：新課程原子加入其授權清單，否則課程一建好就對建立者
+      // 變成 404，還得等管理員逐門補授權才能繼續作業。
+      if (guard.user.restrictedCourseIds) {
+        await tx.courseAccess.create({
+          data: { userId: guard.user.id, courseId: created.id }
+        })
+      }
       await audit({
         eventType: "course_create",
         actorId: guard.user.id,

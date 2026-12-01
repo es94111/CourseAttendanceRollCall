@@ -1,5 +1,12 @@
-import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
-import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { assertAdminRemains, withPermissionTransaction } from "@/lib/admin-users"
+import {
+  ApiRouteError,
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -7,7 +14,7 @@ import { studentSchema } from "@/lib/validation"
 
 export async function PATCH(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_update")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response
@@ -87,12 +94,12 @@ export async function PATCH(request: Request, props: any) {
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_delete")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除學生", 400)
-    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
+    await withPermissionTransaction(guard.user.id, "student_delete", async (tx, audit) => {
       const student = await tx.student.findUnique({
         where: { id: params.id },
         include: { user: { select: { role: true } } }
@@ -100,6 +107,16 @@ export async function DELETE(request: Request, props: any) {
       if (!student) throw new ApiRouteError("學生不存在", 404)
       if (student.userId === guard.user.id) {
         throw new ApiRouteError("不可透過刪除學生刪除自己的管理員帳號", 400)
+      }
+      // 學生綁定的若是工作人員帳號（user／admin），刪除學生會連同刪除該帳號；
+      // 帳號管理屬管理員專屬，非管理員即使有 student_delete 也不得藉此刪除工作人員帳號。
+      if (
+        student.userId &&
+        student.user &&
+        student.user.role !== "student" &&
+        guard.user.role !== "admin"
+      ) {
+        throw new ApiRouteError("學生綁定的帳號為工作人員帳號，僅管理員可刪除", 403)
       }
       await assertAdminRemains(tx, student.user?.role)
       // 刪除與稽核同一交易：先留下被刪學生的快照摘要，稽核失敗時刪除會回滾。

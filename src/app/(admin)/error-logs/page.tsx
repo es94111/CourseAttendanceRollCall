@@ -1,10 +1,14 @@
+import { redirect } from "next/navigation"
 import { ErrorLogsClient } from "@/components/admin/ErrorLogsClient"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { serializeErrorLogs } from "@/lib/error-log-display"
 import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
-
 export default async function ErrorLogsPage() {
+  const adminSession = await auth()
+  if (adminSession?.user?.role !== "admin") redirect("/dashboard")
+
   const { t } = await getPreferences()
   const [logs, total] = await Promise.all([
     prisma.errorEvent.findMany({ orderBy: { createdAt: "desc" }, take: 50 }),

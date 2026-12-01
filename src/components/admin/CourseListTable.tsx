@@ -16,7 +16,13 @@ interface CourseRow {
   enrolledCount: number
 }
 
-export function CourseListTable({ courses }: { courses: CourseRow[] }) {
+export function CourseListTable({
+  courses,
+  canDeleteCourse = true
+}: {
+  courses: CourseRow[]
+  canDeleteCourse?: boolean
+}) {
   const { locale, t } = usePreferences()
   const [query, setQuery] = useState("")
   const [sortKey, setSortKey] = useState<"name" | "time" | "students">("name")
@@ -170,7 +176,7 @@ export function CourseListTable({ courses }: { courses: CourseRow[] }) {
                         <Link className="btn secondary" href={`/statistics/${course.id}`}>
                           {t("看統計", "Statistics")}
                         </Link>
-                        <ArchiveCourseButton courseId={course.id} />
+                        {canDeleteCourse && <ArchiveCourseButton courseId={course.id} />}
                       </div>
                     </td>
                   </tr>

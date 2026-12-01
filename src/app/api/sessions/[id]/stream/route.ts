@@ -1,5 +1,5 @@
-import { requireAdmin } from "@/lib/api"
-import { getAdminStreamSessionCheck } from "@/lib/auth-session"
+import { error, requireStaff, sessionAccessError } from "@/lib/api"
+import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
@@ -48,9 +48,30 @@ async function attendanceCountEvent(sessionId: string) {
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
-  const isAuthorized = await getAdminStreamSessionCheck(request, guard.user.id)
+  const sessionCourse = await prisma.attendanceSession.findUnique({
+    where: { id: params.id },
+    select: { courseId: true }
+  })
+  if (!sessionCourse) return error("點名 Session 不存在", 404)
+  const accessError = sessionAccessError(guard.user, sessionCourse.courseId)
+  if (accessError) return accessError
+  const isAuthorized = await getStaffStreamSessionCheck(
+    request,
+    guard.user.id,
+    sessionCourse.courseId
+  )
+  // 此串流同時承載兩種事件：attendance_count／session_status_changed 是所有
+  // 有課程存取權的工作人員都需要的即時狀態（SessionControls 沒有輪詢備援）；
+  // qrcode_update 帶有有效簽到 token，等同持續發行 QR Code，必須另外具備
+  // session_open 權限才發送，且串流中被收回時即停止發送（串流本身不中斷）。
+  const canIssueQr = await getStaffStreamSessionCheck(
+    request,
+    guard.user.id,
+    sessionCourse.courseId,
+    "session_open"
+  )
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({
@@ -128,7 +149,9 @@ export async function GET(request: Request, props: any) {
             session.gracePeriodSeconds
           )
           const qrcodeDataUrl = await generateQRCodeDataURL(checkinUrl)
+          const qrAllowed = await canIssueQr().catch(() => false)
           if (
+            qrAllowed &&
             !(await enqueueAuthorized(
               event("qrcode_update", {
                 token,

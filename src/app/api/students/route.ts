@@ -1,4 +1,11 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  requireStaff
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
@@ -6,7 +13,7 @@ import { getClientIpMetadata } from "@/lib/request-ip"
 import { studentSchema } from "@/lib/validation"
 
 export async function GET() {
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
   try {
     const students = await prisma.student.findMany({
@@ -27,7 +34,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_create")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response

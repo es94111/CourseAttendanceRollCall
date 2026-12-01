@@ -1,5 +1,13 @@
 import { z } from "zod"
-import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  ApiRouteError,
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  sessionAccessError
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
@@ -7,7 +15,7 @@ import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("session_delete")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(
     request,
@@ -20,6 +28,8 @@ export async function POST(request: Request, props: any) {
       select: { courseId: true }
     })
     if (!existing) return error("點名 Session 不存在", 404)
+    const accessError = sessionAccessError(guard.user, existing.courseId)
+    if (accessError) return accessError
     // 作廢與稽核同一交易：稽核失敗時場次不會被作廢。
     await withAuditTransaction(
       async (tx, audit) => {

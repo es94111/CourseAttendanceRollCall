@@ -1,10 +1,14 @@
+import { redirect } from "next/navigation"
 import { ConnectionAccessManager } from "@/components/admin/ConnectionAccessManager"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 import { getIpShareLimit } from "@/lib/system-settings"
-
 export default async function ConnectionAccessPage() {
+  const adminSession = await auth()
+  if (adminSession?.user?.role !== "admin") redirect("/dashboard")
+
   const { t } = await getPreferences()
   const [rules, ipShareLimit] = await Promise.all([
     prisma.connectionAccessRule.findMany({
@@ -12,7 +16,6 @@ export default async function ConnectionAccessPage() {
     }),
     getIpShareLimit()
   ])
-
   return (
     <main className="shell">
       <PageHeader

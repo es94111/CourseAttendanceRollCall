@@ -14,7 +14,7 @@ export async function PUT(request: Request, props: any) {
     await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
       const existing = await tx.user.findUnique({ where: { id: params.id } })
       if (!existing) throw new ApiRouteError("使用者不存在", 404)
-      if (parsed.data.role === "student") {
+      if (parsed.data.role !== "admin") {
         await assertAdminRemains(tx, existing.role, "系統至少需保留 1 位管理員，無法降權")
       }
       await tx.user.update({ where: { id: params.id }, data: { role: parsed.data.role } })

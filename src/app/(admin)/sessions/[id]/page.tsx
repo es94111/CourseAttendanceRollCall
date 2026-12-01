@@ -5,8 +5,10 @@ import { QRCodeDisplay } from "@/components/admin/QRCodeDisplay"
 import { RagicSessionPanel } from "@/components/admin/RagicSessionPanel"
 import { SessionControls } from "@/components/admin/SessionControls"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
+import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 import { isCheckedInAttendanceStatus, sessionStatusLabel } from "@/lib/status-label"
 
@@ -21,6 +23,13 @@ export default async function SessionPage(props: any) {
     }
   })
   if (!session) notFound()
+  const authSession = await auth()
+  const staff = authSession?.user
+    ? await loadStaffPermissionContext(authSession.user.id, authSession.user.role)
+    : null
+  if (!staff || !canAccessCourse(staff.restrictedCourseIds, session.courseId)) notFound()
+  const permissions = staff.permissions
+  const isAdmin = authSession?.user?.role === "admin"
   const sessionOrder = await prisma.attendanceSession.count({
     where: {
       courseId: session.courseId,
@@ -75,7 +84,19 @@ export default async function SessionPage(props: any) {
       </PageHeader>
 
       <div className="session-workspace-grid">
-        <QRCodeDisplay sessionId={session.id} initialStatus={session.status} />
+        {permissions.session_open ? (
+          <QRCodeDisplay sessionId={session.id} initialStatus={session.status} />
+        ) : (
+          <section className="panel">
+            <h2>{t("QR Code", "QR code")}</h2>
+            <p className="text-muted">
+              {t(
+                "你沒有開啟點名的權限，無法取得 QR Code。",
+                "You do not have permission to open roll calls, so the QR code is unavailable."
+              )}
+            </p>
+          </section>
+        )}
         <SessionControls
           sessionId={session.id}
           initialStatus={session.status}
@@ -83,9 +104,13 @@ export default async function SessionPage(props: any) {
           initialQrCodeValiditySeconds={session.qrCodeValiditySeconds}
           sessionOpenedAt={session.createdAt.toISOString()}
           autoExpireMinutes={session.autoExpireMinutes}
+          canClose={permissions.session_close}
+          canReopen={permissions.session_open}
+          canVoid={permissions.session_delete}
+          canUpdateSettings={permissions.session_update}
         />
       </div>
-      <RagicSessionPanel sessionId={session.id} sessionStatus={session.status} />
+      {isAdmin && <RagicSessionPanel sessionId={session.id} sessionStatus={session.status} />}
       <section className="panel data-panel">
         <div className="panel-header">
           <div>
@@ -106,6 +131,7 @@ export default async function SessionPage(props: any) {
           records={records}
           students={students}
           isSessionActive={session.status === "active"}
+          canOverride={permissions.attendance_override}
         />
       </section>
     </main>

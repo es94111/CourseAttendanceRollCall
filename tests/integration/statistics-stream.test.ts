@@ -6,9 +6,16 @@ const requestUrl = "http://localhost:3000/api/courses/course-1/statistics/stream
 const headers = { cookie: "authjs.session-token=test-admin-session" }
 
 vi.mock("@/lib/api", () => ({
-  requireAdmin: vi.fn(async () => ({
-    user: { id: "admin-1", email: "admin@example.edu", role: "admin" }
-  }))
+  requireStaff: vi.fn(async () => ({
+    user: {
+      id: "admin-1",
+      email: "admin@example.edu",
+      role: "admin",
+      permissions: {},
+      restrictedCourseIds: null
+    }
+  })),
+  courseAccessError: vi.fn(() => null)
 }))
 vi.mock("@/lib/course-statistics", () => ({ getCourseStatistics }))
 vi.mock("@/lib/prisma", () => ({ prisma: { session: { findUnique: findSession } } }))
@@ -19,7 +26,10 @@ const routeParams = (id = "course-1") => ({ params: Promise.resolve({ id }) })
 
 beforeEach(() => {
   vi.clearAllMocks()
-  findSession.mockResolvedValue({ expires: new Date(Date.now() + 60_000) })
+  findSession.mockResolvedValue({
+    expires: new Date(Date.now() + 60_000),
+    user: { role: "admin", courseAccess: [] }
+  })
 })
 
 describe("GET /api/courses/[id]/statistics/stream", () => {

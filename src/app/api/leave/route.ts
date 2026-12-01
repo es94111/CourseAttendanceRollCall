@@ -1,11 +1,18 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  sessionAccessError
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { leaveSchema } from "@/lib/validation"
 
 export async function POST(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requirePermission("attendance_override")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, leaveSchema)
   if ("response" in parsed) return parsed.response
@@ -15,6 +22,8 @@ export async function POST(request: Request) {
       select: { courseId: true, status: true }
     })
     if (!session || session.status === "voided") return error("點名 Session 不存在或已作廢", 404)
+    const accessError = sessionAccessError(guard.user, session.courseId)
+    if (accessError) return accessError
     const enrollment = await prisma.courseEnrollment.findUnique({
       where: {
         studentId_courseId: {
