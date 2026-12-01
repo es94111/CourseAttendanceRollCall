@@ -11,7 +11,7 @@ import { CheckinCelebration } from "@/components/student/CheckinCelebration"
 import { QRCodeRescanner } from "@/components/student/QRCodeRescanner"
 import { localizeApiError, localizeServerMessage } from "@/lib/api-error-messages"
 import { formatDateTimeForLocale, type Locale, type LocalizedText, localized } from "@/lib/i18n"
-import { attendanceStatusLabel } from "@/lib/status-label"
+import { attendanceStatusLabel, isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { parseTokenSlot } from "@/lib/token-slot"
 
 type CheckinInfo = {
@@ -38,7 +38,9 @@ function CheckinContent() {
   const { locale, t } = usePreferences()
   // 結果同時保存中英文，切換語言時畫面會立即跟著更新。
   const [result, setResult] = useState<{
-    kind: "info" | "success" | "error"
+    // "notice"：已有一筆出席紀錄但狀態不是簽到出席（請假／缺席等），
+    // 必須與 success 嚴格區分，不得顯示簽到成功的安心文案或慶祝動畫。
+    kind: "info" | "success" | "error" | "notice"
     title: LocalizedText
     detail: LocalizedText
     // 來自伺服器 ErrorEvent 代碼（見 src/lib/error-codes.ts）；僅於伺服器實際
@@ -49,6 +51,9 @@ function CheckinContent() {
     // true 表示這是先前已完成的點名（非本次新簽到），畫面以安心確認
     // 呈現、不重播慶祝動畫；false/undefined 為本次剛完成的簽到。
     duplicate?: boolean
+    // kind 為 "notice" 時的原始出席狀態（如 leave / absent），供狀態圖示
+    // 依狀態選擇樣式；其餘 kind 不使用。
+    recordStatus?: string
   } | null>(null)
   const [currentEmail, setCurrentEmail] = useState<string | null>(null)
   const [currentName, setCurrentName] = useState<string | null>(null)
@@ -61,7 +66,7 @@ function CheckinContent() {
   // 簽到結果出現時把焦點移到狀態區，讓鍵盤與螢幕報讀器使用者立刻
   // 知道結果；實際播報內容由下方 sr-only 的 aria-live 區域負責。
   useEffect(() => {
-    if (result?.kind === "success" || result?.kind === "error") {
+    if (result?.kind === "success" || result?.kind === "error" || result?.kind === "notice") {
       statusRegionRef.current?.focus()
     }
   }, [result])
@@ -101,12 +106,18 @@ function CheckinContent() {
         if (cancelled || !data) return
         setCheckinInfo(data)
         if (data.attendance) {
-          setResult({
-            kind: "success",
-            duplicate: true,
-            title: { zh: "已完成點名", en: "Check-in complete" },
-            detail: buildCompletionDetail(data.attendance.status, data.attendance.attendedAt)
-          })
+          // 只有準時／遲到才是真的簽到出席；請假、缺席等既有紀錄不得顯示
+          // 「已完成點名」的安心文案，改以狀態專屬說明呈現。
+          if (isCheckedInAttendanceStatus(data.attendance.status)) {
+            setResult({
+              kind: "success",
+              duplicate: true,
+              title: { zh: "已完成點名", en: "Check-in complete" },
+              detail: buildCompletionDetail(data.attendance.status, data.attendance.attendedAt)
+            })
+          } else {
+            setResult(buildRecordedStatusResult(data.attendance.status))
+          }
         }
       })
       .catch(() => {
@@ -151,32 +162,38 @@ function CheckinContent() {
         login()
         return
       }
-      setResult(
-        response.ok
-          ? {
-              kind: "success",
-              duplicate: body.duplicate === true,
-              title: {
-                zh: body.message ?? "點名成功",
-                en: localizeServerMessage(body.message, "en", {
-                  zh: "點名成功",
-                  en: "Checked in successfully"
-                })
-              },
-              detail: buildCompletionDetail(body.status, body.attendedAt)
-            }
-          : {
-              kind: "error",
-              title: { zh: "點名失敗", en: "Check-in failed" },
-              detail: {
-                zh: localizeApiError(body, "zh-Hant", { zh: "請重新掃描 QR Code", en: "" }),
-                en: localizeApiError(body, "en", { zh: "", en: "Please scan the QR code again" })
-              },
-              code: body.code,
-              suggestsRescan:
-                body.code === "TOKEN_INVALID" || /QR|失效|過期/.test(String(body.error ?? ""))
-            }
-      )
+      if (response.ok && !isCheckedInAttendanceStatus(body.status)) {
+        // 伺服器對既有紀錄（例如請假）也會回 duplicate 成功，但該狀態不是
+        // 簽到出席，絕不能顯示簽到成功的安心文案，改呈現狀態專屬說明。
+        setResult(buildRecordedStatusResult(body.status))
+      } else {
+        setResult(
+          response.ok
+            ? {
+                kind: "success",
+                duplicate: body.duplicate === true,
+                title: {
+                  zh: body.message ?? "點名成功",
+                  en: localizeServerMessage(body.message, "en", {
+                    zh: "點名成功",
+                    en: "Checked in successfully"
+                  })
+                },
+                detail: buildCompletionDetail(body.status, body.attendedAt)
+              }
+            : {
+                kind: "error",
+                title: { zh: "點名失敗", en: "Check-in failed" },
+                detail: {
+                  zh: localizeApiError(body, "zh-Hant", { zh: "請重新掃描 QR Code", en: "" }),
+                  en: localizeApiError(body, "en", { zh: "", en: "Please scan the QR code again" })
+                },
+                code: body.code,
+                suggestsRescan:
+                  body.code === "TOKEN_INVALID" || /QR|失效|過期/.test(String(body.error ?? ""))
+              }
+        )
+      }
       if (response.ok) {
         setCheckinInfo((current) => ({
           courseName: body.courseName ?? current?.courseName ?? "",
@@ -230,6 +247,7 @@ function CheckinContent() {
   const inGracePeriod = expired && (acceptedRemaining ?? 0) > 0
   const shouldOfferRescan =
     result?.kind !== "success" &&
+    result?.kind !== "notice" &&
     (!hasCheckinParams ||
       !slot ||
       (expired && (acceptedRemaining ?? 0) <= 0) ||
@@ -297,6 +315,14 @@ function CheckinContent() {
                 "Please scan the QR code shown by the administrator again"
               )}
             />
+          ) : result?.kind === "notice" ? (
+            // 已有紀錄但非簽到出席（請假／缺席等）：以區別於成功的圖示呈現
+            // 實際狀態，缺席用警示圖示、其餘用資訊圖示，不用成功勾勾。
+            <StatusHeader
+              icon={result.recordStatus === "absent" ? "warn" : "info"}
+              title={localized(result.title, locale)}
+              subtitle={localized(result.detail, locale)}
+            />
           ) : result?.kind === "success" ? (
             <StatusHeader
               icon="success"
@@ -363,7 +389,7 @@ function CheckinContent() {
             />
           )}
           {/* Progress bar */}
-          {hasCheckinParams && result?.kind !== "success" && (
+          {hasCheckinParams && result?.kind !== "success" && result?.kind !== "notice" && (
             <div
               className="mt-4 h-2 w-full rounded-full bg-primary-100 overflow-hidden"
               aria-hidden
@@ -423,7 +449,7 @@ function CheckinContent() {
                 {t("開啟相機重新掃描 QR Code", "Open camera to rescan the QR code")}
               </button>
             )}
-            {result?.kind !== "success" && (
+            {result?.kind !== "success" && result?.kind !== "notice" && (
               <>
                 <button
                   className={shouldOfferRescan ? "btn secondary" : "btn accent"}
@@ -451,7 +477,7 @@ function CheckinContent() {
                 </button>
               </>
             )}
-            {result?.kind === "success" && (
+            {(result?.kind === "success" || result?.kind === "notice") && (
               <p
                 className="text-muted"
                 style={{ margin: 0, textAlign: "center", fontSize: "0.875rem" }}
@@ -462,7 +488,7 @@ function CheckinContent() {
           </div>
 
           {/* Result card (non-success cases shown here as a sub-card; success already in header) */}
-          {result && result.kind !== "success" && (
+          {result && result.kind !== "success" && result.kind !== "notice" && (
             <div className={`status-card ${result.kind}`}>
               <strong>{localized(result.title, locale)}</strong>
               <p style={{ margin: 0 }}>{localized(result.detail, locale)}</p>
@@ -613,6 +639,53 @@ function Spinner() {
       />
     </svg>
   )
+}
+
+/**
+ * 已有出席紀錄但狀態不是簽到出席（請假／缺席等）時的專屬結果。
+ * 不使用 success kind：不顯示慶祝、不說「簽到完成」，只如實告知目前
+ * 登記的狀態與下一步（向授課老師確認），aria-live 也會照此播報。
+ */
+function buildRecordedStatusResult(status: string | null | undefined): {
+  kind: "notice"
+  title: LocalizedText
+  detail: LocalizedText
+  recordStatus?: string
+} {
+  const build = (locale: Locale) => {
+    const en = locale === "en"
+    const label = attendanceStatusLabel(status, locale)
+    if (status === "leave") {
+      return {
+        title: en ? "Leave recorded for this class" : "這堂課已登記請假",
+        detail: en
+          ? "Your attendance for this class is recorded as Leave, not as checked in, so there is no need to check in again. If this looks wrong, please confirm with your instructor."
+          : "系統目前將你這堂課的出席狀態記錄為「請假」，並非簽到出席，不需要再提交點名。若登記有誤，請向授課老師確認。"
+      }
+    }
+    if (status === "absent") {
+      return {
+        title: en ? "Recorded as absent for this class" : "這堂課已登記缺席",
+        detail: en
+          ? "Your attendance for this class is recorded as Absent; you have not checked in. If you did attend, please let your instructor know right away."
+          : "系統目前將你這堂課的出席狀態記錄為「缺席」，並未完成簽到。若你實際有到課，請立即向授課老師反應並確認紀錄。"
+      }
+    }
+    return {
+      title: en ? "Attendance record already exists" : "這堂課已有出席紀錄",
+      detail: en
+        ? `Your attendance for this class is recorded as ${label}, not as checked in. If this looks wrong, please confirm with your instructor.`
+        : `系統目前將你這堂課的出席狀態記錄為「${label}」，並非簽到出席。若狀態有誤，請向授課老師確認。`
+    }
+  }
+  const zh = build("zh-Hant")
+  const en = build("en")
+  return {
+    kind: "notice",
+    title: { zh: zh.title, en: en.title },
+    detail: { zh: zh.detail, en: en.detail },
+    recordStatus: status ?? undefined
+  }
 }
 
 function buildCompletionDetail(
