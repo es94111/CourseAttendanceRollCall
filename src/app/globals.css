@@ -3225,3 +3225,170 @@ a.stat-card:hover {
     stroke-dashoffset: 0;
   }
 }
+
+/* ===========================================================
+   Attendance history — 學生歷史點名紀錄與全勤慶祝（純 CSS）
+   沿用簽到慶祝的設計語言：彩帶沿用 .checkin-celebration，
+   獎盃以 perspective 做出 3D 進場與輕微擺動；進場動畫結尾
+   回到 transform: none，避免殘留 transform 影響版面。
+   =========================================================== */
+.badge.leave {
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
+  border-color: var(--color-info-border);
+}
+
+.history-celebration {
+  position: relative;
+  overflow: hidden;
+  text-align: center;
+  padding: 28px 22px 24px;
+  margin-bottom: 16px;
+}
+
+.history-trophy-stage {
+  perspective: 700px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 10px;
+}
+
+.history-trophy-in {
+  animation: history-trophy-in 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes history-trophy-in {
+  0% {
+    opacity: 0;
+    transform: perspective(700px) rotateX(38deg) translateY(16px) scale(0.7);
+  }
+  60% {
+    opacity: 1;
+    transform: perspective(700px) rotateX(-8deg) translateY(-3px) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.history-trophy-sway {
+  animation: history-trophy-sway 3.4s 720ms ease-in-out infinite alternate;
+  transform-origin: 50% 85%;
+}
+
+@keyframes history-trophy-sway {
+  from {
+    transform: rotateY(-9deg) translateY(0);
+  }
+  to {
+    transform: rotateY(9deg) translateY(-4px);
+  }
+}
+
+.history-trophy {
+  width: 84px;
+  height: 84px;
+  color: var(--color-warning);
+  filter: drop-shadow(0 10px 16px rgb(245 158 11 / 0.35));
+}
+
+.history-trophy .check-draw {
+  stroke-dasharray: 12;
+  stroke-dashoffset: 12;
+  animation: history-trophy-draw 480ms 620ms ease-out forwards;
+}
+
+@keyframes history-trophy-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.history-celebration-title {
+  margin: 0;
+  font-size: 1.5rem;
+  color: var(--color-success-text);
+  animation: checkin-encouragement-in 480ms 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.history-celebration-message {
+  margin: 8px auto 0;
+  max-width: 34rem;
+  color: var(--color-text-muted);
+  animation: checkin-encouragement-in 480ms 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.history-summary {
+  margin: 0 0 12px;
+}
+
+.history-panel {
+  padding: 10px 18px;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 2px;
+}
+
+.history-head {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 8px;
+}
+
+.history-item {
+  border-bottom: 1px solid var(--color-border);
+  animation: history-item-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.history-item:last-child {
+  border-bottom: none;
+}
+
+@keyframes history-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.history-time {
+  font-size: 0.9375rem;
+}
+
+.history-truncated {
+  margin: 10px 0 4px;
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history-trophy-in,
+  .history-trophy-sway,
+  .history-celebration-title,
+  .history-celebration-message,
+  .history-item {
+    animation: none;
+  }
+  .history-trophy .check-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

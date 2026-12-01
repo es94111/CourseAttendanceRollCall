@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { MyAttendanceTable } from "@/components/student/MyAttendanceTable"
 import { calculateStats } from "@/lib/attendance-stats"
@@ -56,6 +57,13 @@ export default async function MyAttendancePage() {
           "See attendance rates and late or absent details for each course. If a record is wrong, contact the course administrator."
         )}
       />
+      {student && (
+        <p style={{ margin: "0 0 16px" }}>
+          <Link href="/history" className="btn secondary">
+            {t("查看歷史點名紀錄", "View attendance history")}
+          </Link>
+        </p>
+      )}
       {rows.length === 0 ? (
         <div className="empty-state">
           <span className="empty-icon" aria-hidden>
