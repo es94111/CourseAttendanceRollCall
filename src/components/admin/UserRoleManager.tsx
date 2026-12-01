@@ -20,6 +20,7 @@ interface UserRow {
 interface UserPermissionData {
   userId: string
   overrides: Partial<Record<PermissionKey, boolean>>
+  restricted: boolean
   courseIds: string[]
 }
 
@@ -63,6 +64,7 @@ export function UserRoleManager({
   const [editingUser, setEditingUser] = useState<UserRow | null>(null)
   const [draftChoices, setDraftChoices] = useState<Record<string, OverrideChoice>>({})
   const [draftCourseIds, setDraftCourseIds] = useState<string[]>([])
+  const [draftRestricted, setDraftRestricted] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   const adminCount = useMemo(() => users.filter((user) => user.role === "admin").length, [users])
@@ -92,6 +94,7 @@ export function UserRoleManager({
     }
     setDraftChoices(choices)
     setDraftCourseIds(data?.courseIds ?? [])
+    setDraftRestricted(data?.restricted ?? false)
     setError("")
     setEditingUser(user)
   }
@@ -139,7 +142,11 @@ export function UserRoleManager({
     const response = await fetch(`/api/users/${editingUser.id}/permissions`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ permissions, courseIds: draftCourseIds })
+      body: JSON.stringify({
+        permissions,
+        courseIds: draftCourseIds,
+        restricted: draftRestricted
+      })
     })
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
@@ -357,10 +364,18 @@ export function UserRoleManager({
           </tbody>
         </table>
         <h3>{t("可存取課程", "Accessible courses")}</h3>
+        <label style={{ display: "block" }}>
+          <input
+            type="checkbox"
+            checked={draftRestricted}
+            onChange={(event) => setDraftRestricted(event.target.checked)}
+          />{" "}
+          {t("限制可存取課程", "Restrict accessible courses")}
+        </label>
         <p className="text-muted">
           {t(
-            "未勾選任何課程代表不限制，可存取全部課程；勾選後僅能存取勾選的課程。",
-            "Selecting no course means unrestricted access to all courses. Once any course is selected, only those courses are accessible."
+            "未啟用限制時可存取全部課程；啟用後僅能存取勾選的課程（未勾選任何課程＝看不到任何課程）。限制不會因授權課程被刪除而自動解除。",
+            "Without the restriction the user can access all courses. When enabled, only the selected courses are accessible (selecting none means no course is accessible). The restriction is not lifted automatically when a granted course is deleted."
           )}
         </p>
         <div>
@@ -368,6 +383,7 @@ export function UserRoleManager({
             <label key={course.id} style={{ display: "block" }}>
               <input
                 type="checkbox"
+                disabled={!draftRestricted}
                 checked={draftCourseIds.includes(course.id)}
                 onChange={() => toggleDraftCourse(course.id)}
               />{" "}

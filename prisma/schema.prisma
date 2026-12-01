@@ -122,6 +122,9 @@ model User {
   emailVerified DateTime?
   image         String?
   role          UserRole  @default(student)
+  // 課程存取是否受限獨立於 courseAccess 列數保存：受限使用者的最後一門授權課程
+  // 被刪除時 cascade 會移除該列，若以「無列＝不限」推論將意外解除限制。
+  courseAccessRestricted Boolean @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -152,8 +155,9 @@ model UserPermission {
   @@map("user_permissions")
 }
 
-// 課程存取限制清單：一般使用者只要有任一筆紀錄，即被限制為只能存取清單內課程；
-// 沒有任何紀錄代表未受限制（可存取全部課程）。管理員不受此表影響。
+// 課程存取限制清單：一般使用者的 User.courseAccessRestricted 為 true 時，僅能存取
+// 本表列出的課程（可為空清單＝看不到任何課程）；flag 為 false 代表未受限制。
+// 管理員不受此表影響。
 model CourseAccess {
   id        String   @id @default(cuid())
   userId    String

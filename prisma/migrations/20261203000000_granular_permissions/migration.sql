@@ -49,3 +49,8 @@ ALTER TABLE "course_access"
   ADD CONSTRAINT "course_access_courseId_fkey"
   FOREIGN KEY ("courseId") REFERENCES "courses"("id")
   ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- 受限狀態獨立保存（見 schema 註解）：既有列的使用者回填為受限。
+ALTER TABLE "users" ADD COLUMN "courseAccessRestricted" BOOLEAN NOT NULL DEFAULT false;
+UPDATE "users" SET "courseAccessRestricted" = true
+WHERE "id" IN (SELECT DISTINCT "userId" FROM "course_access");

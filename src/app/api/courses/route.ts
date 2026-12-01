@@ -33,6 +33,13 @@ export async function POST(request: Request) {
     // 建立與稽核同一交易：稽核失敗時課程不會建立。
     const course = await withAuditTransaction(async (tx, audit) => {
       const created = await tx.course.create({ data: parsed.data })
+      // 受課程限制的建立者：新課程原子加入其授權清單，否則課程一建好就對建立者
+      // 變成 404，還得等管理員逐門補授權才能繼續作業。
+      if (guard.user.restrictedCourseIds) {
+        await tx.courseAccess.create({
+          data: { userId: guard.user.id, courseId: created.id }
+        })
+      }
       await audit({
         eventType: "course_create",
         actorId: guard.user.id,

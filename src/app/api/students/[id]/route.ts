@@ -108,6 +108,16 @@ export async function DELETE(request: Request, props: any) {
       if (student.userId === guard.user.id) {
         throw new ApiRouteError("不可透過刪除學生刪除自己的管理員帳號", 400)
       }
+      // 學生綁定的若是工作人員帳號（user／admin），刪除學生會連同刪除該帳號；
+      // 帳號管理屬管理員專屬，非管理員即使有 student_delete 也不得藉此刪除工作人員帳號。
+      if (
+        student.userId &&
+        student.user &&
+        student.user.role !== "student" &&
+        guard.user.role !== "admin"
+      ) {
+        throw new ApiRouteError("學生綁定的帳號為工作人員帳號，僅管理員可刪除", 403)
+      }
       await assertAdminRemains(tx, student.user?.role)
       // 刪除與稽核同一交易：先留下被刪學生的快照摘要，稽核失敗時刪除會回滾。
       await audit({

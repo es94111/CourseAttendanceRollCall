@@ -1,4 +1,4 @@
-import { error, requireStaff, sessionAccessError } from "@/lib/api"
+import { error, requirePermission, sessionAccessError } from "@/lib/api"
 import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
@@ -48,7 +48,9 @@ async function attendanceCountEvent(sessionId: string) {
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireStaff()
+  // 此串流會持續發出有效的簽到 token 與 QR Code，等同持續發行 QR Code，
+  // 因此比照 /qrcode 端點要求 session_open 權限，串流中被收回時也會即時停止。
+  const guard = await requirePermission("session_open")
   if ("response" in guard) return guard.response
   const sessionCourse = await prisma.attendanceSession.findUnique({
     where: { id: params.id },
@@ -60,7 +62,8 @@ export async function GET(request: Request, props: any) {
   const isAuthorized = await getStaffStreamSessionCheck(
     request,
     guard.user.id,
-    sessionCourse.courseId
+    sessionCourse.courseId,
+    "session_open"
   )
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined

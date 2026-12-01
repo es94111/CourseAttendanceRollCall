@@ -35,17 +35,22 @@ export async function loadStaffPermissionContext(
       restrictedCourseIds: []
     }
   }
-  const [overrideRows, accessRows] = await Promise.all([
-    prisma.userPermission.findMany({
-      where: { userId },
-      select: { key: true, allowed: true }
-    }),
-    prisma.courseAccess.findMany({ where: { userId }, select: { courseId: true } })
-  ])
-  const overrides = sanitizePermissionOverrides(overrideRows)
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      courseAccessRestricted: true,
+      permissionOverrides: { select: { key: true, allowed: true } },
+      courseAccess: { select: { courseId: true } }
+    }
+  })
+  const overrides = sanitizePermissionOverrides(user?.permissionOverrides ?? [])
   return {
     permissions: resolveEffectivePermissions("user", overrides),
     overrides,
-    restrictedCourseIds: accessRows.length > 0 ? accessRows.map((row) => row.courseId) : null
+    // 受限與否只看獨立旗標：授權課程全被刪除時仍維持受限（看不到任何課程），
+    // 不會因清單列被 cascade 清空而意外變成不限。
+    restrictedCourseIds: user?.courseAccessRestricted
+      ? (user.courseAccess ?? []).map((row) => row.courseId)
+      : null
   }
 }

@@ -65,11 +65,16 @@ export const roleSchema = z.object({ role: z.enum(["admin", "user", "student"]) 
 
 // Admin-managed granular permissions: `permissions` holds per-key overrides
 // (true/false set an override, null clears it back to the role default, absent
-// keys stay unchanged); `courseIds` is the full course-access restriction list
-// (an empty array means unrestricted).
+// keys stay unchanged); `courseIds` is the full granted-course list and
+// `restricted` toggles the course-access restriction itself (restricted with an
+// empty list means the user can access no course at all; when omitted, the
+// restriction defaults to "the list is non-empty").
 export const userPermissionsSchema = z.object({
   permissions: z.partialRecord(z.enum(PERMISSION_KEYS), z.boolean().nullable()),
-  courseIds: z.array(z.string().min(1).max(MAX_ID_LENGTH, "課程 ID 過長")).max(1000, "課程數量過多")
+  courseIds: z
+    .array(z.string().min(1).max(MAX_ID_LENGTH, "課程 ID 過長"))
+    .max(1000, "課程數量過多"),
+  restricted: z.boolean().optional()
 })
 export const attendanceSchema = z.object({
   token: z.string().min(1).max(512, "Token 過長"),

@@ -58,6 +58,7 @@ export default async function UsersPage() {
         permissionData={users.map((user) => ({
           userId: user.id,
           overrides: overridesByUser.get(user.id) ?? {},
+          restricted: user.courseAccessRestricted,
           courseIds: accessByUser.get(user.id) ?? []
         }))}
         courses={courses.map((course) => ({

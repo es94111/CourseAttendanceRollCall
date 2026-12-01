@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(async () => ({})),
   auth: vi.fn(),
   tx: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
     course: {
       create: vi.fn(),
       findMany: vi.fn(async () => [] as Array<{ id: string }>)
@@ -24,15 +24,17 @@ const mocks = vi.hoisted(() => ({
     courseAccess: {
       findMany: vi.fn(async () => [] as Array<{ courseId: string }>),
       deleteMany: vi.fn(async () => ({ count: 0 })),
-      createMany: vi.fn(async () => ({ count: 0 }))
+      createMany: vi.fn(async () => ({ count: 0 })),
+      create: vi.fn(async () => ({}))
     }
   },
   prisma: {
-    userPermission: {
-      findMany: vi.fn(async () => [] as Array<{ key: string; allowed: boolean }>)
-    },
-    courseAccess: {
-      findMany: vi.fn(async () => [] as Array<{ courseId: string }>)
+    user: {
+      findUnique: vi.fn(async () => ({
+        courseAccessRestricted: false,
+        permissionOverrides: [] as Array<{ key: string; allowed: boolean }>,
+        courseAccess: [] as Array<{ courseId: string }>
+      }))
     },
     course: { findUnique: vi.fn() },
     attendanceSession: { findUnique: vi.fn() }
@@ -90,6 +92,18 @@ function ensureResponse(response: Response | undefined): Response {
   return response as Response
 }
 
+function setStaffContext(context: {
+  permissionOverrides?: Array<{ key: string; allowed: boolean }>
+  courseAccessRestricted?: boolean
+  courseAccess?: Array<{ courseId: string }>
+}) {
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    courseAccessRestricted: context.courseAccessRestricted ?? false,
+    permissionOverrides: context.permissionOverrides ?? [],
+    courseAccess: context.courseAccess ?? []
+  })
+}
+
 function signInAs(user: { id: string; email: string; role: string }) {
   mocks.auth.mockResolvedValue({ user: { name: "Tester", ...user } })
 }
@@ -112,8 +126,11 @@ const coursePayload = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.prisma.userPermission.findMany.mockResolvedValue([])
-  mocks.prisma.courseAccess.findMany.mockResolvedValue([])
+  mocks.prisma.user.findUnique.mockResolvedValue({
+    courseAccessRestricted: false,
+    permissionOverrides: [],
+    courseAccess: []
+  })
   mocks.tx.course.create.mockImplementation(async ({ data }: any) => ({
     id: "course-new",
     ...data,
@@ -131,7 +148,12 @@ beforeEach(() => {
     if (where.id === "target-admin")
       return { id: "target-admin", email: "boss@example.test", role: "admin" }
     if (where.id === "target-user")
-      return { id: "target-user", email: "staff@example.test", role: "user" }
+      return {
+        id: "target-user",
+        email: "staff@example.test",
+        role: "user",
+        courseAccessRestricted: false
+      }
     return null
   })
 })
@@ -151,9 +173,7 @@ describe("course creation guard", () => {
 
   it("rejects a user whose admin disabled course_create", async () => {
     signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
-    mocks.prisma.userPermission.findMany.mockResolvedValue([
-      { key: "course_create", allowed: false }
-    ])
+    setStaffContext({ permissionOverrides: [{ key: "course_create", allowed: false }] })
     const response = ensureResponse(await createCourse(jsonRequest("/api/courses", coursePayload)))
     expect(response.status).toBe(403)
     expect(mocks.tx.course.create).not.toHaveBeenCalled()
@@ -183,7 +203,7 @@ describe("course access restriction", () => {
 
   it("returns the same 404 for a restricted course as for a missing one", async () => {
     signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
-    mocks.prisma.courseAccess.findMany.mockResolvedValue([{ courseId: "course-2" }])
+    setStaffContext({ courseAccessRestricted: true, courseAccess: [{ courseId: "course-2" }] })
     mocks.prisma.course.findUnique.mockResolvedValue(storedCourse)
     const response = ensureResponse(
       await getCourse(new Request("http://localhost:3000/api/courses/course-1"), {
@@ -198,7 +218,7 @@ describe("course access restriction", () => {
 
   it("allows reading a course inside the restriction list", async () => {
     signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
-    mocks.prisma.courseAccess.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    setStaffContext({ courseAccessRestricted: true, courseAccess: [{ courseId: "course-1" }] })
     mocks.prisma.course.findUnique.mockResolvedValue(storedCourse)
     const response = ensureResponse(
       await getCourse(new Request("http://localhost:3000/api/courses/course-1"), {
@@ -210,7 +230,7 @@ describe("course access restriction", () => {
 
   it("hides another course's session from a restricted user on nested routes", async () => {
     signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
-    mocks.prisma.courseAccess.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    setStaffContext({ courseAccessRestricted: true, courseAccess: [{ courseId: "course-1" }] })
     mocks.prisma.attendanceSession.findUnique.mockResolvedValue({ courseId: "course-9" })
     const response = ensureResponse(
       await closeSession(
@@ -225,9 +245,7 @@ describe("course access restriction", () => {
 
   it("rejects closing a session when session_close was disabled by an admin", async () => {
     signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
-    mocks.prisma.userPermission.findMany.mockResolvedValue([
-      { key: "session_close", allowed: false }
-    ])
+    setStaffContext({ permissionOverrides: [{ key: "session_close", allowed: false }] })
     const response = ensureResponse(
       await closeSession(
         new Request("http://localhost:3000/api/sessions/sess-1/close", {
@@ -243,9 +261,7 @@ describe("course access restriction", () => {
 describe("student creation guard", () => {
   it("rejects a user whose admin disabled student_create", async () => {
     signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
-    mocks.prisma.userPermission.findMany.mockResolvedValue([
-      { key: "student_create", allowed: false }
-    ])
+    setStaffContext({ permissionOverrides: [{ key: "student_create", allowed: false }] })
     const response = ensureResponse(
       await createStudent(
         jsonRequest("/api/students", { name: "王小明", studentCode: "A001", googleEmail: "" })
@@ -320,6 +336,10 @@ describe("permissions management API", () => {
     )
     expect(mocks.tx.courseAccess.createMany).toHaveBeenCalledWith({
       data: [{ userId: "target-user", courseId: "course-1" }]
+    })
+    expect(mocks.tx.user.update).toHaveBeenCalledWith({
+      where: { id: "target-user" },
+      data: { courseAccessRestricted: true }
     })
     expect(mocks.audit).toHaveBeenCalledWith(
       expect.objectContaining({
