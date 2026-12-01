@@ -20,12 +20,14 @@ export function StatisticsPanel({
   courseId,
   initialRows,
   initialTotalSessions,
-  hasActiveSession
+  hasActiveSession,
+  canExport = true
 }: {
   courseId: string
   initialRows: StatRow[]
   initialTotalSessions: number
   hasActiveSession: boolean
+  canExport?: boolean
 }) {
   const { locale, t, apiErrorMessage } = usePreferences()
   const [rows, setRows] = useState(initialRows)
@@ -134,9 +136,11 @@ export function StatisticsPanel({
               <option value="late">{t("有遲到", "With late arrivals")}</option>
             </select>
           </div>
-          <button className="btn" type="button" onClick={openExportDialog}>
-            {t("匯出 CSV", "Export CSV")}
-          </button>
+          {canExport && (
+            <button className="btn" type="button" onClick={openExportDialog}>
+              {t("匯出 CSV", "Export CSV")}
+            </button>
+          )}
         </div>
         <div className="stat-grid">
           <div className="stat-card">

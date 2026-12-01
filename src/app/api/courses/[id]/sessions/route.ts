@@ -1,4 +1,12 @@
-import { ApiRouteError, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  ApiRouteError,
+  courseAccessError,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  requireStaff
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
@@ -7,8 +15,10 @@ import { sessionCreateSchema } from "@/lib/validation"
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   try {
     const sessions = await prisma.attendanceSession.findMany({
       where: { courseId: params.id },
@@ -28,8 +38,10 @@ export async function GET(_request: Request, props: any) {
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("session_open")
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   const parsed = await parseJson(request, sessionCreateSchema)
   if ("response" in parsed) return parsed.response
   try {

@@ -13,7 +13,15 @@ interface StudentRow {
   courses: Array<{ id: string; name: string }>
 }
 
-export function StudentDirectory({ students }: { students: StudentRow[] }) {
+export function StudentDirectory({
+  students,
+  canUpdate = true,
+  canDelete = true
+}: {
+  students: StudentRow[]
+  canUpdate?: boolean
+  canDelete?: boolean
+}) {
   const { t } = usePreferences()
   const [query, setQuery] = useState("")
   const [linkedOnly, setLinkedOnly] = useState(false)
@@ -138,11 +146,13 @@ export function StudentDirectory({ students }: { students: StudentRow[] }) {
                     )}
                   </td>
                   <td>{student.courses.map((course) => course.name).join(t("、", ", ")) || "-"}</td>
+                  <td>{canUpdate ? <EditStudentButton student={student} /> : "-"}</td>
                   <td>
-                    <EditStudentButton student={student} />
-                  </td>
-                  <td>
-                    <DeleteStudentButton studentId={student.id} studentName={student.name} />
+                    {canDelete ? (
+                      <DeleteStudentButton studentId={student.id} studentName={student.name} />
+                    ) : (
+                      "-"
+                    )}
                   </td>
                 </tr>
               ))}

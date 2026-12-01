@@ -1,4 +1,4 @@
-import { error, handleRouteError, requireAdmin } from "@/lib/api"
+import { courseAccessError, error, handleRouteError, requirePermission } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
 import { attendanceRowsToCsv } from "@/lib/csv"
 import { prisma } from "@/lib/prisma"
@@ -7,8 +7,10 @@ import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("attendance_export")
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   try {
     const url = new URL(request.url)
     const startDate = url.searchParams.get("startDate")

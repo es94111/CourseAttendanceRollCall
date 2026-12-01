@@ -1,4 +1,11 @@
-import { ApiRouteError, error, handleRouteError, json, requireAdmin } from "@/lib/api"
+import {
+  ApiRouteError,
+  error,
+  handleRouteError,
+  json,
+  requirePermission,
+  sessionAccessError
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
@@ -7,7 +14,7 @@ import { getClientIpMetadata } from "@/lib/request-ip"
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("session_close")
   if ("response" in guard) return guard.response
   try {
     const existing = await prisma.attendanceSession.findUnique({
@@ -15,6 +22,8 @@ export async function POST(request: Request, props: any) {
       select: { courseId: true }
     })
     if (!existing) return error("點名 Session 不存在", 404)
+    const accessError = sessionAccessError(guard.user, existing.courseId)
+    if (accessError) return accessError
     // 關閉與稽核同一交易：稽核失敗時關閉會回滾。
     await withAuditTransaction(
       async (tx, audit) => {

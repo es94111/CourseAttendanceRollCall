@@ -1,7 +1,8 @@
-import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
+import { error, handleRouteError, json, requirePermission } from "@/lib/api"
 import { writeAuditLogBestEffort } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
+import { canAccessCourse } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import { assertMultipartRequest, RequestSecurityError } from "@/lib/request-security"
@@ -29,7 +30,7 @@ function parseCsv(text: string) {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_create")
   if ("response" in guard) return guard.response
   try {
     assertMultipartRequest(request, MAX_UPLOAD_BYTES)
@@ -42,7 +43,9 @@ export async function POST(request: Request) {
     }
     if (typeof courseId === "string" && courseId) {
       const course = await prisma.course.findUnique({ where: { id: courseId } })
-      if (course?.status !== "active") return error("課程不存在或已封存", 404)
+      // 無權存取的課程與不存在／已封存回應相同，避免洩漏受限課程資訊。
+      if (course?.status !== "active" || !canAccessCourse(guard.user.restrictedCourseIds, courseId))
+        return error("課程不存在或已封存", 404)
     }
     const rows = parseCsv(await file.text())
     if (rows.length > MAX_CSV_ROWS) {

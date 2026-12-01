@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation"
 import { AllowedEmailDomainsManager } from "@/components/admin/AllowedEmailDomainsManager"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/lib/auth"
@@ -7,6 +8,7 @@ import { prisma } from "@/lib/prisma"
 export default async function AllowedEmailDomainsPage() {
   const { t } = await getPreferences()
   const session = await auth()
+  if (session?.user?.role !== "admin") redirect("/dashboard")
   const domains = await prisma.allowedEmailDomain.findMany({ orderBy: { domain: "asc" } })
 
   return (

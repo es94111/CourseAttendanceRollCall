@@ -7,11 +7,17 @@ import { defaultCodeForStatus } from "@/lib/error-codes"
 import { type ErrorEventContext, recordErrorEvent } from "@/lib/error-events"
 import { logger } from "@/lib/logger"
 import {
+  canAccessCourse,
+  loadStaffPermissionContext,
+  type PermissionKey,
+  type PermissionMap
+} from "@/lib/permissions"
+import {
   hasTrustedRequestOrigin,
   RequestSecurityError,
   readBoundedJsonBody
 } from "@/lib/request-security"
-import type { ErrorEventCode } from "@/types"
+import type { ErrorEventCode, UserRole } from "@/types"
 
 export function json(data: unknown, init?: ResponseInit) {
   return NextResponse.json(data, init)
@@ -80,6 +86,81 @@ export async function requireAdmin() {
       }) as NextResponse
     }
   return result
+}
+
+/** 後台工作人員（admin／user）的基本資料加上其有效權限與課程存取限制。 */
+export interface StaffUser {
+  id: string
+  email?: string | null
+  name?: string | null
+  role: UserRole
+  permissions: PermissionMap
+  /** null = 未受限制；陣列 = 僅能存取這些課程 */
+  restrictedCourseIds: string[] | null
+}
+
+function forbidden(user: { id: string; email?: string | null }, permission?: PermissionKey) {
+  return error("權限不足", 403, {
+    code: "FORBIDDEN",
+    userId: user.id,
+    userEmail: user.email ?? undefined,
+    detail: permission ? { permission } : undefined
+  }) as NextResponse
+}
+
+/**
+ * 要求登入者為後台工作人員（admin 或 user）；student 角色一律拒絕。
+ * 回傳的 user 帶有依「角色預設＋管理員覆寫」計算出的有效權限與課程存取限制，
+ * 後續的權限鍵與課程存取檢查都以此為準，不信任任何前端傳入的權限資訊。
+ */
+export async function requireStaff() {
+  const result = await requireUser()
+  if ("response" in result) return result
+  if (result.user.role !== "admin" && result.user.role !== "user")
+    return { response: forbidden(result.user) }
+  const context = await loadStaffPermissionContext(result.user.id, result.user.role)
+  const user: StaffUser = {
+    id: result.user.id,
+    email: result.user.email,
+    name: result.user.name,
+    role: result.user.role,
+    permissions: context.permissions,
+    restrictedCourseIds: context.restrictedCourseIds
+  }
+  return { user }
+}
+
+/** 要求具備單一權限鍵（admin 由權限解析直接全開，不需另外判斷）。 */
+export async function requirePermission(key: PermissionKey) {
+  const result = await requireStaff()
+  if ("response" in result) return result
+  if (!result.user.permissions[key]) return { response: forbidden(result.user, key) }
+  return result
+}
+
+/**
+ * 課程存取檢查：可存取時回傳 null，否則回傳與「課程不存在」完全相同的 404 回應，
+ * 讓受限使用者無法分辨課程是不存在還是自己無權存取（避免列舉受限課程）。
+ */
+export function courseAccessError(user: StaffUser, courseId: string) {
+  if (canAccessCourse(user.restrictedCourseIds, courseId)) return null
+  return error("課程不存在", 404, {
+    code: "NOT_FOUND",
+    userId: user.id,
+    userEmail: user.email ?? undefined,
+    courseId
+  }) as NextResponse
+}
+
+/** 同上，但用於以 sessionId 定址的路由：回應與「Session 不存在」相同，避免洩漏。 */
+export function sessionAccessError(user: StaffUser, courseId: string) {
+  if (canAccessCourse(user.restrictedCourseIds, courseId)) return null
+  return error("點名 Session 不存在", 404, {
+    code: "NOT_FOUND",
+    userId: user.id,
+    userEmail: user.email ?? undefined,
+    courseId
+  }) as NextResponse
 }
 
 export async function parseJson<T>(request: Request, schema: ZodSchema<T>) {

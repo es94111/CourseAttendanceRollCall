@@ -1,11 +1,18 @@
 import { StudentDirectory } from "@/components/admin/StudentDirectory"
 import { StudentImportDialog } from "@/components/admin/StudentImportDialog"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { getPreferences } from "@/lib/i18n-server"
+import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 
 export default async function StudentsPage() {
   const { t } = await getPreferences()
+  const session = await auth()
+  const staff = session?.user
+    ? await loadStaffPermissionContext(session.user.id, session.user.role)
+    : null
+  const permissions = staff?.permissions
   const students = await prisma.student.findMany({
     include: { enrollments: { include: { course: true } } },
     orderBy: [{ studentCode: "asc" }, { name: "asc" }]
@@ -35,14 +42,21 @@ export default async function StudentsPage() {
           <strong>{students.length - linkedCount}</strong>
         </div>
       </section>
-      <StudentImportDialog />
+      {permissions?.student_create && <StudentImportDialog />}
       <StudentDirectory
+        canUpdate={permissions?.student_update ?? false}
+        canDelete={permissions?.student_delete ?? false}
         students={students.map((student) => ({
           id: student.id,
           studentCode: student.studentCode,
           name: student.name,
           googleEmail: student.googleEmail,
-          courses: student.enrollments.map(({ course }) => ({ id: course.id, name: course.name }))
+          // 受限使用者在名冊中只會看到自己可存取課程的選課關係。
+          courses: student.enrollments
+            .filter(({ course }) =>
+              staff ? canAccessCourse(staff.restrictedCourseIds, course.id) : false
+            )
+            .map(({ course }) => ({ id: course.id, name: course.name }))
         }))}
       />
     </main>

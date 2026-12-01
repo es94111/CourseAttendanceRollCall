@@ -1,5 +1,12 @@
-import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
-import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { assertAdminRemains, withPermissionTransaction } from "@/lib/admin-users"
+import {
+  ApiRouteError,
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -7,7 +14,7 @@ import { studentSchema } from "@/lib/validation"
 
 export async function PATCH(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_update")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response
@@ -87,12 +94,12 @@ export async function PATCH(request: Request, props: any) {
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_delete")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除學生", 400)
-    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
+    await withPermissionTransaction(guard.user.id, "student_delete", async (tx, audit) => {
       const student = await tx.student.findUnique({
         where: { id: params.id },
         include: { user: { select: { role: true } } }

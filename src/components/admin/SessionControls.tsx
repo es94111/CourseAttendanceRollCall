@@ -27,7 +27,11 @@ export function SessionControls({
   initialCounts,
   initialQrCodeValiditySeconds,
   sessionOpenedAt,
-  autoExpireMinutes
+  autoExpireMinutes,
+  canClose = true,
+  canReopen = true,
+  canVoid = true,
+  canUpdateSettings = true
 }: {
   sessionId: string
   initialStatus: string
@@ -35,6 +39,10 @@ export function SessionControls({
   initialQrCodeValiditySeconds: number
   sessionOpenedAt: string
   autoExpireMinutes: number | null
+  canClose?: boolean
+  canReopen?: boolean
+  canVoid?: boolean
+  canUpdateSettings?: boolean
 }) {
   const router = useRouter()
   const { locale, t, apiErrorMessage } = usePreferences()
@@ -195,15 +203,17 @@ export function SessionControls({
         </div>
 
         <div className="flex gap-2 flex-wrap">
-          <button
-            className="btn secondary"
-            type="button"
-            disabled={isPending || status !== "active"}
-            onClick={() => setCloseOpen(true)}
-          >
-            {t("關閉點名", "Close roll call")}
-          </button>
-          {(status === "closed" || status === "expired") && (
+          {canClose && (
+            <button
+              className="btn secondary"
+              type="button"
+              disabled={isPending || status !== "active"}
+              onClick={() => setCloseOpen(true)}
+            >
+              {t("關閉點名", "Close roll call")}
+            </button>
+          )}
+          {canReopen && (status === "closed" || status === "expired") && (
             <button
               className="btn"
               type="button"
@@ -213,14 +223,16 @@ export function SessionControls({
               {t("重新開啟點名", "Reopen roll call")}
             </button>
           )}
-          <button
-            className="btn danger"
-            type="button"
-            disabled={isPending || status !== "closed"}
-            onClick={() => setVoidOpen(true)}
-          >
-            {t("作廢 Session", "Void session")}
-          </button>
+          {canVoid && (
+            <button
+              className="btn danger"
+              type="button"
+              disabled={isPending || status !== "closed"}
+              onClick={() => setVoidOpen(true)}
+            >
+              {t("作廢 Session", "Void session")}
+            </button>
+          )}
         </div>
       </div>
 
@@ -355,37 +367,39 @@ export function SessionControls({
       )}
 
       {/* QR validity settings */}
-      <div className="mt-5 pt-4 border-t" style={{ borderColor: "var(--color-border)" }}>
-        <div className="flex items-end gap-3 flex-wrap">
-          <div className="field" style={{ marginBottom: 0, flex: "1 1 200px", minWidth: 0 }}>
-            <label htmlFor="qr-validity-seconds">
-              {t("QR Code 有效秒數", "QR code validity (seconds)")}
-            </label>
-            <input
-              id="qr-validity-seconds"
-              type="number"
-              min={5}
-              value={qrCodeValiditySeconds}
+      {canUpdateSettings && (
+        <div className="mt-5 pt-4 border-t" style={{ borderColor: "var(--color-border)" }}>
+          <div className="flex items-end gap-3 flex-wrap">
+            <div className="field" style={{ marginBottom: 0, flex: "1 1 200px", minWidth: 0 }}>
+              <label htmlFor="qr-validity-seconds">
+                {t("QR Code 有效秒數", "QR code validity (seconds)")}
+              </label>
+              <input
+                id="qr-validity-seconds"
+                type="number"
+                min={5}
+                value={qrCodeValiditySeconds}
+                disabled={finished || isUpdatingSettings}
+                onChange={(event) => setQrCodeValiditySeconds(event.target.value)}
+              />
+              <span className="hint">
+                {t(
+                  "最少 5 秒，數字越小防作弊性越高",
+                  "Minimum 5 seconds. Smaller values make cheating harder"
+                )}
+              </span>
+            </div>
+            <button
+              className="btn secondary"
+              type="button"
               disabled={finished || isUpdatingSettings}
-              onChange={(event) => setQrCodeValiditySeconds(event.target.value)}
-            />
-            <span className="hint">
-              {t(
-                "最少 5 秒，數字越小防作弊性越高",
-                "Minimum 5 seconds. Smaller values make cheating harder"
-              )}
-            </span>
+              onClick={updateQrCodeValidity}
+            >
+              {isUpdatingSettings ? t("更新中…", "Updating…") : t("更新秒數", "Update seconds")}
+            </button>
           </div>
-          <button
-            className="btn secondary"
-            type="button"
-            disabled={finished || isUpdatingSettings}
-            onClick={updateQrCodeValidity}
-          >
-            {isUpdatingSettings ? t("更新中…", "Updating…") : t("更新秒數", "Update seconds")}
-          </button>
         </div>
-      </div>
+      )}
 
       {error && (
         <div className="status-card error" role="alert">

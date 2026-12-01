@@ -16,11 +16,13 @@ interface CourseStudentRow {
 export function CourseStudentTable({
   courseId,
   students,
-  readonly = false
+  readonly = false,
+  canDeleteData = true
 }: {
   courseId: string
   students: CourseStudentRow[]
   readonly?: boolean
+  canDeleteData?: boolean
 }) {
   const { t } = usePreferences()
   const [query, setQuery] = useState("")
@@ -88,7 +90,13 @@ export function CourseStudentTable({
                     <RemoveStudentFromCourseButton courseId={courseId} studentId={student.id} />
                   )}
                 </td>
-                <td>{readonly ? "-" : <DeleteStudentDataButton studentId={student.id} />}</td>
+                <td>
+                  {readonly || !canDeleteData ? (
+                    "-"
+                  ) : (
+                    <DeleteStudentDataButton studentId={student.id} />
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

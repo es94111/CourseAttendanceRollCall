@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "student"
+export type UserRole = "admin" | "user" | "student"
 export type CourseStatus = "active" | "archived"
 export type SessionStatus = "active" | "closed" | "expired" | "voided"
 export type AttendanceStatus = "on_time" | "late" | "leave" | "absent"
@@ -40,7 +40,8 @@ export const AUDIT_EVENT_TYPES = [
   "auth_login",
   "auth_logout",
   "audit_log_view",
-  "error_log_view"
+  "error_log_view",
+  "user_permissions_update"
 ] as const
 
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number]

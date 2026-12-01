@@ -9,14 +9,23 @@ import { StudentImportDialog } from "@/components/admin/StudentImportDialog"
 import { StudentManager } from "@/components/admin/StudentManager"
 import { DataTable } from "@/components/shared/DataTable"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { formatDateTimeForLocale, weekdayLabel } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
+import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 import { sessionStatusLabel } from "@/lib/status-label"
 
 export default async function CourseDetailPage(props: any) {
   const params = await props.params
   const { locale, t } = await getPreferences()
+  const session = await auth()
+  const staff = session?.user
+    ? await loadStaffPermissionContext(session.user.id, session.user.role)
+    : null
+  // 受限使用者存取清單外課程時與不存在相同（notFound），避免洩漏課程存在。
+  if (!staff || !canAccessCourse(staff.restrictedCourseIds, params.id)) notFound()
+  const permissions = staff.permissions
   const course = await prisma.course.findUnique({
     where: { id: params.id },
     include: {
@@ -57,7 +66,9 @@ export default async function CourseDetailPage(props: any) {
         <Link className="btn" href={`/statistics/${course.id}`}>
           {t("出席統計", "Attendance statistics")}
         </Link>
-        {!readonly && <ArchiveCourseButton courseId={course.id} redirectTo="/courses" />}
+        {!readonly && permissions.course_delete && (
+          <ArchiveCourseButton courseId={course.id} redirectTo="/courses" />
+        )}
       </PageHeader>
 
       <section className="course-overview" aria-label={t("課程摘要", "Course summary")}>
@@ -93,7 +104,7 @@ export default async function CourseDetailPage(props: any) {
         </div>
       </section>
 
-      {!readonly && (
+      {!readonly && permissions.session_open && (
         <div className="workflow-block">
           <div className="workflow-label">
             <span>1</span>
@@ -137,7 +148,8 @@ export default async function CourseDetailPage(props: any) {
         </div>
         <CourseStudentTable
           courseId={course.id}
-          readonly={readonly}
+          readonly={readonly || !permissions.student_update}
+          canDeleteData={permissions.student_delete}
           students={course.enrollments.map((item) => ({
             id: item.student.id,
             studentCode: item.student.studentCode,
@@ -147,7 +159,7 @@ export default async function CourseDetailPage(props: any) {
         />
       </section>
 
-      {!readonly && (
+      {!readonly && permissions.student_create && (
         <div className="roster-tools-grid">
           <StudentManager courseId={course.id} />
           <ExistingStudentPicker
@@ -216,7 +228,7 @@ export default async function CourseDetailPage(props: any) {
         )}
       </section>
 
-      {!readonly && (
+      {!readonly && permissions.course_update && (
         <CourseForm
           course={{
             id: course.id,

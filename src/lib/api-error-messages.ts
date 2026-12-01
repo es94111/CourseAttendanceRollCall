@@ -119,6 +119,10 @@ export const API_MESSAGES_EN: Record<string, string> = {
     "At least one administrator must remain, so this cannot be deleted",
   使用者已刪除: "User deleted",
   角色已更新: "Role updated",
+  僅可設定一般使用者的權限: "Permissions can only be configured for standard users",
+  權限已更新: "Permissions updated",
+  "課程 ID 過長": "Course ID is too long",
+  課程數量過多: "Too many courses",
 
   // 紀錄保存
   紀錄清理尚未設定: "Log cleanup is not configured",

@@ -1,10 +1,12 @@
-import { handleRouteError, json, requireAdmin } from "@/lib/api"
+import { courseAccessError, handleRouteError, json, requireStaff } from "@/lib/api"
 import { getCourseStatistics } from "@/lib/course-statistics"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   try {
     const url = new URL(request.url)
     const { data } = await getCourseStatistics(params.id, {

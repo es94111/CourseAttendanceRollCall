@@ -26,6 +26,8 @@ interface NavItem {
   icon: IconName
   relatedPrefixes?: string[]
   excludePrefixes?: string[]
+  /** 僅管理員可見（系統管理功能）；一般使用者只會看到未標記的項目。 */
+  adminOnly?: boolean
 }
 
 const WORK_ITEMS: NavItem[] = [
@@ -54,36 +56,42 @@ const WORK_ITEMS: NavItem[] = [
 const ADMIN_ITEMS: NavItem[] = [
   {
     href: "/users",
+    adminOnly: true,
     label: { zh: "使用者權限", en: "User permissions" },
     description: { zh: "管理角色與存取權", en: "Manage roles and access" },
     icon: "users"
   },
   {
     href: "/connection-access",
+    adminOnly: true,
     label: { zh: "連線限制", en: "Connection rules" },
     description: { zh: "國家、IP 與 ASN", en: "Country, IP and ASN" },
     icon: "shield"
   },
   {
     href: "/allowed-email-domains",
+    adminOnly: true,
     label: { zh: "登入網域", en: "Sign-in domains" },
     description: { zh: "Google 帳號範圍", en: "Allowed Google accounts" },
     icon: "mail"
   },
   {
     href: "/audit-logs",
+    adminOnly: true,
     label: { zh: "稽核日誌", en: "Audit logs" },
     description: { zh: "系統操作紀錄", en: "System activity history" },
     icon: "history"
   },
   {
     href: "/error-logs",
+    adminOnly: true,
     label: { zh: "錯誤紀錄", en: "Error logs" },
     description: { zh: "學生與系統錯誤代碼", en: "Student and system error codes" },
     icon: "alert"
   },
   {
     href: "/ragic",
+    adminOnly: true,
     label: { zh: "Ragic 同步", en: "Ragic sync" },
     description: { zh: "出缺席副本與重試", en: "Attendance copies and retries" },
     icon: "cloud"
@@ -98,11 +106,14 @@ const ADMIN_ITEMS: NavItem[] = [
 
 export function AdminNavigation({
   displayName,
-  email
+  email,
+  isAdmin
 }: {
   displayName: string
   email: string | null
+  isAdmin: boolean
 }) {
+  const adminItems = ADMIN_ITEMS.filter((item) => isAdmin || !item.adminOnly)
   const pathname = usePathname()
   const { locale, t } = usePreferences()
   const initial = displayName.trim().slice(0, 1).toUpperCase() || t("管", "A")
@@ -131,12 +142,14 @@ export function AdminNavigation({
             pathname={pathname}
             locale={locale}
           />
-          <NavGroup
-            label={t("系統管理", "System")}
-            items={ADMIN_ITEMS}
-            pathname={pathname}
-            locale={locale}
-          />
+          {adminItems.length > 0 && (
+            <NavGroup
+              label={t("系統管理", "System")}
+              items={adminItems}
+              pathname={pathname}
+              locale={locale}
+            />
+          )}
         </nav>
 
         <div className="admin-sidebar-footer">

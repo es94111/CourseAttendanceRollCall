@@ -1,17 +1,28 @@
 import Link from "next/link"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
+import { loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 
 export default async function DashboardPage() {
   const { locale, t } = await getPreferences()
+  const session = await auth()
+  const staff = session?.user
+    ? await loadStaffPermissionContext(session.user.id, session.user.role)
+    : null
+  // 受限使用者只統計自己可存取的課程與點名。
+  const courseScope = staff?.restrictedCourseIds ? { id: { in: staff.restrictedCourseIds } } : {}
+  const sessionScope = staff?.restrictedCourseIds
+    ? { courseId: { in: staff.restrictedCourseIds } }
+    : {}
   const [courseCount, activeSessions, activeSessionRows, studentCount, archivedCount] =
     await Promise.all([
-      prisma.course.count({ where: { status: "active" } }),
-      prisma.attendanceSession.count({ where: { status: "active" } }),
+      prisma.course.count({ where: { status: "active", ...courseScope } }),
+      prisma.attendanceSession.count({ where: { status: "active", ...sessionScope } }),
       prisma.attendanceSession.findMany({
-        where: { status: "active" },
+        where: { status: "active", ...sessionScope },
         include: {
           course: {
             include: {
@@ -26,7 +37,7 @@ export default async function DashboardPage() {
         take: 8
       }),
       prisma.student.count(),
-      prisma.course.count({ where: { status: "archived" } })
+      prisma.course.count({ where: { status: "archived", ...courseScope } })
     ])
 
   const stats: Array<{

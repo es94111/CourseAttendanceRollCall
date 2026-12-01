@@ -1,16 +1,16 @@
-import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
-import { ApiRouteError, error, handleRouteError, json, requireAdmin } from "@/lib/api"
+import { assertAdminRemains, withPermissionTransaction } from "@/lib/admin-users"
+import { ApiRouteError, error, handleRouteError, json, requirePermission } from "@/lib/api"
 import { safelyResyncStudentRagicSync } from "@/lib/ragic-sync"
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("student_delete")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除個資", 400)
     // 個資刪除與稽核同一交易：稽核失敗時不會留下已刪除但沒有紀錄的資料。
-    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
+    await withPermissionTransaction(guard.user.id, "student_delete", async (tx, audit) => {
       const student = await tx.student.findUnique({
         where: { id: params.id },
         include: { user: { select: { role: true } } }

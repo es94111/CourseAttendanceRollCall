@@ -1,8 +1,12 @@
+import { redirect } from "next/navigation"
 import { RagicDashboard } from "@/components/admin/RagicDashboard"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { auth } from "@/lib/auth"
 import { getPreferences } from "@/lib/i18n-server"
-
 export default async function RagicPage() {
+  const adminSession = await auth()
+  if (adminSession?.user?.role !== "admin") redirect("/dashboard")
+
   const { t } = await getPreferences()
   return (
     <main className="shell">

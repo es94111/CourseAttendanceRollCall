@@ -1,4 +1,13 @@
-import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  ApiRouteError,
+  courseAccessError,
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  requireStaff
+} from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
@@ -27,8 +36,10 @@ function courseAuditSnapshot(course: {
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   try {
     const course = await prisma.course.findUnique({
       where: { id: params.id },
@@ -57,8 +68,10 @@ export async function GET(_request: Request, props: any) {
 
 export async function PUT(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("course_update")
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   const parsed = await parseJson(request, coursePatchSchema)
   if ("response" in parsed) return parsed.response
   const data = parsed.data as any
@@ -94,8 +107,10 @@ export async function PUT(request: Request, props: any) {
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("course_delete")
   if ("response" in guard) return guard.response
+  const accessError = courseAccessError(guard.user, params.id)
+  if (accessError) return accessError
   try {
     const permanent = new URL(request.url).searchParams.get("permanent") === "true"
     const ipAddress = getClientIpMetadata(request.headers).ipAddress

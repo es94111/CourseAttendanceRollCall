@@ -1,15 +1,17 @@
-import { handleRouteError, json, requireAdmin } from "@/lib/api"
+import { handleRouteError, json, requirePermission, sessionAccessError } from "@/lib/api"
 import { generateToken } from "@/lib/hmac"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("session_open")
   if ("response" in guard) return guard.response
   try {
     const session = await expireSessionIfNeeded(params.id)
     if (!session) return json({ error: "點名 Session 不存在" }, { status: 404 })
+    const accessError = sessionAccessError(guard.user, session.courseId)
+    if (accessError) return accessError
     const validityMs = session.qrCodeValiditySeconds * 1000
     const issuedAt = Date.now()
     const token = generateToken(params.id, issuedAt, session.qrCodeValiditySeconds)

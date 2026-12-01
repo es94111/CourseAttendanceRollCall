@@ -49,12 +49,14 @@ export function AttendanceTable({
   sessionId,
   records,
   students,
-  isSessionActive
+  isSessionActive,
+  canOverride = true
 }: {
   sessionId: string
   records: AttendanceRow[]
   students: StudentRow[]
   isSessionActive: boolean
+  canOverride?: boolean
 }) {
   const router = useRouter()
   const { locale, t, apiErrorMessage } = usePreferences()
@@ -207,33 +209,37 @@ export function AttendanceTable({
                 <td>{formatIpLocation(record?.ipCountry, record?.ipCountryName) || "-"}</td>
                 <td>{record?.userAgent ?? "-"}</td>
                 <td>
-                  <div className="toolbar">
-                    <select
-                      disabled={isPending}
-                      value={record?.status ?? "absent"}
-                      onChange={(event) => {
-                        setReason("")
-                        setOverrideTarget({ student, status: event.target.value })
-                      }}
-                    >
-                      {ATTENDANCE_STATUSES.map((status) => (
-                        <option key={status} value={status}>
-                          {attendanceStatusLabel(status, locale)}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      className="btn secondary"
-                      type="button"
-                      disabled={isPending}
-                      onClick={() => {
-                        setReason("")
-                        setLeaveTarget(student)
-                      }}
-                    >
-                      {t("新增請假", "Add leave")}
-                    </button>
-                  </div>
+                  {canOverride ? (
+                    <div className="toolbar">
+                      <select
+                        disabled={isPending}
+                        value={record?.status ?? "absent"}
+                        onChange={(event) => {
+                          setReason("")
+                          setOverrideTarget({ student, status: event.target.value })
+                        }}
+                      >
+                        {ATTENDANCE_STATUSES.map((status) => (
+                          <option key={status} value={status}>
+                            {attendanceStatusLabel(status, locale)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="btn secondary"
+                        type="button"
+                        disabled={isPending}
+                        onClick={() => {
+                          setReason("")
+                          setLeaveTarget(student)
+                        }}
+                      >
+                        {t("新增請假", "Add leave")}
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-muted">{t("僅供檢視", "View only")}</span>
+                  )}
                 </td>
               </tr>
             )

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { PERMISSION_KEYS } from "@/lib/permission-keys"
 
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/
 const MAX_NAME_LENGTH = 120
@@ -60,7 +61,16 @@ export const sessionSettingsPatchSchema = z.object({
   qrCodeValiditySeconds: z.number().int().min(5).max(300)
 })
 
-export const roleSchema = z.object({ role: z.enum(["admin", "student"]) })
+export const roleSchema = z.object({ role: z.enum(["admin", "user", "student"]) })
+
+// Admin-managed granular permissions: `permissions` holds per-key overrides
+// (true/false set an override, null clears it back to the role default, absent
+// keys stay unchanged); `courseIds` is the full course-access restriction list
+// (an empty array means unrestricted).
+export const userPermissionsSchema = z.object({
+  permissions: z.partialRecord(z.enum(PERMISSION_KEYS), z.boolean().nullable()),
+  courseIds: z.array(z.string().min(1).max(MAX_ID_LENGTH, "課程 ID 過長")).max(1000, "課程數量過多")
+})
 export const attendanceSchema = z.object({
   token: z.string().min(1).max(512, "Token 過長"),
   sessionId: z.string().min(1).max(MAX_ID_LENGTH, "Session ID 過長")

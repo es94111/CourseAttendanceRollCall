@@ -1,4 +1,11 @@
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import {
+  error,
+  handleRouteError,
+  json,
+  parseJson,
+  requirePermission,
+  sessionAccessError
+} from "@/lib/api"
 import { resolveManualAttendedAt } from "@/lib/attendance-time"
 import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
@@ -7,7 +14,7 @@ import { manualAttendanceSchema } from "@/lib/validation"
 
 export async function PUT(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requirePermission("attendance_override")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, manualAttendanceSchema)
   if ("response" in parsed) return parsed.response
@@ -16,8 +23,12 @@ export async function PUT(request: Request, props: any) {
     if (existing) {
       const session = await prisma.attendanceSession.findUnique({
         where: { id: existing.sessionId },
-        select: { status: true }
+        select: { status: true, courseId: true }
       })
+      if (session) {
+        const accessError = sessionAccessError(guard.user, session.courseId)
+        if (accessError) return accessError
+      }
       const attendedAt = resolveManualAttendedAt({
         status: parsed.data.status,
         current: existing.attendedAt,
@@ -57,6 +68,8 @@ export async function PUT(request: Request, props: any) {
     if (!session || session.status === "voided") {
       return error("點名 Session 不存在或已作廢", 404)
     }
+    const accessError = sessionAccessError(guard.user, session.courseId)
+    if (accessError) return accessError
     const enrollment = await prisma.courseEnrollment.findUnique({
       where: {
         studentId_courseId: {

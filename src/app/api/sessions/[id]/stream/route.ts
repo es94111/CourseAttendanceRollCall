@@ -1,5 +1,5 @@
-import { requireAdmin } from "@/lib/api"
-import { getAdminStreamSessionCheck } from "@/lib/auth-session"
+import { error, requireStaff, sessionAccessError } from "@/lib/api"
+import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
@@ -48,9 +48,20 @@ async function attendanceCountEvent(sessionId: string) {
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
-  const isAuthorized = await getAdminStreamSessionCheck(request, guard.user.id)
+  const sessionCourse = await prisma.attendanceSession.findUnique({
+    where: { id: params.id },
+    select: { courseId: true }
+  })
+  if (!sessionCourse) return error("點名 Session 不存在", 404)
+  const accessError = sessionAccessError(guard.user, sessionCourse.courseId)
+  if (accessError) return accessError
+  const isAuthorized = await getStaffStreamSessionCheck(
+    request,
+    guard.user.id,
+    sessionCourse.courseId
+  )
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({

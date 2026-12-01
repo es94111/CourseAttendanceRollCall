@@ -20,6 +20,7 @@ const eventLabels: Record<string, LocalizedText> = {
   leave_record_add: { zh: "新增請假記錄", en: "Add leave record" },
   void_session: { zh: "作廢點名 Session", en: "Void roll-call session" },
   role_change: { zh: "變更使用者角色", en: "Change user role" },
+  user_permissions_update: { zh: "更新使用者權限", en: "Update user permissions" },
   delete_student_data: { zh: "刪除學生個資", en: "Delete student personal data" },
   delete_user: { zh: "刪除使用者", en: "Delete user" },
   session_opened: { zh: "開啟點名", en: "Start roll call" },
@@ -454,6 +455,10 @@ export function formatAuditDescription(log: AuditLogRow, locale: Locale = DEFAUL
       return en
         ? `Viewed error logs (${target.resultCount ?? "—"} matching records)`
         : `檢視錯誤紀錄（符合 ${target.resultCount ?? "—"} 筆）`
+    case "user_permissions_update":
+      return en
+        ? `Updated the granular permissions of ${userDisplay}`
+        : `更新 ${userDisplay} 的細粒度權限`
     default:
       return auditTargetEntries(log, locale)
         .map(([key, value]) => `${key}${text(locale, "：", ": ")}${value}`)
