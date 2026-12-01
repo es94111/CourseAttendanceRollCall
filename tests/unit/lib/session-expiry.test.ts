@@ -5,8 +5,10 @@ const sessionDb = vi.hoisted(() => ({
   updateManyAndReturn: vi.fn()
 }))
 const finalize = vi.hoisted(() => vi.fn())
+const bestEffort = vi.hoisted(() => vi.fn(async () => ({})))
 vi.mock("@/lib/prisma", () => ({ prisma: { attendanceSession: sessionDb } }))
 vi.mock("@/lib/ragic-sync", () => ({ safelyFinalizeSessionRagicSync: finalize }))
+vi.mock("@/lib/audit", () => ({ writeAuditLogBestEffort: bestEffort }))
 
 import { attendanceStatus, expireSessionIfNeeded } from "@/lib/session-expiry"
 
@@ -57,5 +59,27 @@ describe("expireSessionIfNeeded", () => {
 
     expect(await expireSessionIfNeeded("session-1")).toMatchObject({ status: "closed" })
     expect(finalize).not.toHaveBeenCalled()
+  })
+
+  it("writes a session_expired audit after a successful expiry transition", async () => {
+    bestEffort.mockClear()
+    const snapshot = {
+      id: "session-2",
+      courseId: "course-1",
+      status: "active",
+      autoExpireMinutes: 5,
+      createdAt: new Date(Date.now() - 10 * 60_000)
+    }
+    sessionDb.findUnique.mockResolvedValueOnce(snapshot)
+    sessionDb.updateManyAndReturn.mockResolvedValue([{ ...snapshot, status: "expired" }])
+
+    expect(await expireSessionIfNeeded("session-2")).toMatchObject({ status: "expired" })
+    expect(bestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "session_expired",
+        actorEmail: "system:session-expiry",
+        target: { sessionId: "session-2", courseId: "course-1" }
+      })
+    )
   })
 })

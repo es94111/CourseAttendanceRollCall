@@ -1,6 +1,9 @@
 import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
+import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { assertMultipartRequest, RequestSecurityError } from "@/lib/request-security"
 
 const MAX_CSV_BYTES = 5 * 1024 * 1024 // 5 MB
@@ -48,6 +51,7 @@ export async function POST(request: Request) {
     const seenCodes = new Set<string>()
     const seenEmails = new Set<string>()
     const errors: Array<{ row: number; reason: string }> = []
+    const dbFailures: Array<{ row: number; studentCode: string | null }> = []
     let successCount = 0
 
     for (const row of rows) {
@@ -98,7 +102,42 @@ export async function POST(request: Request) {
         successCount += 1
       } catch {
         errors.push({ row: row.row, reason: "學號或 Google Email 已存在" })
+        dbFailures.push({ row: row.row, studentCode: row.studentCode || null })
       }
+    }
+
+    // 逐列異動已各自交易提交，無法再以 fail-closed 回滾整批；摘要稽核採 best-effort，
+    // 寫入失敗時 audit 模組會另外留下 audit_write_lost 告警，不會靜默遺失。
+    await writeAuditLogBestEffort({
+      eventType: "student_import",
+      actorId: guard.user.id,
+      actorEmail: guard.user.email ?? "",
+      target: {
+        courseId: typeof courseId === "string" && courseId ? courseId : null,
+        totalRows: rows.length,
+        createdCount: successCount,
+        skippedCount: errors.length - dbFailures.length,
+        failedCount: dbFailures.length
+      },
+      ipAddress: getClientIpMetadata(request.headers).ipAddress,
+      userAgent: request.headers.get("user-agent")
+    })
+    // 資料庫寫入失敗的列彙總為一筆錯誤事件（逐列原因仍在回應中逐筆回報給管理員）。
+    if (dbFailures.length > 0) {
+      await recordErrorEvent({
+        code: "VALIDATION_ERROR",
+        httpStatus: 400,
+        message: "學生匯入部分列寫入失敗（學號或 Google Email 已存在）",
+        path: "/api/students/import",
+        method: "POST",
+        userId: guard.user.id,
+        userEmail: guard.user.email ?? undefined,
+        courseId: typeof courseId === "string" && courseId ? courseId : undefined,
+        detail: {
+          failedCount: dbFailures.length,
+          sample: dbFailures.slice(0, 20)
+        }
+      })
     }
 
     return json({ successCount, skipCount: errors.length, errors })

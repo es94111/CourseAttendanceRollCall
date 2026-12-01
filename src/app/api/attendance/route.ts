@@ -317,7 +317,9 @@ export async function POST(request: Request) {
               ipCountry,
               ipCountryName: ipinfo.ipCountryName,
               userAgent: request.headers.get("user-agent")
-            }
+            },
+            ipAddress: clientIp.ipAddress,
+            userAgent: request.headers.get("user-agent")
           })
         }
 

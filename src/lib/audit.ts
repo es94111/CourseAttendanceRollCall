@@ -11,6 +11,8 @@ export interface AuditInput {
   oldValue?: unknown
   newValue?: unknown
   reason?: string | null
+  ipAddress?: string | null
+  userAgent?: string | null
 }
 
 export type AuditRecord = AuditLog
@@ -106,7 +108,9 @@ function toCreateData(input: AuditInput) {
     target: input.target as Prisma.InputJsonValue,
     oldValue: input.oldValue === undefined ? undefined : (input.oldValue as Prisma.InputJsonValue),
     newValue: input.newValue === undefined ? undefined : (input.newValue as Prisma.InputJsonValue),
-    reason: input.reason ?? null
+    reason: input.reason ?? null,
+    ipAddress: input.ipAddress ?? null,
+    userAgent: input.userAgent ?? null
   }
 }
 

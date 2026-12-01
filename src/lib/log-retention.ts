@@ -1,4 +1,5 @@
 import { withAuditTransaction } from "@/lib/audit"
+import { auditLogger } from "@/lib/logger"
 
 const BATCH_SIZE = 1000
 
@@ -9,7 +10,7 @@ interface RetentionState {
 }
 
 export async function purgeExpiredLogs() {
-  return withAuditTransaction(
+  const summary = await withAuditTransaction(
     async (tx, audit) => {
       const [state] = await tx.$queryRaw<RetentionState[]>`
         SELECT pg_try_advisory_xact_lock(71348921) AS locked,
@@ -64,4 +65,17 @@ export async function purgeExpiredLogs() {
     },
     { maxWaitMs: 5000, timeoutMs: 30000 }
   )
+  // 被刪稽核紀錄的逐筆檔案副本在寫入時已同步落地；交易提交後再補一行批次索引到
+  // 稽核檔案，之後即使 DB 列已刪除，仍可依分界時間回溯該批的刪除規模。
+  // 刻意在提交後才寫：避免索引行描述一筆最終回滾的批次。
+  if (summary.auditDeleted > 0) {
+    auditLogger.info("audit_retention_archive", {
+      auditDeleted: summary.auditDeleted,
+      errorDeleted: summary.errorDeleted,
+      auditCutoff: summary.auditCutoff,
+      errorCutoff: summary.errorCutoff,
+      batchSize: summary.batchSize
+    })
+  }
+  return summary
 }

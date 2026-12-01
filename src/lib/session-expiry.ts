@@ -1,4 +1,5 @@
 import type { AttendanceSession } from "@prisma/client"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
@@ -21,6 +22,13 @@ export async function expireSessionIfNeeded(sessionId: string) {
   })
   if (!expired) return prisma.attendanceSession.findUnique({ where: { id: sessionId } })
   await safelyFinalizeSessionRagicSync(sessionId)
+  // 逾時轉換已生效，稽核採 best-effort：寫入失敗會另外留下 audit_write_lost 告警。
+  await writeAuditLogBestEffort({
+    eventType: "session_expired",
+    actorId: null,
+    actorEmail: "system:session-expiry",
+    target: { sessionId, courseId: expired.courseId }
+  })
   return expired
 }
 

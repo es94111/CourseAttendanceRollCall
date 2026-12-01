@@ -1,7 +1,9 @@
 import { z } from "zod"
-import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 
 const addStudentSchema = z.object({
   studentId: z.string().min(1).max(64, "學生 ID 過長").optional(),
@@ -47,44 +49,71 @@ export async function POST(request: Request, props: any) {
   const parsed = await parseJson(request, addStudentSchema)
   if ("response" in parsed) return parsed.response
   try {
-    const course = await prisma.course.findUnique({ where: { id: params.id } })
-    if (course?.status !== "active") return error("課程不存在或已封存", 404)
+    // 加入名單（必要時連同新建學生）與稽核同一交易：稽核失敗時異動會回滾。
+    await withAuditTransaction(async (tx, audit) => {
+      const course = await tx.course.findUnique({ where: { id: params.id } })
+      if (course?.status !== "active") throw new ApiRouteError("課程不存在或已封存", 404)
 
-    let studentId = parsed.data.studentId
+      let studentId = parsed.data.studentId
+      let createdStudentId: string | null = null
+      let studentName = parsed.data.name ?? null
 
-    if (!studentId) {
-      if (!parsed.data.name) {
-        return error("新增學生需要姓名", 400)
-      }
-      const studentCode = parsed.data.studentCode || null
-      const googleEmail = normalizeEmail(parsed.data.googleEmail)
-      const existingCriteria = [
-        ...(studentCode ? [{ studentCode }] : []),
-        ...(googleEmail ? [{ googleEmail }] : [])
-      ]
-      const existing = existingCriteria.length
-        ? await prisma.student.findFirst({ where: { OR: existingCriteria } })
-        : null
-      if (existing) {
-        studentId = existing.id
+      if (!studentId) {
+        if (!parsed.data.name) {
+          throw new ApiRouteError("新增學生需要姓名", 400)
+        }
+        const studentCode = parsed.data.studentCode || null
+        const googleEmail = normalizeEmail(parsed.data.googleEmail)
+        const existingCriteria = [
+          ...(studentCode ? [{ studentCode }] : []),
+          ...(googleEmail ? [{ googleEmail }] : [])
+        ]
+        const existing = existingCriteria.length
+          ? await tx.student.findFirst({ where: { OR: existingCriteria } })
+          : null
+        if (existing) {
+          studentId = existing.id
+          studentName = existing.name
+        } else {
+          const student = await tx.student.create({
+            data: {
+              studentCode,
+              name: parsed.data.name,
+              googleEmail
+            }
+          })
+          studentId = student.id
+          createdStudentId = student.id
+        }
       } else {
-        const student = await prisma.student.create({
-          data: {
-            studentCode,
-            name: parsed.data.name,
-            googleEmail
-          }
+        const student = await tx.student.findUnique({
+          where: { id: studentId },
+          select: { name: true }
         })
-        studentId = student.id
+        studentName = student?.name ?? null
       }
-    }
 
-    const enrollment = await prisma.courseEnrollment.findUnique({
-      where: { studentId_courseId: { studentId, courseId: params.id } }
-    })
-    if (enrollment) return error("學生已在此課程中", 409)
-    await prisma.courseEnrollment.create({
-      data: { studentId, courseId: params.id }
+      const enrollment = await tx.courseEnrollment.findUnique({
+        where: { studentId_courseId: { studentId, courseId: params.id } }
+      })
+      if (enrollment) throw new ApiRouteError("學生已在此課程中", 409)
+      await tx.courseEnrollment.create({
+        data: { studentId, courseId: params.id }
+      })
+      await audit({
+        eventType: "enrollment_add",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: {
+          courseId: params.id,
+          courseName: course.name,
+          studentId,
+          studentName,
+          ...(createdStudentId ? { createdStudentIds: [createdStudentId] } : {})
+        },
+        ipAddress: getClientIpMetadata(request.headers).ipAddress,
+        userAgent: request.headers.get("user-agent")
+      })
     })
     return json({ message: "學生已加入課程" }, { status: 201 })
   } catch (cause: any) {

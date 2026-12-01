@@ -1,6 +1,8 @@
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { studentSchema } from "@/lib/validation"
 
 export async function GET() {
@@ -30,12 +32,33 @@ export async function POST(request: Request) {
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response
   try {
-    const student = await prisma.student.create({
-      data: {
-        studentCode: parsed.data.studentCode || null,
-        name: parsed.data.name,
-        googleEmail: normalizeEmail(parsed.data.googleEmail)
-      }
+    // 建立與稽核同一交易：稽核失敗時學生不會建立。
+    const student = await withAuditTransaction(async (tx, audit) => {
+      const created = await tx.student.create({
+        data: {
+          studentCode: parsed.data.studentCode || null,
+          name: parsed.data.name,
+          googleEmail: normalizeEmail(parsed.data.googleEmail)
+        }
+      })
+      await audit({
+        eventType: "student_create",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: {
+          studentId: created.id,
+          studentCode: created.studentCode,
+          studentName: created.name
+        },
+        newValue: {
+          studentCode: created.studentCode,
+          name: created.name,
+          googleEmail: created.googleEmail
+        },
+        ipAddress: getClientIpMetadata(request.headers).ipAddress,
+        userAgent: request.headers.get("user-agent")
+      })
+      return created
     })
     return json(student, { status: 201 })
   } catch (cause: any) {

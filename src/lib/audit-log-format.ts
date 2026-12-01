@@ -9,6 +9,8 @@ export interface AuditLogRow {
   oldValue?: unknown
   newValue?: unknown
   reason: string | null
+  ipAddress?: string | null
+  userAgent?: string | null
   createdAt: string
 }
 
@@ -21,7 +23,24 @@ const eventLabels: Record<string, LocalizedText> = {
   delete_student_data: { zh: "刪除學生個資", en: "Delete student personal data" },
   delete_user: { zh: "刪除使用者", en: "Delete user" },
   session_opened: { zh: "開啟點名", en: "Start roll call" },
+  session_reopened: { zh: "重新開啟點名", en: "Reopen roll call" },
+  session_closed: { zh: "關閉點名", en: "Close roll call" },
+  session_expired: { zh: "點名逾時自動關閉", en: "Roll call expired" },
   session_settings_update: { zh: "更新點名設定", en: "Update roll-call settings" },
+  course_create: { zh: "建立課程", en: "Create course" },
+  course_update: { zh: "更新課程", en: "Update course" },
+  course_archive: { zh: "封存課程", en: "Archive course" },
+  course_delete: { zh: "永久刪除課程", en: "Permanently delete course" },
+  student_create: { zh: "建立學生", en: "Create student" },
+  student_delete: { zh: "刪除學生", en: "Delete student" },
+  student_import: { zh: "匯入學生", en: "Import students" },
+  student_update: { zh: "更新學生資料", en: "Update student" },
+  enrollment_add: { zh: "加入課程學生", en: "Add student to course" },
+  enrollment_remove: { zh: "移除課程學生", en: "Remove student from course" },
+  auth_login: { zh: "使用者登入", en: "User sign-in" },
+  auth_logout: { zh: "使用者登出", en: "User sign-out" },
+  audit_log_view: { zh: "檢視稽核紀錄", en: "View audit logs" },
+  error_log_view: { zh: "檢視錯誤紀錄", en: "View error logs" },
   connection_access_update: { zh: "更新連線限制", en: "Update connection rules" },
   connection_access_block: { zh: "封鎖連線", en: "Block connection" },
   allowed_email_domains_update: { zh: "更新 Google 登入網域", en: "Update Google sign-in domains" },
@@ -62,6 +81,17 @@ const targetLabels: Record<string, LocalizedText> = {
   bindMethod: { zh: "綁定方式", en: "Link method" },
   externalKey: { zh: "Ragic 唯一鍵", en: "Ragic unique key" },
   ragicRecordId: { zh: "Ragic 紀錄 ID", en: "Ragic record ID" },
+  studentIds: { zh: "學生 ID 清單", en: "Student IDs" },
+  createdStudentIds: { zh: "新建學生 ID 清單", en: "Created student IDs" },
+  removed: { zh: "已移除", en: "Removed" },
+  provider: { zh: "登入提供者", en: "Sign-in provider" },
+  totalRows: { zh: "總列數", en: "Total rows" },
+  createdCount: { zh: "新增筆數", en: "Created" },
+  skippedCount: { zh: "略過筆數", en: "Skipped" },
+  failedCount: { zh: "失敗筆數", en: "Failed" },
+  resultCount: { zh: "結果筆數", en: "Result count" },
+  closedSessionIds: { zh: "一併關閉的點名 Session", en: "Sessions closed with it" },
+  sessionCount: { zh: "點名場次數", en: "Roll-call sessions" },
   auditDeleted: { zh: "清除稽核紀錄筆數", en: "Audit records removed" },
   errorDeleted: { zh: "清除錯誤紀錄筆數", en: "Error records removed" },
   auditCutoff: { zh: "稽核紀錄到期分界", en: "Audit retention cutoff" },
@@ -78,7 +108,12 @@ const valueLabels: Record<string, LocalizedText> = {
   attendedAt: { zh: "點名時間", en: "Check-in time" },
   isManual: { zh: "記錄方式", en: "Record type" },
   googleEmail: { zh: "Google Email", en: "Google email" },
-  bindMethod: { zh: "綁定方式", en: "Link method" }
+  bindMethod: { zh: "綁定方式", en: "Link method" },
+  name: { zh: "姓名", en: "Name" },
+  dayOfWeek: { zh: "上課星期", en: "Day of week" },
+  startTime: { zh: "開始時間", en: "Start time" },
+  endTime: { zh: "結束時間", en: "End time" },
+  lateThresholdMinutes: { zh: "遲到門檻（分鐘）", en: "Late threshold (minutes)" }
 }
 
 // 伺服器端補上的顯示欄位（含英文版本），不另外列為目標欄位。
@@ -363,6 +398,62 @@ export function formatAuditDescription(log: AuditLogRow, locale: Locale = DEFAUL
       const asn = target.ipAsn ? `，ASN ${target.ipAsn}` : ""
       return `封鎖連線來源 ${ip}${country}${asn}`
     }
+    case "course_create":
+      return en ? `Created course “${courseName}”` : `建立課程「${courseName}」`
+    case "course_update":
+      return en ? `Updated course “${courseName}”` : `更新課程「${courseName}」`
+    case "course_archive":
+      return en ? `Archived course “${courseName}”` : `封存課程「${courseName}」`
+    case "course_delete":
+      return en ? `Permanently deleted course “${courseName}”` : `永久刪除課程「${courseName}」`
+    case "student_create": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      return en ? `Created student “${studentName}”` : `建立學生「${studentName}」`
+    }
+    case "student_delete": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      return en ? `Deleted student “${studentName}”` : `刪除學生「${studentName}」`
+    }
+    case "student_import":
+      return en
+        ? `Imported students: ${target.createdCount ?? 0} created, ${target.skippedCount ?? 0} skipped, ${target.failedCount ?? 0} failed`
+        : `匯入學生：新增 ${target.createdCount ?? 0} 筆、略過 ${target.skippedCount ?? 0} 筆、失敗 ${target.failedCount ?? 0} 筆`
+    case "student_update": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      return en ? `Updated student “${studentName}”` : `更新學生「${studentName}」的資料`
+    }
+    case "enrollment_add": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      return en
+        ? `Added student “${studentName}” to “${courseName}”`
+        : `將學生「${studentName}」加入課程「${courseName}」`
+    }
+    case "enrollment_remove": {
+      const studentName = target.studentName ?? target.studentId ?? unknown
+      return en
+        ? `Removed student “${studentName}” from “${courseName}”`
+        : `將學生「${studentName}」移出課程「${courseName}」`
+    }
+    case "session_closed":
+      return en
+        ? `Closed ${sessionLabel} of “${courseName}”`
+        : `關閉課程「${courseName}」的${sessionLabel}`
+    case "session_expired":
+      return en
+        ? `${sessionLabel} of “${courseName}” expired automatically`
+        : `課程「${courseName}」的${sessionLabel}逾時自動關閉`
+    case "auth_login":
+      return en ? `User ${log.actorEmail} signed in` : `使用者 ${log.actorEmail} 登入`
+    case "auth_logout":
+      return en ? `User ${log.actorEmail} signed out` : `使用者 ${log.actorEmail} 登出`
+    case "audit_log_view":
+      return en
+        ? `Viewed audit logs (${target.resultCount ?? "—"} matching records)`
+        : `檢視稽核紀錄（符合 ${target.resultCount ?? "—"} 筆）`
+    case "error_log_view":
+      return en
+        ? `Viewed error logs (${target.resultCount ?? "—"} matching records)`
+        : `檢視錯誤紀錄（符合 ${target.resultCount ?? "—"} 筆）`
     default:
       return auditTargetEntries(log, locale)
         .map(([key, value]) => `${key}${text(locale, "：", ": ")}${value}`)

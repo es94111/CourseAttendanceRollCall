@@ -91,6 +91,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
   學生已刪除: "Student deleted",
   學生個人資料已刪除: "Student personal data deleted",
   "學號或 Google Email 已存在": "Student ID or Google email already exists",
+  "學生匯入部分列寫入失敗（學號或 Google Email 已存在）":
+    "Some student import rows failed to save (student ID or Google email already exists)",
   新增學生需要姓名: "A name is required to add a student",
   需二次確認刪除學生: "Please confirm deleting the student",
   需二次確認刪除個資: "Please confirm deleting the personal data",

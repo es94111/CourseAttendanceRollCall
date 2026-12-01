@@ -1,13 +1,35 @@
 import { handleRouteError, json, requireAdmin } from "@/lib/api"
-import { prisma } from "@/lib/prisma"
+import { withAuditTransaction } from "@/lib/audit"
+import { getClientIpMetadata } from "@/lib/request-ip"
 
-export async function DELETE(_request: Request, props: any) {
+export async function DELETE(request: Request, props: any) {
   const params = await props.params
   const guard = await requireAdmin()
   if ("response" in guard) return guard.response
   try {
-    await prisma.courseEnrollment.deleteMany({
-      where: { courseId: params.id, studentId: params.studentId }
+    // 移除名單與稽核同一交易：稽核失敗時移除會回滾。
+    await withAuditTransaction(async (tx, audit) => {
+      const student = await tx.student.findUnique({
+        where: { id: params.studentId },
+        select: { name: true, studentCode: true }
+      })
+      const removed = await tx.courseEnrollment.deleteMany({
+        where: { courseId: params.id, studentId: params.studentId }
+      })
+      await audit({
+        eventType: "enrollment_remove",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: {
+          courseId: params.id,
+          studentId: params.studentId,
+          studentName: student?.name ?? null,
+          studentCode: student?.studentCode ?? null,
+          removed: removed.count > 0
+        },
+        ipAddress: getClientIpMetadata(request.headers).ipAddress,
+        userAgent: request.headers.get("user-agent")
+      })
     })
     return json({ message: "學生已從課程移除" })
   } catch (cause) {

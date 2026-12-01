@@ -1,0 +1,16 @@
+ALTER TYPE "AuditEventType" ADD VALUE 'course_create';
+ALTER TYPE "AuditEventType" ADD VALUE 'course_update';
+ALTER TYPE "AuditEventType" ADD VALUE 'course_archive';
+ALTER TYPE "AuditEventType" ADD VALUE 'course_delete';
+ALTER TYPE "AuditEventType" ADD VALUE 'student_create';
+ALTER TYPE "AuditEventType" ADD VALUE 'student_delete';
+ALTER TYPE "AuditEventType" ADD VALUE 'student_import';
+ALTER TYPE "AuditEventType" ADD VALUE 'student_update';
+ALTER TYPE "AuditEventType" ADD VALUE 'enrollment_add';
+ALTER TYPE "AuditEventType" ADD VALUE 'enrollment_remove';
+ALTER TYPE "AuditEventType" ADD VALUE 'session_closed';
+ALTER TYPE "AuditEventType" ADD VALUE 'session_expired';
+ALTER TYPE "AuditEventType" ADD VALUE 'auth_login';
+ALTER TYPE "AuditEventType" ADD VALUE 'auth_logout';
+ALTER TYPE "AuditEventType" ADD VALUE 'audit_log_view';
+ALTER TYPE "AuditEventType" ADD VALUE 'error_log_view';

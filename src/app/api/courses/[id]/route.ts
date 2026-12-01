@@ -1,9 +1,29 @@
 import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { serializeCourse } from "@/lib/serializers"
 import { coursePatchSchema } from "@/lib/validation"
+
+function courseAuditSnapshot(course: {
+  name: string
+  dayOfWeek: number
+  startTime: string
+  endTime: string
+  lateThresholdMinutes: number
+  status: string
+}) {
+  return {
+    name: course.name,
+    dayOfWeek: course.dayOfWeek,
+    startTime: course.startTime,
+    endTime: course.endTime,
+    lateThresholdMinutes: course.lateThresholdMinutes,
+    status: course.status
+  }
+}
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
@@ -48,7 +68,21 @@ export async function PUT(request: Request, props: any) {
     const lateThresholdChanged =
       data.lateThresholdMinutes !== undefined &&
       data.lateThresholdMinutes !== existing.lateThresholdMinutes
-    const course = await prisma.course.update({ where: { id: params.id }, data })
+    // 更新與稽核同一交易：稽核失敗時更新會回滾。
+    const course = await withAuditTransaction(async (tx, audit) => {
+      const updated = await tx.course.update({ where: { id: params.id }, data })
+      await audit({
+        eventType: "course_update",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { courseId: updated.id, courseName: updated.name },
+        oldValue: courseAuditSnapshot(existing),
+        newValue: courseAuditSnapshot(updated),
+        ipAddress: getClientIpMetadata(request.headers).ipAddress,
+        userAgent: request.headers.get("user-agent")
+      })
+      return updated
+    })
     return json({ ...serializeCourse(course), lateThresholdChanged })
   } catch (cause) {
     return handleRouteError(cause)
@@ -61,18 +95,38 @@ export async function DELETE(request: Request, props: any) {
   if ("response" in guard) return guard.response
   try {
     const permanent = new URL(request.url).searchParams.get("permanent") === "true"
-    const closedSessions = await prisma.$transaction(
-      async (tx) => {
-        const course = await lockCourse(tx, params.id, "manage")
+    const ipAddress = getClientIpMetadata(request.headers).ipAddress
+    const userAgent = request.headers.get("user-agent")
+    // 封存／刪除與稽核同一交易：稽核失敗時異動會回滾，不會出現無紀錄的刪除。
+    const closedSessions = await withAuditTransaction(
+      async (tx, audit) => {
+        const locked = await lockCourse(tx, params.id, "manage")
+        if (!locked) throw new ApiRouteError("課程不存在", 404)
+        const course = await tx.course.findUnique({ where: { id: params.id } })
         if (!course) throw new ApiRouteError("課程不存在", 404)
         if (!permanent) {
           if (course.status === "archived") return []
           await tx.course.update({ where: { id: params.id }, data: { status: "archived" } })
-          return tx.attendanceSession.updateManyAndReturn({
+          const closed = await tx.attendanceSession.updateManyAndReturn({
             where: { courseId: params.id, status: "active" },
             data: { status: "closed" },
             select: { id: true }
           })
+          await audit({
+            eventType: "course_archive",
+            actorId: guard.user.id,
+            actorEmail: guard.user.email ?? "",
+            target: {
+              courseId: course.id,
+              courseName: course.name,
+              closedSessionIds: closed.map((session) => session.id)
+            },
+            oldValue: courseAuditSnapshot(course),
+            newValue: { ...courseAuditSnapshot(course), status: "archived" },
+            ipAddress,
+            userAgent
+          })
+          return closed
         }
 
         if (course.status !== "archived") {
@@ -91,6 +145,19 @@ export async function DELETE(request: Request, props: any) {
         }
         await tx.courseEnrollment.deleteMany({ where: { courseId: params.id } })
         await tx.course.delete({ where: { id: params.id } })
+        await audit({
+          eventType: "course_delete",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: {
+            courseId: course.id,
+            courseName: course.name,
+            sessionCount: sessionIds.length
+          },
+          oldValue: courseAuditSnapshot(course),
+          ipAddress,
+          userAgent
+        })
         return []
       },
       { isolationLevel: "ReadCommitted" }
