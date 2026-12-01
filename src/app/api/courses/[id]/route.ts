@@ -63,13 +63,11 @@ export async function PUT(request: Request, props: any) {
   if ("response" in parsed) return parsed.response
   const data = parsed.data as any
   try {
-    const existing = await prisma.course.findUnique({ where: { id: params.id } })
-    if (!existing) return error("課程不存在", 404)
-    const lateThresholdChanged =
-      data.lateThresholdMinutes !== undefined &&
-      data.lateThresholdMinutes !== existing.lateThresholdMinutes
-    // 更新與稽核同一交易：稽核失敗時更新會回滾。
-    const course = await withAuditTransaction(async (tx, audit) => {
+    // 更新與稽核同一交易：前像（existing）在交易內讀取，避免並行更新時稽核的
+    // oldValue 記錄到另一筆交易的舊值；稽核失敗時更新會回滾。
+    const { course, lateThresholdChanged } = await withAuditTransaction(async (tx, audit) => {
+      const existing = await tx.course.findUnique({ where: { id: params.id } })
+      if (!existing) throw new ApiRouteError("課程不存在", 404)
       const updated = await tx.course.update({ where: { id: params.id }, data })
       await audit({
         eventType: "course_update",
@@ -81,7 +79,12 @@ export async function PUT(request: Request, props: any) {
         ipAddress: getClientIpMetadata(request.headers).ipAddress,
         userAgent: request.headers.get("user-agent")
       })
-      return updated
+      return {
+        course: updated,
+        lateThresholdChanged:
+          data.lateThresholdMinutes !== undefined &&
+          data.lateThresholdMinutes !== existing.lateThresholdMinutes
+      }
     })
     return json({ ...serializeCourse(course), lateThresholdChanged })
   } catch (cause) {

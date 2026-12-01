@@ -56,7 +56,15 @@ vi.mock("@/lib/connection-access", () => ({
 }))
 vi.mock("@/lib/error-events", () => ({ recordErrorEvent: mocks.recordError }))
 vi.mock("@/lib/course-lifecycle", () => ({
-  lockCourse: vi.fn(async () => ({ status: "archived" }))
+  lockCourse: vi.fn(async () => ({
+    id: "course-1",
+    name: "光學概論",
+    dayOfWeek: 3,
+    startTime: "09:00",
+    endTime: "12:00",
+    lateThresholdMinutes: 10,
+    status: "archived"
+  }))
 }))
 vi.mock("@/lib/ragic-sync", () => ({
   safelyFinalizeSessionRagicSync: vi.fn(async () => {})
@@ -164,15 +172,6 @@ describe("new audit hooks", () => {
   })
 
   it("writes a course_delete audit inside the permanent-delete transaction", async () => {
-    mocks.tx.course.findUnique.mockResolvedValue({
-      id: "course-1",
-      name: "光學概論",
-      dayOfWeek: 3,
-      startTime: "09:00",
-      endTime: "12:00",
-      lateThresholdMinutes: 10,
-      status: "archived"
-    })
     mocks.tx.attendanceSession.findMany.mockResolvedValue([{ id: "sess-1" }])
     const response = await deleteCourse(
       new Request("http://localhost:3000/api/courses/course-1?permanent=true", {

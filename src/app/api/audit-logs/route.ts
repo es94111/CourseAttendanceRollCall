@@ -29,7 +29,10 @@ export async function GET(request: Request) {
       eventTypeRaw && ALLOWED_EVENT_TYPES.has(eventTypeRaw) ? eventTypeRaw : undefined
     const actorEmail = url.searchParams.get("actorEmail") ?? undefined
     const where: any = {
-      eventType,
+      // 未指定事件類型時排除「檢視」事件本身：每次翻頁都會新增一筆檢視紀錄，
+      // 若列入同一個遞減 offset 分頁的結果集，翻頁時紀錄會位移而重複／遺漏。
+      // 以 eventType 明確篩選 audit_log_view／error_log_view 時仍可查得。
+      eventType: eventType ?? { notIn: ["audit_log_view", "error_log_view"] },
       actorEmail: actorEmail ? { contains: actorEmail, mode: "insensitive" } : undefined,
       createdAt:
         startDate || endDate
