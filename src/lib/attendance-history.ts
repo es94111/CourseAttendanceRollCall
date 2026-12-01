@@ -8,7 +8,11 @@ import { isCheckedInAttendanceStatus } from "@/lib/status-label"
  * （server component）也只向資料庫選取這幾個欄位。
  */
 
-/** 歷史清單單次最多顯示的筆數；全勤判斷不依賴此上限（見 summarize）。 */
+/**
+ * 歷史清單最多顯示的筆數。套用時機在「依顯示時間排序之後」：
+ * 重開舊場次產生的新簽到以簽到時間排序，不會因場次時間較舊被漏掉。
+ * 全勤判斷不依賴此上限（見 summarizeHistoryGroups）。
+ */
 export const HISTORY_RECORD_LIMIT = 100
 
 export interface HistoryRecordLike {

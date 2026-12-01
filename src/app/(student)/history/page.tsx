@@ -25,7 +25,11 @@ import { attendanceStatusLabel } from "@/lib/status-label"
  *   不接受任何 client 傳入的 studentId／courseId，URL 也不含識別資訊。
  * - 查詢只選取狀態與時間欄位，清單每筆只顯示「時間＋出席狀態」，
  *   不含課程名稱、場次或紀錄識別碼。
- * - 全勤判斷以全部紀錄的 groupBy 計數為準，不受顯示上限影響。
+ * - 作廢（voided）場次的紀錄一律排除，與 calculateStats 的既有規則
+ *   一致：被作廢的點名不列入清單、也不影響全勤判斷。
+ * - 全勤判斷以全部紀錄的 groupBy 計數為準，不受顯示上限影響；
+ *   顯示上限在「顯示時間」排序後才套用（重開舊場次的新簽到以其
+ *   簽到時間排序，不會因場次開始時間較舊而被上限漏掉）。
  * - (student) layout 已限制僅 student 角色可進入；未綁定學生資料的
  *   帳號只會看到未綁定提示，不會取得任何人的紀錄。
  */
@@ -86,11 +90,15 @@ export default async function AttendanceHistoryPage() {
     )
   }
 
+  // 作廢場次的紀錄不計入：清單與彙總共用同一過濾條件。
+  const recordScope = {
+    studentId: student.id,
+    session: { status: { not: "voided" as const } }
+  }
   const [records, groups] = await Promise.all([
     prisma.attendanceRecord.findMany({
-      where: { studentId: student.id },
+      where: recordScope,
       orderBy: [{ session: { officialStartTime: "desc" } }, { createdAt: "desc" }],
-      take: HISTORY_RECORD_LIMIT,
       select: {
         status: true,
         attendedAt: true,
@@ -100,7 +108,7 @@ export default async function AttendanceHistoryPage() {
     }),
     prisma.attendanceRecord.groupBy({
       by: ["status"],
-      where: { studentId: student.id },
+      where: recordScope,
       _count: { _all: true }
     })
   ])
@@ -115,11 +123,13 @@ export default async function AttendanceHistoryPage() {
       createdAt: record.createdAt,
       sessionStart: record.session.officialStartTime
     }))
-  ).map((entry) => ({
-    timeText: formatDateTimeForLocale(entry.time, locale) ?? "-",
-    status: entry.status,
-    statusLabel: attendanceStatusLabel(entry.status, locale)
-  }))
+  )
+    .slice(0, HISTORY_RECORD_LIMIT)
+    .map((entry) => ({
+      timeText: formatDateTimeForLocale(entry.time, locale) ?? "-",
+      status: entry.status,
+      statusLabel: attendanceStatusLabel(entry.status, locale)
+    }))
   const truncated = total > entries.length
 
   return (

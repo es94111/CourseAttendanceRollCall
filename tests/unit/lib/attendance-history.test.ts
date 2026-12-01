@@ -126,4 +126,24 @@ describe("buildHistoryEntries", () => {
       expect(Object.keys(entry).sort()).toEqual(["status", "time"])
     }
   })
+
+  it("ranks a fresh check-in into a reopened old session by its check-in time", () => {
+    // 舊場次被重開後的新簽到：場次開始時間很舊，但簽到時間是最新，
+    // 排序（以及其後的顯示上限）必須以簽到時間為準，該筆不可被漏掉。
+    const entries = buildHistoryEntries([
+      {
+        status: "on_time",
+        attendedAt: new Date("2026-01-02T09:01:00+08:00"),
+        createdAt: new Date("2026-01-02T09:01:00+08:00"),
+        sessionStart: new Date("2026-01-02T09:00:00+08:00")
+      },
+      {
+        status: "on_time",
+        attendedAt: new Date("2026-03-01T10:00:00+08:00"),
+        createdAt: new Date("2026-03-01T10:00:00+08:00"),
+        sessionStart: new Date("2025-12-01T09:00:00+08:00")
+      }
+    ])
+    expect(entries[0]?.time).toEqual(new Date("2026-03-01T10:00:00+08:00"))
+  })
 })
