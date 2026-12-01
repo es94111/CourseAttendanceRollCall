@@ -3,24 +3,30 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { MyAttendanceTable } from "@/components/student/MyAttendanceTable"
 import { calculateStats } from "@/lib/attendance-stats"
 import { auth } from "@/lib/auth"
-import { normalizeEmail } from "@/lib/email"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 import { isCheckedInAttendanceStatus } from "@/lib/status-label"
+import { resolveBoundStudentId } from "@/lib/student-area"
 
 export default async function MyAttendancePage() {
   const session = await auth()
   const { locale, t } = await getPreferences()
-  const student = await prisma.student.findFirst({
-    where: {
-      googleEmail: { equals: normalizeEmail(session?.user.email) ?? "", mode: "insensitive" }
-    },
-    include: {
-      records: true,
-      enrollments: { include: { course: { include: { sessions: true } } } }
-    }
+  // 身分一律以綁定解析（與簽到、歷史紀錄頁共用 src/lib/student-area.ts）：
+  // 先以 googleEmail 對應、再以 userId 對應；只讀取綁定學生本人的資料。
+  const studentId = await resolveBoundStudentId({
+    userId: session?.user.id,
+    email: session?.user.email
   })
+  const student = studentId
+    ? await prisma.student.findUnique({
+        where: { id: studentId },
+        include: {
+          records: true,
+          enrollments: { include: { course: { include: { sessions: true } } } }
+        }
+      })
+    : null
   const rows =
     student?.enrollments.map(({ course }) => {
       const stats = calculateStats(course.sessions, student.records).get(student.id)
