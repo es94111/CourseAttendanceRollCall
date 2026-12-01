@@ -3104,7 +3104,11 @@ a.stat-card:hover {
   }
   to {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) translateY(0);
+    /* 結尾必須回到 transform: none：若保留非 none 的 transform，
+       panel 會成為其內 fixed 元素（如 QRCodeRescanner 的
+       fixed inset-0 覆蓋層）的 containing block，造成小螢幕
+       上掃描對話框定位錯誤。動畫期間的 3D 效果不受影響。 */
+    transform: none;
   }
 }
 
@@ -3119,7 +3123,9 @@ a.stat-card:hover {
   }
   100% {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) translateY(0) scale(1);
+    /* 同 checkin-panel-in：結尾 transform: none，避免殘留
+       transform 成為 fixed 子元素的 containing block。 */
+    transform: none;
   }
 }
 
