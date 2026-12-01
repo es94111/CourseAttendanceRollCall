@@ -85,6 +85,13 @@ vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }))
 
 import { DELETE as deleteCourse } from "@/app/api/courses/[id]/route"
 import { POST as closeSession } from "@/app/api/sessions/[id]/close/route"
+
+// Route handler 在 Next 型別下可能回傳 Response | undefined；測試統一在此收斂。
+function ensureResponse(response: Response | undefined): Response {
+  expect(response).toBeDefined()
+  return response as Response
+}
+
 import { DELETE as deleteStudent } from "@/app/api/students/[id]/route"
 import { POST as importStudents } from "@/app/api/students/import/route"
 import { eventLabel } from "@/lib/audit-log-format"
@@ -133,7 +140,7 @@ describe("audit event type coverage", () => {
 
   it("has a zh and en display label for every event type", () => {
     for (const type of AUDIT_EVENT_TYPES) {
-      expect(eventLabel(type, "zh")).not.toBe(type)
+      expect(eventLabel(type, "zh-Hant")).not.toBe(type)
       expect(eventLabel(type, "en")).not.toBe(type)
     }
   })
@@ -157,9 +164,13 @@ describe("new audit hooks", () => {
       userId: "user-1",
       user: { role: "student" }
     })
-    const response = await deleteStudent(
-      new Request("http://localhost:3000/api/students/stu-1?confirmed=true", { method: "DELETE" }),
-      { params: Promise.resolve({ id: "stu-1" }) }
+    const response = ensureResponse(
+      await deleteStudent(
+        new Request("http://localhost:3000/api/students/stu-1?confirmed=true", {
+          method: "DELETE"
+        }),
+        { params: Promise.resolve({ id: "stu-1" }) }
+      )
     )
     expect(response.status).toBe(200)
     expect(mocks.audit).toHaveBeenCalledWith(
@@ -173,11 +184,13 @@ describe("new audit hooks", () => {
 
   it("writes a course_delete audit inside the permanent-delete transaction", async () => {
     mocks.tx.attendanceSession.findMany.mockResolvedValue([{ id: "sess-1" }])
-    const response = await deleteCourse(
-      new Request("http://localhost:3000/api/courses/course-1?permanent=true", {
-        method: "DELETE"
-      }),
-      { params: Promise.resolve({ id: "course-1" }) }
+    const response = ensureResponse(
+      await deleteCourse(
+        new Request("http://localhost:3000/api/courses/course-1?permanent=true", {
+          method: "DELETE"
+        }),
+        { params: Promise.resolve({ id: "course-1" }) }
+      )
     )
     expect(response.status).toBe(200)
     expect(mocks.audit).toHaveBeenCalledWith(
@@ -192,11 +205,13 @@ describe("new audit hooks", () => {
   it("writes a session_closed audit when a session is closed", async () => {
     mocks.prisma.attendanceSession.findUnique.mockResolvedValue({ courseId: "course-1" })
     mocks.tx.attendanceSession.findUnique.mockResolvedValue({ status: "active" })
-    const response = await closeSession(
-      new Request("http://localhost:3000/api/sessions/sess-1/close", { method: "POST" }),
-      {
-        params: Promise.resolve({ id: "sess-1" })
-      }
+    const response = ensureResponse(
+      await closeSession(
+        new Request("http://localhost:3000/api/sessions/sess-1/close", { method: "POST" }),
+        {
+          params: Promise.resolve({ id: "sess-1" })
+        }
+      )
     )
     expect(response.status).toBe(200)
     expect(mocks.tx.attendanceSession.update).toHaveBeenCalledWith(
@@ -232,8 +247,10 @@ describe("new audit hooks", () => {
         type: "text/csv"
       })
     )
-    const response = await importStudents(
-      new Request("http://localhost:3000/api/students/import", { method: "POST", body: form })
+    const response = ensureResponse(
+      await importStudents(
+        new Request("http://localhost:3000/api/students/import", { method: "POST", body: form })
+      )
     )
     expect(response.status).toBe(200)
     const body = await response.json()
