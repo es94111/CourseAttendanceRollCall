@@ -108,12 +108,15 @@ function forbidden(user: { id: string; email?: string | null }, permission?: Per
   }) as NextResponse
 }
 
+/** 後台守衛的回傳型別：通過時帶 StaffUser，否則帶可直接回傳的錯誤回應。 */
+export type StaffGuardResult = { user: StaffUser } | { response: NextResponse }
+
 /**
  * 要求登入者為後台工作人員（admin 或 user）；student 角色一律拒絕。
  * 回傳的 user 帶有依「角色預設＋管理員覆寫」計算出的有效權限與課程存取限制，
  * 後續的權限鍵與課程存取檢查都以此為準，不信任任何前端傳入的權限資訊。
  */
-export async function requireStaff() {
+export async function requireStaff(): Promise<StaffGuardResult> {
   const result = await requireUser()
   if ("response" in result) return result
   if (result.user.role !== "admin" && result.user.role !== "user")
@@ -131,7 +134,7 @@ export async function requireStaff() {
 }
 
 /** 要求具備單一權限鍵（admin 由權限解析直接全開，不需另外判斷）。 */
-export async function requirePermission(key: PermissionKey) {
+export async function requirePermission(key: PermissionKey): Promise<StaffGuardResult> {
   const result = await requireStaff()
   if ("response" in result) return result
   if (!result.user.permissions[key]) return { response: forbidden(result.user, key) }
