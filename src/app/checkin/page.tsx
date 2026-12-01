@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { getSession, signIn } from "next-auth/react"
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
@@ -478,12 +479,22 @@ function CheckinContent() {
               </>
             )}
             {(result?.kind === "success" || result?.kind === "notice") && (
-              <p
-                className="text-muted"
-                style={{ margin: 0, textAlign: "center", fontSize: "0.875rem" }}
-              >
-                {t("你可以關閉此分頁。", "You can close this tab.")}
-              </p>
+              <>
+                {/* 歷史紀錄頁僅依登入身分顯示本人紀錄，連結不含任何識別資訊。 */}
+                <Link
+                  href="/history"
+                  className="btn secondary"
+                  style={{ minHeight: 44, width: "100%" }}
+                >
+                  {t("查看歷史點名紀錄", "View attendance history")}
+                </Link>
+                <p
+                  className="text-muted"
+                  style={{ margin: 0, textAlign: "center", fontSize: "0.875rem" }}
+                >
+                  {t("你可以關閉此分頁。", "You can close this tab.")}
+                </p>
+              </>
             )}
           </div>
 
