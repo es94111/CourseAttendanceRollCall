@@ -56,6 +56,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
   學生未選修此課程: "The student is not enrolled in this course",
   點名成功: "Checked in successfully",
   已完成點名: "Check-in complete",
+  "點名請求過於頻繁，請稍候再試":
+    "Check-in requests are too frequent. Please wait a moment and try again",
 
   // 點名 Session 管理
   "此課程已有進行中的 Session": "This course already has an active session",

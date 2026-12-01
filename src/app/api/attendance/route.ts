@@ -8,6 +8,7 @@ import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
+import { checkRateLimit } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import {
   attendanceStatus,
@@ -57,6 +58,25 @@ export async function POST(request: Request) {
     userEmail: guard.user.email
   }
   const userAgent = request.headers.get("user-agent")
+  // 來源 IP 中繼資料整份請求只取一次：速率限制與後段的連線檢查／同 IP
+  // 分享上限共用同一份結果，避免重複呼叫造成兩處看到不同 IP。
+  const clientIp = getClientIpMetadata(request.headers)
+  // 點名端點速率限制：同一登入帳號＋來源 IP 在 5 分鐘內最多提交 60 次。
+  // 擋下重複猜測 QR Code token 與自動化重送；正常學生操作（含弱網路
+  // 重試）遠低於此上限，不受影響。計數為程序內記憶體（見 rate-limit.ts）。
+  const rate = checkRateLimit(`checkin:${guard.user.id}:${clientIp.ipAddress ?? "unknown"}`, {
+    limit: 60,
+    windowMs: 5 * 60 * 1000
+  })
+  if (!rate.allowed) {
+    const response = error("點名請求過於頻繁，請稍候再試", 429, {
+      ...requestMeta,
+      code: "RATE_LIMITED",
+      ipAddress: clientIp.ipAddress
+    })
+    response.headers.set("Retry-After", String(rate.retryAfterSeconds))
+    return response
+  }
   // Hoisted so the P2002 fallback in the catch block can re-read the winning
   // record when a concurrent duplicate submission loses the unique race.
   let student: {
@@ -86,7 +106,6 @@ export async function POST(request: Request) {
           detail: { sessionStatus: session.status, courseStatus: session.course.status }
         }
       )
-    const clientIp = getClientIpMetadata(request.headers)
     const ipinfo = await lookupIpinfo(clientIp.ipAddress)
     const ipCountry = ipinfo.ipCountry ?? clientIp.ipCountry
     const access = await evaluateConnectionAccess({
