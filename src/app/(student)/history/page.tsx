@@ -10,11 +10,11 @@ import {
   summarizeHistoryGroups
 } from "@/lib/attendance-history"
 import { auth } from "@/lib/auth"
-import { normalizeEmail } from "@/lib/email"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 import { attendanceStatusLabel } from "@/lib/status-label"
+import { resolveBoundStudentId } from "@/lib/student-area"
 
 /**
  * 學生歷史點名紀錄（僅本人）。
@@ -30,26 +30,19 @@ import { attendanceStatusLabel } from "@/lib/status-label"
  * - 全勤判斷以全部紀錄的 groupBy 計數為準，不受顯示上限影響；
  *   顯示上限在「顯示時間」排序後才套用（重開舊場次的新簽到以其
  *   簽到時間排序，不會因場次開始時間較舊而被上限漏掉）。
- * - (student) layout 已限制僅 student 角色可進入；未綁定學生資料的
- *   帳號只會看到未綁定提示，不會取得任何人的紀錄。
+ * - (student) layout 的入口身分與簽到相同（student 角色或已綁定學生
+ *   紀錄，見 src/lib/student-area.ts）；未綁定學生資料的帳號只會看到
+ *   未綁定提示，不會取得任何人的紀錄。
  */
 export default async function AttendanceHistoryPage() {
   const session = await auth()
   const { locale, t } = await getPreferences()
 
-  const email = normalizeEmail(session?.user.email)
-  let student = email
-    ? await prisma.student.findFirst({
-        where: { googleEmail: { equals: email, mode: "insensitive" } },
-        select: { id: true }
-      })
-    : null
-  if (!student && session?.user.id) {
-    student = await prisma.student.findFirst({
-      where: { userId: session.user.id },
-      select: { id: true }
-    })
-  }
+  const studentId = await resolveBoundStudentId({
+    userId: session?.user.id,
+    email: session?.user.email
+  })
+  const student = studentId ? { id: studentId } : null
 
   const header = (
     <PageHeader

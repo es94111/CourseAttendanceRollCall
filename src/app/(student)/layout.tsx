@@ -6,10 +6,14 @@ import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
 import { auth } from "@/lib/auth"
 import { checkConnectionAccess } from "@/lib/connection-access"
 import { getPreferences } from "@/lib/i18n-server"
+import { canEnterStudentArea } from "@/lib/student-area"
 
 export default async function StudentLayout({ children }: { children: React.ReactNode }) {
   const session = await auth()
-  if (session?.user?.role !== "student") redirect("/login")
+  // 入口身分與簽到一致：role 為 student，或帳號已綁定學生紀錄（不限
+  // role）即可進入；專區內資料仍只以綁定學生本人為範圍。未登入或兩者
+  // 皆不符合者導回登入頁（與舊行為相同）。
+  if (!session?.user || !(await canEnterStudentArea(session))) redirect("/login")
 
   // Keep SSR pages under the same connection rules as the API routes.
   const requestHeaders = await headers()
