@@ -52,6 +52,14 @@ describe.skipIf(!databaseUrl)("PostgreSQL log retention enforcement", () => {
         FROM generate_series(1, 1001) n;
     `)
     await owner.query(readFileSync(new URL(`${migration}/migration.sql`, root), "utf8"))
+    // 後續 migration（新增 enum 值與可空欄位）一併套用，讓 schema 與目前 Prisma client 一致；
+    // 它們不更動保留保護 trigger，本檔驗證的階段性行為不受影響。
+    for (const directory of readdirSync(root)
+      .filter((name) => /^\d/.test(name))
+      .sort()) {
+      if (directory <= migration) continue
+      await owner.query(readFileSync(new URL(`${directory}/migration.sql`, root), "utf8"))
+    }
     await owner.query(`CREATE ROLE "${role}" NOLOGIN`)
     await owner.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${role}"`)
     await owner.query(

@@ -100,9 +100,7 @@ export async function DELETE(request: Request, props: any) {
     // 封存／刪除與稽核同一交易：稽核失敗時異動會回滾，不會出現無紀錄的刪除。
     const closedSessions = await withAuditTransaction(
       async (tx, audit) => {
-        const locked = await lockCourse(tx, params.id, "manage")
-        if (!locked) throw new ApiRouteError("課程不存在", 404)
-        const course = await tx.course.findUnique({ where: { id: params.id } })
+        const course = await lockCourse(tx, params.id, "manage")
         if (!course) throw new ApiRouteError("課程不存在", 404)
         if (!permanent) {
           if (course.status === "archived") return []
