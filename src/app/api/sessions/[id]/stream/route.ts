@@ -1,4 +1,4 @@
-import { error, requirePermission, sessionAccessError } from "@/lib/api"
+import { error, requireStaff, sessionAccessError } from "@/lib/api"
 import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
@@ -48,9 +48,7 @@ async function attendanceCountEvent(sessionId: string) {
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  // 此串流會持續發出有效的簽到 token 與 QR Code，等同持續發行 QR Code，
-  // 因此比照 /qrcode 端點要求 session_open 權限，串流中被收回時也會即時停止。
-  const guard = await requirePermission("session_open")
+  const guard = await requireStaff()
   if ("response" in guard) return guard.response
   const sessionCourse = await prisma.attendanceSession.findUnique({
     where: { id: params.id },
@@ -60,6 +58,15 @@ export async function GET(request: Request, props: any) {
   const accessError = sessionAccessError(guard.user, sessionCourse.courseId)
   if (accessError) return accessError
   const isAuthorized = await getStaffStreamSessionCheck(
+    request,
+    guard.user.id,
+    sessionCourse.courseId
+  )
+  // 此串流同時承載兩種事件：attendance_count／session_status_changed 是所有
+  // 有課程存取權的工作人員都需要的即時狀態（SessionControls 沒有輪詢備援）；
+  // qrcode_update 帶有有效簽到 token，等同持續發行 QR Code，必須另外具備
+  // session_open 權限才發送，且串流中被收回時即停止發送（串流本身不中斷）。
+  const canIssueQr = await getStaffStreamSessionCheck(
     request,
     guard.user.id,
     sessionCourse.courseId,
@@ -142,7 +149,9 @@ export async function GET(request: Request, props: any) {
             session.gracePeriodSeconds
           )
           const qrcodeDataUrl = await generateQRCodeDataURL(checkinUrl)
+          const qrAllowed = await canIssueQr().catch(() => false)
           if (
+            qrAllowed &&
             !(await enqueueAuthorized(
               event("qrcode_update", {
                 token,

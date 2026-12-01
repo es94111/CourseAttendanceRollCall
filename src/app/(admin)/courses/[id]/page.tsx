@@ -149,6 +149,7 @@ export default async function CourseDetailPage(props: any) {
         <CourseStudentTable
           courseId={course.id}
           readonly={readonly || !permissions.student_update}
+          archived={readonly}
           canDeleteData={permissions.student_delete}
           students={course.enrollments.map((item) => ({
             id: item.student.id,
