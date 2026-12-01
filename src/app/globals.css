@@ -3080,3 +3080,142 @@ a.stat-card:hover {
     gap: 8px;
   }
 }
+
+/* ===========================================================
+   Check-in delight — 簽到頁慶祝、3D 與微互動（純 CSS）
+   僅用 transform／opacity 動畫，不載入外部資源；全域
+   prefers-reduced-motion 規則會自動停用這些動畫，本節末另
+   明確隱藏彩帶，確保減少動態偏好下完全靜態。
+   =========================================================== */
+.checkin-panel {
+  position: relative;
+  transform-origin: 50% 0;
+  animation: checkin-panel-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.checkin-panel.is-success {
+  animation: checkin-success-in 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes checkin-panel-in {
+  from {
+    opacity: 0;
+    transform: perspective(900px) rotateX(7deg) translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) translateY(0);
+  }
+}
+
+@keyframes checkin-success-in {
+  0% {
+    opacity: 0.4;
+    transform: perspective(900px) rotateX(10deg) translateY(10px) scale(0.98);
+  }
+  60% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(-2deg) translateY(-2px) scale(1.005);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) translateY(0) scale(1);
+  }
+}
+
+.checkin-celebration {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.checkin-confetti-piece {
+  position: absolute;
+  top: -14px;
+  width: 9px;
+  height: 14px;
+  opacity: 0;
+  animation-name: checkin-confetti-fall;
+  animation-timing-function: cubic-bezier(0.2, 0.6, 0.6, 1);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+}
+
+@keyframes checkin-confetti-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) rotate(0deg);
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(12px, 360px, 0) rotate(560deg);
+  }
+}
+
+.checkin-success-badge {
+  animation: checkin-badge-pop 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes checkin-badge-pop {
+  0% {
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.checkin-success-badge .check-draw {
+  stroke-dasharray: 26;
+  stroke-dashoffset: 26;
+  animation: checkin-draw 420ms 160ms ease-out forwards;
+}
+
+@keyframes checkin-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.checkin-encouragement {
+  animation: checkin-encouragement-in 480ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes checkin-encouragement-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.checkin-panel .btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkin-celebration {
+    display: none;
+  }
+  .checkin-panel,
+  .checkin-panel.is-success,
+  .checkin-success-badge,
+  .checkin-encouragement {
+    animation: none;
+  }
+  .checkin-success-badge .check-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

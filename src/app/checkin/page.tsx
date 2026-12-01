@@ -2,11 +2,12 @@
 
 import { useSearchParams } from "next/navigation"
 import { getSession, signIn } from "next-auth/react"
-import { Suspense, useEffect, useMemo, useState } from "react"
+import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
 import { PreferenceControls } from "@/components/shared/PreferenceControls"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { SecureSignOutButton } from "@/components/shared/SecureSignOutButton"
+import { CheckinCelebration } from "@/components/student/CheckinCelebration"
 import { QRCodeRescanner } from "@/components/student/QRCodeRescanner"
 import { localizeApiError, localizeServerMessage } from "@/lib/api-error-messages"
 import { formatDateTimeForLocale, type Locale, type LocalizedText, localized } from "@/lib/i18n"
@@ -45,12 +46,25 @@ function CheckinContent() {
     code?: string
     // 依伺服器原始中文訊息判斷是否建議重新掃描（避免依賴已翻譯的文字）。
     suggestsRescan?: boolean
+    // true 表示這是先前已完成的點名（非本次新簽到），畫面以安心確認
+    // 呈現、不重播慶祝動畫；false/undefined 為本次剛完成的簽到。
+    duplicate?: boolean
   } | null>(null)
   const [currentEmail, setCurrentEmail] = useState<string | null>(null)
+  const [currentName, setCurrentName] = useState<string | null>(null)
   const [checkinInfo, setCheckinInfo] = useState<CheckinInfo | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [autoSubmitted, setAutoSubmitted] = useState(false)
   const [isScannerOpen, setIsScannerOpen] = useState(false)
+  const statusRegionRef = useRef<HTMLElement>(null)
+
+  // 簽到結果出現時把焦點移到狀態區，讓鍵盤與螢幕報讀器使用者立刻
+  // 知道結果；實際播報內容由下方 sr-only 的 aria-live 區域負責。
+  useEffect(() => {
+    if (result?.kind === "success" || result?.kind === "error") {
+      statusRegionRef.current?.focus()
+    }
+  }, [result])
   // token 無法解析（slot === null）與倒數未就緒（remaining === null）都不算過期，
   // 前者屬於「資料不完整／無法辨識」，後者屬於「尚未就緒」，各自有獨立畫面。
   const expired = remaining !== null && remaining <= 0
@@ -89,6 +103,7 @@ function CheckinContent() {
         if (data.attendance) {
           setResult({
             kind: "success",
+            duplicate: true,
             title: { zh: "已完成點名", en: "Check-in complete" },
             detail: buildCompletionDetail(data.attendance.status, data.attendance.attendedAt)
           })
@@ -140,6 +155,7 @@ function CheckinContent() {
         response.ok
           ? {
               kind: "success",
+              duplicate: body.duplicate === true,
               title: {
                 zh: body.message ?? "點名成功",
                 en: localizeServerMessage(body.message, "en", {
@@ -191,6 +207,7 @@ function CheckinContent() {
     void getSession().then((session) => {
       if (cancelled || !session) return
       setCurrentEmail(session.user?.email ?? null)
+      setCurrentName(session.user?.name ?? null)
       setAutoSubmitted(true)
       void submit()
     })
@@ -245,7 +262,18 @@ function CheckinContent() {
           <span className="font-semibold text-primary-900">{t("課程點名", "Roll Call")}</span>
         </div>
 
-        <section className="panel" style={{ marginTop: 0, padding: "22px 22px 24px" }}>
+        <section
+          ref={statusRegionRef}
+          tabIndex={-1}
+          className={`panel checkin-panel outline-none${result?.kind === "success" ? " is-success" : ""}`}
+          style={{ marginTop: 0, padding: "22px 22px 24px" }}
+        >
+          {result?.kind === "success" && !result.duplicate && <CheckinCelebration />}
+          <div className="sr-only" role="status" aria-live="polite">
+            {result
+              ? `${localized(result.title, locale)}。${localized(result.detail, locale)}`
+              : ""}
+          </div>
           <div className="mb-5 text-center">
             <p className="text-muted" style={{ margin: 0, fontSize: "0.8125rem" }}>
               {t("課程", "Course")}
@@ -334,7 +362,6 @@ function CheckinContent() {
               )}
             />
           )}
-
           {/* Progress bar */}
           {hasCheckinParams && result?.kind !== "success" && (
             <div
@@ -347,6 +374,27 @@ function CheckinContent() {
                 }`}
                 style={{ width: `${progress}%` }}
               />
+            </div>
+          )}
+
+          {result?.kind === "success" && (
+            <div className="status-card success checkin-encouragement">
+              <strong>
+                {currentName
+                  ? t(`${currentName}，簽到完成！`, `${currentName}, you're checked in!`)
+                  : t("簽到完成！", "You're checked in!")}
+              </strong>
+              <p style={{ margin: 0 }}>
+                {result.duplicate
+                  ? t(
+                      "這場點名你已經完成簽到，可以安心上課。",
+                      "You've already checked in for this session. You're all set."
+                    )
+                  : t(
+                      "做得好！你的出席已經記錄下來，專心上課，今天也一起加油。",
+                      "Great job! Your attendance is recorded. Settle in and have a great class."
+                    )}
+              </p>
             </div>
           )}
 
@@ -462,7 +510,9 @@ function StatusHeader({
   return (
     <div className="flex items-start gap-3">
       <span
-        className={`inline-grid place-items-center w-11 h-11 rounded-full ${cfg.bg} shrink-0`}
+        className={`inline-grid place-items-center w-11 h-11 rounded-full ${cfg.bg} shrink-0${
+          icon === "success" ? " checkin-success-badge" : ""
+        }`}
         aria-hidden
       >
         {icon === "success" && (
@@ -478,7 +528,7 @@ function StatusHeader({
             strokeLinejoin="round"
             aria-hidden
           >
-            <path d="M20 6L9 17l-5-5" />
+            <path className="check-draw" d="M20 6L9 17l-5-5" />
           </svg>
         )}
         {icon === "warn" && (
