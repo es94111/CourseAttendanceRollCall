@@ -1,6 +1,7 @@
 import { PrismaAdapter } from "@auth/prisma-adapter"
 import NextAuth from "next-auth"
 import Google from "next-auth/providers/google"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { extractEmailDomain } from "@/lib/auth-domain"
 import { resolveSignInRole } from "@/lib/auth-role"
 import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
@@ -92,6 +93,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const role = resolveSignInRole(userEmail, existing?.role ?? null, process.env.ADMIN_EMAILS)
       if (existing && existing.role !== role) {
         await prisma.user.update({ where: { id: existing.id }, data: { role } })
+        // 登入流程自動調整角色不經過管理員的角色變更 API，仍須留下稽核；
+        // 此處不在 NextAuth 交易內，採 best-effort（失敗會留下 audit_write_lost 告警）。
+        await writeAuditLogBestEffort({
+          eventType: "role_change",
+          actorId: existing.id,
+          actorEmail: "system:auth",
+          target: { userId: existing.id, userEmail },
+          oldValue: { role: existing.role },
+          newValue: { role }
+        })
       }
       return true
     },
@@ -109,7 +120,44 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const role = resolveSignInRole(user.email, null, process.env.ADMIN_EMAILS)
       if (role !== user.role) {
         await prisma.user.update({ where: { id: user.id }, data: { role } })
+        await writeAuditLogBestEffort({
+          eventType: "role_change",
+          actorId: user.id,
+          actorEmail: "system:auth",
+          target: { userId: user.id, userEmail: user.email },
+          oldValue: { role: user.role ?? null },
+          newValue: { role }
+        })
       }
+    },
+    async signIn({ user, account }) {
+      await writeAuditLogBestEffort({
+        eventType: "auth_login",
+        actorId: user.id ?? null,
+        actorEmail: user.email ?? "",
+        target: { userId: user.id ?? null, provider: account?.provider ?? null }
+      })
+    },
+    async signOut(message) {
+      const session = "session" in message ? message.session : null
+      const userId =
+        session && typeof session === "object" && "userId" in session
+          ? String(session.userId ?? "") || null
+          : null
+      let actorEmail = ""
+      if (userId) {
+        const user = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true }
+        })
+        actorEmail = user?.email ?? ""
+      }
+      await writeAuditLogBestEffort({
+        eventType: "auth_logout",
+        actorId: userId,
+        actorEmail,
+        target: { userId }
+      })
     }
   },
   pages: {

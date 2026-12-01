@@ -9,6 +9,8 @@ type AuditLogLike = {
   oldValue?: unknown
   newValue?: unknown
   reason: string | null
+  ipAddress?: string | null
+  userAgent?: string | null
   createdAt: Date
 }
 
@@ -153,6 +155,8 @@ export async function serializeAuditLogs(logs: AuditLogLike[]) {
       oldValue: log.oldValue,
       newValue: log.newValue,
       reason: log.reason,
+      ipAddress: log.ipAddress ?? null,
+      userAgent: log.userAgent ?? null,
       createdAt: toTaipeiIso(log.createdAt) ?? ""
     }
   })

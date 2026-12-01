@@ -16,7 +16,8 @@ import { AuditWriteError, withAuditTransaction, writeAuditLog } from "@/lib/audi
 const databaseUrl = process.env.RETENTION_TEST_DATABASE_URL
 const schema = `audit_reliability_${randomUUID().replaceAll("-", "")}`
 const role = `${schema}_app`
-const migration = "20261016000000_log_retention_protection"
+// 套用至目前最新 migration：後續 migration 僅新增 enum 值與可空欄位，不影響本檔驗證的保留保護行為。
+const migration = "20261202001000_add_audit_log_request_metadata"
 let owner: Client
 let runtime: Client
 

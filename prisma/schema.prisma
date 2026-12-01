@@ -51,6 +51,22 @@ enum AuditEventType {
   ragic_sync_failed
   ragic_manual_resync
   log_retention_cleanup
+  course_create
+  course_update
+  course_archive
+  course_delete
+  student_create
+  student_delete
+  student_import
+  student_update
+  enrollment_add
+  enrollment_remove
+  session_closed
+  session_expired
+  auth_login
+  auth_logout
+  audit_log_view
+  error_log_view
 }
 
 enum RagicSyncStatus {
@@ -302,6 +318,8 @@ model AuditLog {
   oldValue   Json?
   newValue   Json?
   reason     String?
+  ipAddress  String?
+  userAgent  String?        @db.Text
   createdAt  DateTime       @default(now())
 
   @@index([createdAt, id])

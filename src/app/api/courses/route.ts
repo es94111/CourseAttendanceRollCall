@@ -1,5 +1,7 @@
 import { handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
+import { withAuditTransaction } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { serializeCourse } from "@/lib/serializers"
 import { courseSchema } from "@/lib/validation"
 
@@ -24,7 +26,27 @@ export async function POST(request: Request) {
   const parsed = await parseJson(request, courseSchema)
   if ("response" in parsed) return parsed.response
   try {
-    const course = await prisma.course.create({ data: parsed.data })
+    // 建立與稽核同一交易：稽核失敗時課程不會建立。
+    const course = await withAuditTransaction(async (tx, audit) => {
+      const created = await tx.course.create({ data: parsed.data })
+      await audit({
+        eventType: "course_create",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: { courseId: created.id, courseName: created.name },
+        newValue: {
+          name: created.name,
+          dayOfWeek: created.dayOfWeek,
+          startTime: created.startTime,
+          endTime: created.endTime,
+          lateThresholdMinutes: created.lateThresholdMinutes,
+          status: created.status
+        },
+        ipAddress: getClientIpMetadata(request.headers).ipAddress,
+        userAgent: request.headers.get("user-agent")
+      })
+      return created
+    })
     return json(serializeCourse(course), { status: 201 })
   } catch (cause) {
     return handleRouteError(cause)

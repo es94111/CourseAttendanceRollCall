@@ -2,7 +2,7 @@ import { assertAdminRemains, withAdminUserTransaction } from "@/lib/admin-users"
 import { ApiRouteError, error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
-import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { studentSchema } from "@/lib/validation"
 
 export async function PATCH(request: Request, props: any) {
@@ -12,14 +12,28 @@ export async function PATCH(request: Request, props: any) {
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response
   try {
-    const existing = await prisma.student.findUnique({ where: { id: params.id } })
-    if (!existing) return error("學生不存在", 404)
     const studentCode = parsed.data.studentCode || null
     const googleEmail = normalizeEmail(parsed.data.googleEmail)
-    const userId = googleEmail && existing.googleEmail === googleEmail ? existing.userId : null
-    const unbinding = Boolean((existing.googleEmail || existing.userId) && !googleEmail)
-    // 學生資料更新與解除綁定稽核同一交易：稽核失敗時更新會回滾。
+    // 學生資料更新與稽核同一交易：前像（existing）在交易內讀取，變更判定與
+    // oldValue 才不會被並行編輯污染；稽核失敗時更新會回滾。
     const student = await withAuditTransaction(async (tx, audit) => {
+      const existing = await tx.student.findUnique({ where: { id: params.id } })
+      if (!existing) throw new ApiRouteError("學生不存在", 404)
+      const userId = googleEmail && existing.googleEmail === googleEmail ? existing.userId : null
+      // 解綁包含兩種情形：清空 Email，以及改成其他 Email 導致既有帳號連結被清除。
+      const unbinding = Boolean(
+        (existing.googleEmail || existing.userId) && (!googleEmail || (existing.userId && !userId))
+      )
+      const oldFields = {
+        studentCode: existing.studentCode,
+        name: existing.name,
+        googleEmail: existing.googleEmail,
+        userId: existing.userId
+      }
+      const newFields = { studentCode, name: parsed.data.name, googleEmail, userId }
+      const changedKeys = (Object.keys(newFields) as Array<keyof typeof newFields>).filter(
+        (key) => newFields[key] !== oldFields[key]
+      )
       const updated = await tx.student.update({
         where: { id: params.id },
         data: {
@@ -29,6 +43,22 @@ export async function PATCH(request: Request, props: any) {
           userId
         }
       })
+      if (changedKeys.length > 0) {
+        await audit({
+          eventType: "student_update",
+          actorId: guard.user.id,
+          actorEmail: guard.user.email ?? "",
+          target: {
+            studentId: existing.id,
+            studentCode: existing.studentCode,
+            studentName: existing.name
+          },
+          oldValue: Object.fromEntries(changedKeys.map((key) => [key, oldFields[key]])),
+          newValue: Object.fromEntries(changedKeys.map((key) => [key, newFields[key]])),
+          ipAddress: getClientIpMetadata(request.headers).ipAddress,
+          userAgent: request.headers.get("user-agent")
+        })
+      }
       if (unbinding) {
         await audit({
           eventType: "student_email_unbind",
@@ -40,7 +70,9 @@ export async function PATCH(request: Request, props: any) {
             studentName: existing.name
           },
           oldValue: { googleEmail: existing.googleEmail, userId: existing.userId },
-          newValue: { googleEmail: null, userId: null }
+          newValue: { googleEmail: googleEmail ?? null, userId: null },
+          ipAddress: getClientIpMetadata(request.headers).ipAddress,
+          userAgent: request.headers.get("user-agent")
         })
       }
       return updated
@@ -60,7 +92,7 @@ export async function DELETE(request: Request, props: any) {
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除學生", 400)
-    await withAdminUserTransaction(guard.user.id, async (tx) => {
+    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
       const student = await tx.student.findUnique({
         where: { id: params.id },
         include: { user: { select: { role: true } } }
@@ -70,6 +102,26 @@ export async function DELETE(request: Request, props: any) {
         throw new ApiRouteError("不可透過刪除學生刪除自己的管理員帳號", 400)
       }
       await assertAdminRemains(tx, student.user?.role)
+      // 刪除與稽核同一交易：先留下被刪學生的快照摘要，稽核失敗時刪除會回滾。
+      await audit({
+        eventType: "student_delete",
+        actorId: guard.user.id,
+        actorEmail: guard.user.email ?? "",
+        target: {
+          studentId: student.id,
+          studentCode: student.studentCode,
+          studentName: student.name
+        },
+        oldValue: {
+          studentCode: student.studentCode,
+          name: student.name,
+          googleEmail: student.googleEmail,
+          userId: student.userId,
+          linkedUserRole: student.user?.role ?? null
+        },
+        ipAddress: getClientIpMetadata(request.headers).ipAddress,
+        userAgent: request.headers.get("user-agent")
+      })
       await tx.attendanceRecord.deleteMany({ where: { studentId: params.id } })
       await tx.leaveRecord.deleteMany({ where: { studentId: params.id } })
       await tx.courseEnrollment.deleteMany({ where: { studentId: params.id } })

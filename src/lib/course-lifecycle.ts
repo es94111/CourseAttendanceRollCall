@@ -7,8 +7,19 @@ export async function lockCourse(
   mode: "check-in" | "manage"
 ) {
   const lock = mode === "check-in" ? Prisma.sql`FOR SHARE` : Prisma.sql`FOR NO KEY UPDATE`
-  const [course] = await tx.$queryRaw<{ status: CourseStatus }[]>`
-    SELECT "status"::text AS "status" FROM "courses" WHERE "id" = ${courseId} ${lock}
+  const [course] = await tx.$queryRaw<
+    {
+      id: string
+      name: string
+      dayOfWeek: number
+      startTime: string
+      endTime: string
+      lateThresholdMinutes: number
+      status: CourseStatus
+    }[]
+  >`
+    SELECT "id", "name", "dayOfWeek", "startTime", "endTime", "lateThresholdMinutes",
+      "status"::text AS "status" FROM "courses" WHERE "id" = ${courseId} ${lock}
   `
   return course
 }

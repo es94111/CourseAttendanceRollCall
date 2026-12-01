@@ -1,7 +1,9 @@
 import { handleRouteError, json, requireAdmin } from "@/lib/api"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { ERROR_CODE_META } from "@/lib/error-codes"
 import { serializeErrorLogs } from "@/lib/error-log-display"
 import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 const ALLOWED_CODES = new Set(Object.keys(ERROR_CODE_META))
@@ -54,11 +56,32 @@ export async function GET(request: Request) {
         take: pageSize
       })
     ])
+    const serialized = await serializeErrorLogs(logs)
+    // 檢視行為本身也留痕（best-effort：檢視不應因稽核寫入失敗而失敗）。
+    await writeAuditLogBestEffort({
+      eventType: "error_log_view",
+      actorId: guard.user.id,
+      actorEmail: guard.user.email ?? "",
+      target: {
+        resultCount: total,
+        page,
+        pageSize,
+        code: code ?? null,
+        severity: severity ?? null,
+        userEmail: userEmail ?? null,
+        sessionId: sessionId ?? null,
+        studentId: studentId ?? null,
+        startDate: startDate ?? null,
+        endDate: endDate ?? null
+      },
+      ipAddress: getClientIpMetadata(request.headers).ipAddress,
+      userAgent: request.headers.get("user-agent")
+    })
     return json({
       total,
       page,
       pageSize,
-      logs: await serializeErrorLogs(logs)
+      logs: serialized
     })
   } catch (cause) {
     return handleRouteError(cause)

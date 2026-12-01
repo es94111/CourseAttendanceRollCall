@@ -69,7 +69,9 @@ describe("purgeExpiredLogs", () => {
         },
         oldValue: undefined,
         newValue: undefined,
-        reason: null
+        reason: null,
+        ipAddress: null,
+        userAgent: null
       }
     })
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {

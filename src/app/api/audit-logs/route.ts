@@ -1,27 +1,13 @@
 import { handleRouteError, json, requireAdmin } from "@/lib/api"
+import { writeAuditLogBestEffort } from "@/lib/audit"
 import { serializeAuditLogs } from "@/lib/audit-log-display"
 import { prisma } from "@/lib/prisma"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
+import { AUDIT_EVENT_TYPES } from "@/types"
 
-const ALLOWED_EVENT_TYPES = new Set([
-  "export_attendance",
-  "manual_attendance_override",
-  "leave_record_add",
-  "void_session",
-  "role_change",
-  "delete_student_data",
-  "delete_user",
-  "session_opened",
-  "session_settings_update",
-  "connection_access_update",
-  "connection_access_block",
-  "allowed_email_domains_update",
-  "system_setting_update",
-  "ragic_sync",
-  "ragic_sync_failed",
-  "ragic_manual_resync",
-  "log_retention_cleanup"
-])
+// 由型別的單一事實來源衍生，避免人工清單漏項（先前曾漏列 3 種已存在的事件）。
+const ALLOWED_EVENT_TYPES: ReadonlySet<string> = new Set(AUDIT_EVENT_TYPES)
 
 function clampInt(value: string | null, fallback: number, min: number, max: number) {
   const parsed = Number(value)
@@ -43,7 +29,10 @@ export async function GET(request: Request) {
       eventTypeRaw && ALLOWED_EVENT_TYPES.has(eventTypeRaw) ? eventTypeRaw : undefined
     const actorEmail = url.searchParams.get("actorEmail") ?? undefined
     const where: any = {
-      eventType,
+      // 未指定事件類型時排除「檢視」事件本身：每次翻頁都會新增一筆檢視紀錄，
+      // 若列入同一個遞減 offset 分頁的結果集，翻頁時紀錄會位移而重複／遺漏。
+      // 以 eventType 明確篩選 audit_log_view／error_log_view 時仍可查得。
+      eventType: eventType ?? { notIn: ["audit_log_view", "error_log_view"] },
       actorEmail: actorEmail ? { contains: actorEmail, mode: "insensitive" } : undefined,
       createdAt:
         startDate || endDate
@@ -62,11 +51,30 @@ export async function GET(request: Request) {
         take: pageSize
       })
     ])
+    const serialized = await serializeAuditLogs(logs)
+    // 檢視行為本身也留痕（best-effort：檢視不應因稽核寫入失敗而失敗）。
+    // 在查詢完成後才寫入，本次檢視不會出現在自己的結果裡。
+    await writeAuditLogBestEffort({
+      eventType: "audit_log_view",
+      actorId: guard.user.id,
+      actorEmail: guard.user.email ?? "",
+      target: {
+        resultCount: total,
+        page,
+        pageSize,
+        eventType: eventType ?? null,
+        actorEmail: actorEmail ?? null,
+        startDate: startDate ?? null,
+        endDate: endDate ?? null
+      },
+      ipAddress: getClientIpMetadata(request.headers).ipAddress,
+      userAgent: request.headers.get("user-agent")
+    })
     return json({
       total,
       page,
       pageSize,
-      logs: await serializeAuditLogs(logs)
+      logs: serialized
     })
   } catch (cause) {
     return handleRouteError(cause)
