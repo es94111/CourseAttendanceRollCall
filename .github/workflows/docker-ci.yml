@@ -9,10 +9,12 @@ on:
       - "**"
     tags:
       - "v*"
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   DATABASE_URL: postgresql://postgres:password@localhost:5432/rollcall
@@ -58,6 +60,17 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
+      - name: Check Prisma CLI lockfile alignment
+        run: |
+          node --input-type=module - <<'JS'
+          import { readFileSync } from "node:fs"
+          const readPrismaVersion = (file) =>
+            JSON.parse(readFileSync(file, "utf8")).packages["node_modules/prisma"].version
+          if (readPrismaVersion("package-lock.json") !== readPrismaVersion("docker/prisma-cli/package-lock.json")) {
+            throw new Error("Update both Prisma lockfiles together")
+          }
+          JS
+
       - name: Lint and format check
         run: npm run check -- --error-on-warnings
 
@@ -70,15 +83,16 @@ jobs:
         run: npx tsc --noEmit
 
   docker:
-    name: Build Docker Image
+    name: Build, scan and verify images
     runs-on: ubuntu-latest
     needs: test
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -86,33 +100,21 @@ jobs:
       - name: Resolve image names
         id: images
         shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          repo_name="${GITHUB_REPOSITORY#*/}"
-          repo_name="${repo_name,,}"
           {
             echo "names<<EOF"
             echo "ghcr.io/${GITHUB_REPOSITORY,,}"
-            if [ -n "${DOCKERHUB_USERNAME}" ]; then
-              echo "docker.io/${DOCKERHUB_USERNAME}/${repo_name}"
+            if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+              echo "docker.io/$DOCKERHUB_USERNAME/${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]'
             fi
             echo "EOF"
+            if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+              echo "dockerhub=true"
+            fi
           } >> "$GITHUB_OUTPUT"
-
-      - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Login to Docker Hub
-        if: github.event_name == 'push' && env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: docker.io
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
 
       - name: Docker metadata
         id: meta
@@ -126,13 +128,85 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build Docker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Prepare OCI output
+        run: |
+          mkdir -p "$RUNNER_TEMP/rollcall-images"
+          echo "ROLLCALL_OCI_DIR=$RUNNER_TEMP/rollcall-images" >> "$GITHUB_ENV"
+
+      - name: Build OCI images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
-          context: .
-          file: docker/Dockerfile
-          push: ${{ github.event_name == 'push' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          source: .
+          files: |
+            docker/docker-bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
+          vars: |
+            OCI_DIR=${{ env.ROLLCALL_OCI_DIR }}
+            GHA_CACHE=true
+          allow: fs.write=${{ env.ROLLCALL_OCI_DIR }}
+          no-cache: ${{ github.event_name == 'schedule' }}
+
+      - name: Set up Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.2
+
+      - name: Scan the exact OCI images
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in runner web migrator; do
+            layout="$ROLLCALL_OCI_DIR/$target"
+            trivy image --input "$layout" --platform linux/amd64 --scanners vuln \
+              --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1 --no-progress
+            skopeo inspect --raw "oci:$layout" | sha256sum | cut -d ' ' -f 1 > "$layout.sha256"
+          done
+
+      - name: Verify container startup, migrations and shutdown
+        shell: bash
+        run: |
+          for target in runner web migrator; do
+            skopeo copy --override-os linux --override-arch amd64 \
+              "oci:$ROLLCALL_OCI_DIR/$target" "docker-daemon:rollcall-ci:$target"
+          done
+          bash docker/smoke-test.sh rollcall-ci:runner rollcall-ci:web rollcall-ci:migrator
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        if: github.event_name == 'push' && steps.images.outputs.dockerhub == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publish only the scanned OCI images
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          for target in runner web migrator; do
+            layout="$ROLLCALL_OCI_DIR/$target"
+            verified="$(cat "$layout.sha256")"
+            actual="$(skopeo inspect --raw "oci:$layout" | sha256sum | cut -d ' ' -f 1)"
+            test "$actual" = "$verified"
+            expected="sha256:$verified"
+            while IFS= read -r tag; do
+              [[ -n "$tag" ]] || continue
+              ref="$tag"
+              if [[ "$target" != runner ]]; then ref="$tag-$target"; fi
+              skopeo copy --all --preserve-digests --authfile "$HOME/.docker/config.json" \
+                --digestfile "$layout.published" "oci:$layout" "docker://$ref"
+              test "$(cat "$layout.published")" = "$expected"
+              echo "$ref@$expected" >> "$GITHUB_STEP_SUMMARY"
+            done <<< "$IMAGE_TAGS"
+          done

@@ -1,6 +1,26 @@
 {
-  "currentVersion": "0.13.4",
+  "currentVersion": "0.13.5",
   "releases": [
+    {
+      "version": "0.13.5",
+      "date": "2026-12-02",
+      "title": "強化 Docker 映像、發版掃描與停機",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "發布前會掃描同一份容器映像，HIGH 或 CRITICAL 漏洞會阻擋推送。"
+        },
+        {
+          "tag": "improved",
+          "text": "正式 Web 與資料庫遷移可分開部署，並以低權限身分執行。更新容器時會結束點名與統計串流，讓伺服器完成關閉。"
+        },
+        {
+          "tag": "added",
+          "text": "學生可從已綁定的點名身分查看自己的出席紀錄。管理者可按角色及課程授權，並查看新增的稽核事件。"
+        }
+      ]
+    },
     {
       "version": "0.13.4",
       "date": "2026-11-30",

@@ -1,6 +1,7 @@
 import { courseAccessError, requireStaff } from "@/lib/api"
 import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { getCourseStatistics } from "@/lib/course-statistics"
+import { streamSignal } from "@/lib/stream-shutdown"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
@@ -9,6 +10,7 @@ export async function GET(request: Request, props: any) {
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError
   const isAuthorized = await getStaffStreamSessionCheck(request, guard.user.id, params.id)
+  const signal = streamSignal(request)
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({
@@ -22,7 +24,7 @@ export async function GET(request: Request, props: any) {
         if (closed) return
         closed = true
         if (interval) clearInterval(interval)
-        request.signal.removeEventListener("abort", close)
+        signal.removeEventListener("abort", close)
         try {
           controller.close()
         } catch {
@@ -70,8 +72,8 @@ export async function GET(request: Request, props: any) {
         }
       }
 
-      request.signal.addEventListener("abort", close)
-      if (request.signal.aborted) {
+      signal.addEventListener("abort", close)
+      if (signal.aborted) {
         close()
         return
       }

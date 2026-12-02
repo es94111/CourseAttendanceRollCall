@@ -1,0 +1,19 @@
+{
+  "name": "prisma-cli-isolated",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "prisma": "7.10.1"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "^8.5.34"
+    },
+    "sharp": "^0.35.6",
+    "nanoid": "^3.3.20",
+    "fast-uri": "^3.1.9",
+    "deepmerge-ts": "^8.0.2",
+    "mysql2": "^3.26.0",
+    "effect": "^3.22.5"
+  }
+}

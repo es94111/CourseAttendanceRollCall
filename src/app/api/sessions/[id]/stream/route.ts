@@ -4,6 +4,7 @@ import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
+import { streamSignal } from "@/lib/stream-shutdown"
 
 function event(name: string, data: unknown) {
   return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
@@ -72,6 +73,7 @@ export async function GET(request: Request, props: any) {
     sessionCourse.courseId,
     "session_open"
   )
+  const signal = streamSignal(request)
   const encoder = new TextEncoder()
   let closeStream: (() => void) | undefined
   const stream = new ReadableStream({
@@ -82,7 +84,7 @@ export async function GET(request: Request, props: any) {
         if (closed) return
         closed = true
         if (timeout) clearTimeout(timeout)
-        request.signal.removeEventListener("abort", close)
+        signal.removeEventListener("abort", close)
         try {
           controller.close()
         } catch {
@@ -110,8 +112,8 @@ export async function GET(request: Request, props: any) {
         close()
         return false
       }
-      request.signal.addEventListener("abort", close)
-      if (request.signal.aborted) {
+      signal.addEventListener("abort", close)
+      if (signal.aborted) {
         close()
         return
       }
