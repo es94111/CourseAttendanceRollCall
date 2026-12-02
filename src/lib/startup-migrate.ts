@@ -26,7 +26,7 @@ export type StartupMigrateOptions = {
   spawn?: (
     command: string,
     args: string[],
-    options: { encoding: "utf8"; env: NodeJS.ProcessEnv; timeout: number }
+    options: { cwd: string; encoding: "utf8"; env: NodeJS.ProcessEnv; timeout: number }
   ) => SpawnSyncResult
 }
 
@@ -57,7 +57,11 @@ export async function executeStartupMigrations(options: StartupMigrateOptions = 
     )
   }
 
-  const schemaPath = path.join(process.cwd(), "prisma", "schema.prisma")
+  const bundledProject = path.join(process.cwd(), ".prisma-cli")
+  const cwd = existsSync(/* turbopackIgnore: true */ path.join(bundledProject, "prisma.config.ts"))
+    ? bundledProject
+    : process.cwd()
+  const schemaPath = path.join(cwd, "prisma", "schema.prisma")
   const maxAttempts = readPositiveInteger(
     options.maxAttempts,
     process.env.STARTUP_MIGRATE_MAX_ATTEMPTS,
@@ -83,6 +87,7 @@ export async function executeStartupMigrations(options: StartupMigrateOptions = 
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const result = run(process.execPath, args, {
+      cwd,
       encoding: "utf8",
       env: process.env,
       timeout: commandTimeoutMs
@@ -141,7 +146,7 @@ function getFailureDetails(result: SpawnSyncResult): string {
 function defaultSpawn(
   command: string,
   args: string[],
-  options: { encoding: "utf8"; env: NodeJS.ProcessEnv; timeout: number }
+  options: { cwd: string; encoding: "utf8"; env: NodeJS.ProcessEnv; timeout: number }
 ): SpawnSyncResult {
   return spawnSync(command, args, options)
 }
@@ -165,7 +170,7 @@ function resolvePrismaBinary(): string | null {
     path.join(process.cwd(), "node_modules", "prisma", "build", "index.js")
   ]
   for (const candidate of candidates) {
-    // 正式容器提供 Prisma CLI，standalone 建置則由 Next.js 設定追蹤所需檔案。
+    // 容器的遷移套件有獨立專案目錄，開發環境沿用根目錄安裝的 CLI。
     if (existsSync(/* turbopackIgnore: true */ candidate)) return candidate
   }
   return null

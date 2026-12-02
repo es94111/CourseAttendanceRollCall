@@ -141,10 +141,10 @@ specs/                  # Spec-Driven Development 文件
 
 ### 架構說明
 
-- **多階段建置**：`deps`（裝套件）→ `builder`（`prisma generate` + `next build`）→ `runner`（執行階段，僅保留 standalone 產物與 Prisma CLI）
-- **Next.js standalone output**：image 體積最小化，runner 不含 source code
-- **啟動時自動 migrate**：應用程式啟動時（Next.js instrumentation hook，`src/instrumentation.ts`）會先執行 `prisma migrate deploy`，再開始提供服務。schema 過舊時容器會啟動失敗，避免在不一致狀態下提供服務
-- **日誌持久化**：應用程式 winston logs 寫入 `/app/logs`，需掛載 Volume 才能跨容器重啟保留
+- **多階段建置**：`deps` 使用根目錄鎖檔，`builder` 產生 Prisma Client 和 Next.js standalone。獨立的 Prisma CLI 使用 `docker/prisma-cli/package-lock.json`，更新 Prisma 時需同步兩份鎖檔。
+- **最小執行環境**：各目標以 `scratch` 組裝 Node、所需函式庫及套件中繼資料，並以 UID `100`、GID `101` 執行。
+- **三個建置目標**：`runner` 是預設目標，啟動時先遷移再提供服務。正式部署可先執行一次 `migrator`，再啟動免附完整 Prisma CLI 的 `web`。
+- **停機與日誌**：SIGTERM 會結束點名及統計的 SSE，讓 Next.js 收尾。Compose 與 Railway 設有 30 秒的停止時間。掛載 `/app/logs` 時，讓 UID `100`、GID `101` 可寫入該目錄。
 
 ### 方法一：本地 docker-compose（開發／測試）
 
@@ -177,6 +177,8 @@ compose 內建：
 Railway 會以服務的 outbound traffic 判斷閒置。應用程式已關閉 Next.js telemetry、讓 PostgreSQL pool 在 5 秒閒置後釋放連線，並在沒有 active Session 時不建立 SSE 輪詢；停止流量後通常需等待約 5～10 分鐘才會顯示 Sleeping。啟用 Serverless 本身不能由應用程式程式碼代替，且每次啟用後都需要重新部署。
 
 若 Railway 服務尚未使用 `railway.json`，也可在 Variables 新增 `RAILWAY_DOCKERFILE_PATH=docker/Dockerfile`，再重新部署。部署記錄應可看到使用 Dockerfile 建置，而非只使用 Railpack 的 `npm start`。
+
+若要讓 Railway 使用 CI 掃過的同一份映像，在 Service Source 選擇 Docker Image，填入 Docker CI 摘要中的映像 digest。改用映像來源時，在服務變數設定 `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` 並保留 `/api/health` 探測。
 
 #### Ragic 持久化同步 Worker
 
@@ -239,6 +241,8 @@ docker build \
 
 > `prisma generate` 與 `next build` 可在沒有資料庫連線或登入憑證的環境執行。啟動容器時，再由部署平台注入下列執行時環境變數。
 
+正式環境可從版本的 Docker CI 摘要取得已掃描的 `-migrator` 與 `-web` 映像 digest。先以資料表擁有者的連線資訊執行 `-migrator`，成功後以低權限帳號啟動 `-web`。自行建置時，使用同一份 Dockerfile 指定 `--target migrator` 或 `--target web`。
+
 #### 3. 部署到目標平台
 
 在部署平台設定以下執行時環境變數（必填皆需設定，缺一容器就無法啟動）：
@@ -272,9 +276,9 @@ docker run -d \
 ### 方法四：CI/CD 自動建置與推送
 
 `.github/workflows/docker-ci.yml` 已設定：
-- PR／push 觸發測試與 typecheck
-- push 至任意分支或 tag `v*` 時建置並推送到 GHCR；若設定了 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` Secret，會同步推送到 Docker Hub
-- Image tags：`branch name`、`sha-<commit>`、`latest`（僅 default branch）、`v*` tags
+- PR、分支 push、`v*` Tag 與每週排程都會測試並建置三個 AMD64 映像。發布前，Trivy 會掃描實際要發布的 OCI 產物，並用相同產物驗證遷移及停機。掃描發現 HIGH／CRITICAL（包括尚無修補的漏洞）時，該次工作不會推送映像。
+- 分支與版本推送會將通過檢查的相同 digest 發布到 GHCR。若已設定 Docker Hub 的兩項 Secret，也會同步發佈到 Docker Hub。
+- 預設 `runner` 沿用分支、`sha-<commit>`、`latest` 與版本標籤。其餘兩個目標在同一標籤後加 `-web` 或 `-migrator`，例如 `v0.13.5-web`。
 
 需在 GitHub Repo Settings → Secrets 設定（選填）：
 - `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`：若要推送至 Docker Hub
@@ -344,7 +348,7 @@ docker run -d \
 
 #### 2. 分離 migration 與執行帳號
 
-預設啟動遷移不會自動分離權限。正式部署應由獨立部署工作使用資料表擁有者帳號執行 `npx prisma migrate deploy`，Web 的 `DATABASE_URL` 則使用不同、低權限帳號，並設定 `SKIP_STARTUP_MIGRATE=true`。遷移帳號及其密鑰不可存放於 Web 或排程服務。本機 Compose 範例仍使用開發用管理員帳號，不能直接當作正式權限隔離配置；正式使用時須覆寫其中的連線設定。
+正式部署先用資料表擁有者的 `DATABASE_URL` 執行 `migrator`，再用低權限帳號啟動 `web`。若用預設 `runner` 作為 Web 映像，請在外部遷移成功後設定 `SKIP_STARTUP_MIGRATE=true`。遷移帳號和密鑰只提供給遷移工作。本機 Compose 預設使用開發用管理員帳號。
 
 以下範例假設資料庫為 `rollcall`、schema 為 `public`，已建立獨立的 `rollcall_migrator` 與 `rollcall_app` 角色，所有業務表及保護函式皆由前者擁有。請由 DBA 依實際名稱執行，並於後續 migration 後重新檢查權限：
 
@@ -399,7 +403,7 @@ GRANT UPDATE (id) ON audit_logs, error_events TO rollcall_app;
 |---------|------|------|
 | `UntrustedHost: Host must be trusted` | Auth.js 不信任請求的 host（多發生於反向代理後） | 確認 `src/lib/auth.ts` 內 `trustHost: true` 已啟用；或設環境變數 `AUTH_TRUST_HOST=true` |
 | `redirect_uri_mismatch` (Google 400) | Google OAuth Client 未登記實際 callback URL | 到 Google Cloud Console 新增 `https://<host>/api/auth/callback/google` |
-| `The table public.accounts does not exist` | 資料庫從未跑過 migration | 確認容器使用最新 image（已內建啟動時 migrate）；或手動執行 `DATABASE_URL=... npx prisma migrate deploy` |
+| `The table public.accounts does not exist` | 資料庫從未跑過 migration | 確認容器使用最新 image（已內建啟動時 migrate），或用對應版本的 `migrator` 映像啟動遷移 |
 | `Server error: There is a problem with the server configuration` | NextAuth 必填環境變數缺失（最常見 `NEXTAUTH_SECRET`） | 檢查所有必填變數，重啟容器 |
 | 容器啟動後立即退出，log 顯示 `P1001` | runner 無法連線 `DATABASE_URL` | 檢查 DB host／port／防火牆／DB 是否 healthy |
 | 重新部署後稽核日誌檔案不見 | `/app/logs` 未掛 Volume | 依上方「資料持久化 §2」加掛 Volume |
