@@ -46,14 +46,10 @@ function assertCheckinToken(
 export async function POST(request: Request) {
   const guard = await requireUser()
   if ("response" in guard) return guard.response
-  const parsed = await parseJson(request, attendanceSchema)
-  if ("response" in parsed) return parsed.response
-  // 共用的錯誤情境欄位：每個 error() 呼叫都會補上目前已知的資訊，
-  // 讓管理後台「錯誤紀錄」頁面能看出是哪個 Session／學生／裝置發生問題。
-  const requestMeta = {
+  // 解析請求內容前就已知的錯誤情境：格式錯誤與被限流的請求也要歸屬到登入帳號。
+  const accountMeta = {
     path: "/api/attendance",
     method: "POST",
-    sessionId: parsed.data.sessionId,
     userId: guard.user.id,
     userEmail: guard.user.email
   }
@@ -67,19 +63,29 @@ export async function POST(request: Request) {
   // key 刻意只用登入帳號、不含來源 IP：來源 IP 取自轉發標頭，origin 可被
   // 直接連線時能由用戶端任意指定——若併入 key，單一帳號輪替假 IP 就能
   // 繞過上限，並把限流表塞滿（達上限時 fail-closed）讓其他學生無法點名。
+  // 限流排在解析請求內容之前：格式錯誤的請求同樣計入次數，不能拿來無限重送。
+  // 代價是被限流的錯誤紀錄不含場次（此時尚未讀取請求內容），僅能依帳號查詢。
   const rate = checkRateLimit(`checkin:${guard.user.id}`, {
     limit: 60,
     windowMs: 5 * 60 * 1000
   })
   if (!rate.allowed) {
     const response = error("點名請求過於頻繁，請稍候再試", 429, {
-      ...requestMeta,
+      ...accountMeta,
       code: "RATE_LIMITED",
       ipAddress: clientIp.ipAddress
     })
     response.headers.set("Retry-After", String(rate.retryAfterSeconds))
     return response
   }
+  const parsed = await parseJson(request, attendanceSchema, {
+    ...accountMeta,
+    ipAddress: clientIp.ipAddress
+  })
+  if ("response" in parsed) return parsed.response
+  // 共用的錯誤情境欄位：每個 error() 呼叫都會補上目前已知的資訊，
+  // 讓管理後台「錯誤紀錄」頁面能看出是哪個 Session／學生／裝置發生問題。
+  const requestMeta = { ...accountMeta, sessionId: parsed.data.sessionId }
   // Hoisted so the P2002 fallback in the catch block can re-read the winning
   // record when a concurrent duplicate submission loses the unique race.
   let student: {

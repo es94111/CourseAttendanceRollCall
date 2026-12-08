@@ -107,7 +107,17 @@ describe("sourceNetworkKey", () => {
     expect(sourceNetworkKey("2001:db8:abcd:12:1:2:3:4")).toBe(key)
     // 不同的 /64 仍是不同來源。
     expect(sourceNetworkKey("2001:db8:abcd:13::1")).not.toBe(key)
-    expect(sourceNetworkKey("::1")).toBe("0:0:0:0::/64")
+  })
+
+  it("does not merge prefixes whose addresses embed distinct IPv4 hosts", () => {
+    // NAT64（64:ff9b::/96）與 ::/64 底下的每個位址是不同主機，不能整段當成一個來源。
+    expect(sourceNetworkKey("64:ff9b::203.0.113.10")).toBe("64:ff9b:0:0:0:0:cb00:710a")
+    expect(sourceNetworkKey("64:ff9b::198.51.100.7")).not.toBe(
+      sourceNetworkKey("64:ff9b::203.0.113.10")
+    )
+    expect(sourceNetworkKey("::203.0.113.10")).not.toBe(sourceNetworkKey("::198.51.100.7"))
+    expect(sourceNetworkKey("::1")).toBe("0:0:0:0:0:0:0:1")
+    expect(sourceNetworkKey("::1")).not.toBe(sourceNetworkKey("::"))
   })
 
   it("treats IPv4-mapped IPv6 as the IPv4 address instead of one shared prefix", () => {

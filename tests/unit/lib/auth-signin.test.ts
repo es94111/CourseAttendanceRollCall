@@ -75,4 +75,19 @@ describe("signIn callback", () => {
     expect(prismaMock.user.update).not.toHaveBeenCalled()
     expect(prismaMock.account.deleteMany).not.toHaveBeenCalled()
   })
+
+  it("checks the email before the account-mismatch cleanup", async () => {
+    // Email 與帳號不一致時系統會刪除既有的帳號連結；未驗證的登入不可觸發這個動作，
+    // 驗證檢查必須排在它前面。
+    await expect(signIn({ email: "other@example.test", email_verified: false })).resolves.toBe(
+      "/login?error=email-unverified"
+    )
+    expect(prismaMock.account.deleteMany).not.toHaveBeenCalled()
+
+    // 已驗證但 Email 不一致時，才走原本的清除流程。
+    await expect(signIn({ email: "other@example.test", email_verified: true })).resolves.toBe(
+      "/login?error=account-mismatch"
+    )
+    expect(prismaMock.account.deleteMany).toHaveBeenCalledTimes(1)
+  })
 })

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const prismaMock = vi.hoisted(() => ({
   errorEvent: { create: vi.fn() }
@@ -13,6 +13,10 @@ import { recordErrorEvent, resetErrorEventThrottle } from "@/lib/error-events"
 beforeEach(() => {
   vi.clearAllMocks()
   resetErrorEventThrottle()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe("recordErrorEvent", () => {
@@ -177,6 +181,55 @@ describe("recordErrorEvent", () => {
 
     // AUTH_REQUIRED 用盡預算不影響其他代碼的紀錄。
     expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(121)
+  })
+
+  it("does not spend a source's allowance on events the shared budget rejects", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+    const blocked = (ipAddress: string) =>
+      recordErrorEvent({
+        code: "CONNECTION_BLOCKED",
+        httpStatus: 403,
+        message: "此連線來源已被系統封鎖，請聯絡課程管理員",
+        ipAddress
+      })
+
+    // 120 個不同來源用完這種錯誤的共用額度。
+    for (let i = 0; i < 120; i++) await blocked(`198.51.100.${i}`)
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
+
+    // 共用額度已滿時，另一個來源送出的 20 筆全被略過……
+    vi.setSystemTime(1_000)
+    for (let i = 0; i < 20; i++) await blocked("203.0.113.10")
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
+
+    // ……但不算在它自己的每來源額度裡：共用視窗一重置（此時若剛才有計數，
+    // 它自己的視窗要到 61 秒才過期），它的下一筆就留得下來。
+    vi.setSystemTime(60_500)
+    await blocked("203.0.113.10")
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(121)
+  })
+
+  it("falls back to the shared budget when the per-source table is full", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+    const blocked = (kind: number, ipAddress: string) =>
+      recordErrorEvent({
+        code: "CONNECTION_BLOCKED",
+        httpStatus: 403,
+        message: `封鎖原因 ${String.fromCharCode(65 + kind)}`,
+        ipAddress
+      })
+
+    // 5,000 個不同來源把每來源的 key 表塞滿；分散到 50 種訊息，避免先撞到共用上限。
+    for (let i = 0; i < 5_000; i++) {
+      await blocked(Math.floor(i / 100), `10.${Math.floor(i / 250)}.0.${i % 250}`)
+    }
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(5_000)
+
+    // 表滿之後的新來源不會被一律丟棄，仍可使用該種錯誤的共用額度。
+    await blocked(51, "203.0.113.10")
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(5_001)
   })
 
   it("bounds repeated events from one signed-in account", async () => {

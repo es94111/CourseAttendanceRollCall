@@ -91,6 +91,8 @@ function expandIpv6(ip: string): string[] | null {
  *
  * IPv6 用戶端通常掌握整個 /64，逐一更換位址就能讓「每個來源」的上限形同虛設，
  * 因此 IPv6 以 /64 前綴視為同一來源；IPv4（含 IPv4-mapped IPv6）維持單一位址。
+ * 低 32 位元內嵌 IPv4 的特殊前綴（::/64 與 NAT64 的 64:ff9b::/64）底下每個位址
+ * 代表不同的主機，不可整段併成一個來源，改用完整位址。
  * 無法辨識來源時一律歸到同一個 "unknown"。
  */
 export function sourceNetworkKey(ipAddress: string | null | undefined): string {
@@ -104,7 +106,9 @@ export function sourceNetworkKey(ipAddress: string | null | undefined): string {
     const low = Number.parseInt(groups[7], 16)
     return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
   }
-  return `${groups.slice(0, 4).join(":")}::/64`
+  const prefix = groups.slice(0, 4).join(":")
+  if (prefix === "0:0:0:0" || prefix === "64:ff9b:0:0") return groups.join(":")
+  return `${prefix}::/64`
 }
 
 export { formatIpLocation } from "@/lib/ip-format"

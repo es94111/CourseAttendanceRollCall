@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { POST } from "@/app/api/attendance/route"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
+import { resetErrorEventThrottle } from "@/lib/error-events"
 import { generateToken } from "@/lib/hmac"
 import { resetRateLimits } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -148,8 +149,9 @@ async function callPost(request: Request) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // 所有案例共用同一個登入帳號；逐案重置限流計數，避免案例互相影響。
+  // 所有案例共用同一個登入帳號；逐案重置限流計數與錯誤紀錄額度，避免案例互相影響。
   resetRateLimits()
+  resetErrorEventThrottle()
   prismaMock.$queryRaw.mockResolvedValue([makeSession()])
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
@@ -611,5 +613,38 @@ describe("POST /api/attendance — rate limit", () => {
 
     expect(statuses.slice(0, 60).every((status) => status === 404)).toBe(true)
     expect(statuses[60]).toBe(429)
+  })
+
+  it("counts requests with a malformed body toward the limit", async () => {
+    // 限流排在解析請求內容之前：格式錯誤的請求不能拿來無限重送。
+    const malformed = () =>
+      new Request("http://localhost:3000/api/attendance", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+          "sec-fetch-site": "same-origin"
+        },
+        body: JSON.stringify({ token: 1 })
+      })
+    const statuses: number[] = []
+    for (let i = 0; i < 61; i++) statuses.push((await callPost(malformed())).status)
+
+    expect(statuses.slice(0, 60).every((status) => status === 400)).toBe(true)
+    expect(statuses[60]).toBe(429)
+    expect(prismaMock.attendanceSession.findUnique).not.toHaveBeenCalled()
+
+    // 格式錯誤的請求歸屬到登入帳號，因此受該帳號自己的錯誤紀錄額度（每分鐘 30 筆）
+    // 約束，不會佔用所有流程共用的額度。
+    const validationEvents = prismaMock.errorEvent.create.mock.calls
+      .map((call) => (call as unknown as [{ data: Record<string, unknown> }])[0].data)
+      .filter((data) => data.code === "VALIDATION_ERROR")
+    expect(validationEvents).toHaveLength(30)
+    expect(validationEvents[0]).toMatchObject({
+      userId: "user-1",
+      userEmail: "ming@school.edu",
+      path: "/api/attendance",
+      method: "POST"
+    })
   })
 })
