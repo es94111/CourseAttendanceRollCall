@@ -2,7 +2,7 @@ import { assertAdminRemains, withPermissionTransaction } from "@/lib/admin-users
 import { ApiRouteError, error, handleRouteError, json, requirePermission } from "@/lib/api"
 import { safelyResyncStudentRagicSync } from "@/lib/ragic-sync"
 import {
-  canDeleteStudentInScope,
+  isStudentWithinCourseScope,
   loadStudentCourseFootprint,
   STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE
 } from "@/lib/student-scope"
@@ -28,7 +28,7 @@ export async function DELETE(request: Request, props: any) {
       // 影響自己無權存取課程的資料。
       if (guard.user.restrictedCourseIds) {
         const footprint = await loadStudentCourseFootprint(tx, student.id)
-        if (!canDeleteStudentInScope(guard.user.restrictedCourseIds, footprint)) {
+        if (!isStudentWithinCourseScope(guard.user.restrictedCourseIds, footprint)) {
           throw new ApiRouteError(STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE, 403, {
             code: "FORBIDDEN",
             userId: guard.user.id,

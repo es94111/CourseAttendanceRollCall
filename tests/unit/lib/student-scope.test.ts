@@ -1,92 +1,78 @@
 import { describe, expect, it, vi } from "vitest"
-import {
-  canDeleteStudentInScope,
-  canEditStudentInScope,
-  loadStudentCourseFootprint
-} from "@/lib/student-scope"
+import { isStudentWithinCourseScope, loadStudentCourseFootprint } from "@/lib/student-scope"
 
 // 受課程存取限制的工作人員對學生的異動範圍：學生是跨課程共用的資料，
 // 修改與刪除不可波及操作者無權存取的課程。
 
-describe("canEditStudentInScope", () => {
-  it("lets unrestricted staff edit any student", () => {
+describe("isStudentWithinCourseScope", () => {
+  it("lets unrestricted staff change any student", () => {
     expect(
-      canEditStudentInScope(null, {
+      isStudentWithinCourseScope(null, {
         enrolledCourseIds: ["course-9"],
         recordCourseIds: ["course-9"]
       })
     ).toBe(true)
   })
 
-  it("allows a student enrolled in at least one accessible course", () => {
+  it("allows a student whose enrollments and records are all inside the list", () => {
     expect(
-      canEditStudentInScope(["course-1"], {
-        enrolledCourseIds: ["course-1", "course-9"],
-        recordCourseIds: ["course-9"]
-      })
-    ).toBe(true)
-  })
-
-  it("rejects a student enrolled only in courses outside the list", () => {
-    expect(
-      canEditStudentInScope(["course-1"], { enrolledCourseIds: ["course-9"], recordCourseIds: [] })
-    ).toBe(false)
-  })
-
-  it("allows a freshly created student with no enrollment and no history", () => {
-    expect(
-      canEditStudentInScope(["course-1"], { enrolledCourseIds: [], recordCourseIds: [] })
-    ).toBe(true)
-  })
-
-  it("rejects an unenrolled student who still has history in another course", () => {
-    expect(
-      canEditStudentInScope(["course-1"], { enrolledCourseIds: [], recordCourseIds: ["course-9"] })
-    ).toBe(false)
-  })
-
-  it("rejects everything with history elsewhere when the user can access no course at all", () => {
-    expect(
-      canEditStudentInScope([], { enrolledCourseIds: ["course-1"], recordCourseIds: [] })
-    ).toBe(false)
-  })
-})
-
-describe("canDeleteStudentInScope", () => {
-  it("lets unrestricted staff delete any student", () => {
-    expect(
-      canDeleteStudentInScope(null, { enrolledCourseIds: ["course-9"], recordCourseIds: [] })
-    ).toBe(true)
-  })
-
-  it("allows deletion when every enrollment and record is inside the list", () => {
-    expect(
-      canDeleteStudentInScope(["course-1", "course-2"], {
+      isStudentWithinCourseScope(["course-1", "course-2"], {
         enrolledCourseIds: ["course-1"],
         recordCourseIds: ["course-1", "course-2"]
       })
     ).toBe(true)
   })
 
-  it("rejects deletion when the student is also enrolled in another course", () => {
-    // 編輯允許（共同授課的學生），但刪除會連同另一門課的紀錄一起刪掉，必須拒絕。
-    const footprint = { enrolledCourseIds: ["course-1", "course-9"], recordCourseIds: [] }
-    expect(canEditStudentInScope(["course-1"], footprint)).toBe(true)
-    expect(canDeleteStudentInScope(["course-1"], footprint)).toBe(false)
+  it("rejects a student enrolled only in courses outside the list", () => {
+    expect(
+      isStudentWithinCourseScope(["course-1"], {
+        enrolledCourseIds: ["course-9"],
+        recordCourseIds: []
+      })
+    ).toBe(false)
   })
 
-  it("rejects deletion when only attendance history remains in another course", () => {
+  it("rejects a student who is enrolled in an accessible course and another one", () => {
+    // 受限使用者可以把任何既有學生加入自己的課程；若「有一門課在清單內」就放行，
+    // 先加選再編輯即可改寫其他課程學生的身分資料。
     expect(
-      canDeleteStudentInScope(["course-1"], {
+      isStudentWithinCourseScope(["course-1"], {
+        enrolledCourseIds: ["course-1", "course-9"],
+        recordCourseIds: []
+      })
+    ).toBe(false)
+  })
+
+  it("rejects a student who only has history left in another course", () => {
+    expect(
+      isStudentWithinCourseScope(["course-1"], {
         enrolledCourseIds: ["course-1"],
         recordCourseIds: ["course-9"]
       })
+    ).toBe(false)
+    expect(
+      isStudentWithinCourseScope(["course-1"], {
+        enrolledCourseIds: [],
+        recordCourseIds: ["course-9"]
+      })
+    ).toBe(false)
+  })
+
+  it("allows a freshly created student with no enrollment and no history", () => {
+    expect(
+      isStudentWithinCourseScope(["course-1"], { enrolledCourseIds: [], recordCourseIds: [] })
+    ).toBe(true)
+  })
+
+  it("rejects any student with a footprint when the user can access no course at all", () => {
+    expect(
+      isStudentWithinCourseScope([], { enrolledCourseIds: ["course-1"], recordCourseIds: [] })
     ).toBe(false)
   })
 })
 
 describe("loadStudentCourseFootprint", () => {
-  it("collects enrolled courses and courses with attendance history", async () => {
+  it("collects enrolled courses and courses with attendance or leave history", async () => {
     const db = {
       courseEnrollment: {
         findMany: vi.fn(async () => [{ courseId: "course-1" }, { courseId: "course-2" }])
@@ -102,8 +88,14 @@ describe("loadStudentCourseFootprint", () => {
       where: { studentId: "student-1" },
       select: { courseId: true }
     })
+    // 請假紀錄與出席紀錄都掛在場次底下，刪除學生時會一併移除，兩者都要查。
     expect(db.attendanceSession.findMany).toHaveBeenCalledWith({
-      where: { records: { some: { studentId: "student-1" } } },
+      where: {
+        OR: [
+          { records: { some: { studentId: "student-1" } } },
+          { leaveRecords: { some: { studentId: "student-1" } } }
+        ]
+      },
       select: { courseId: true },
       distinct: ["courseId"]
     })

@@ -69,16 +69,102 @@ describe("recordErrorEvent", () => {
 
     // 未登入即可觸發的錯誤共用每分鐘預算：超過後不再寫入資料庫，避免被灌大資料表。
     for (let i = 0; i < 130; i++) {
-      await recordErrorEvent({ code: "AUTH_REQUIRED", httpStatus: 401, message: "請先登入" })
+      await recordErrorEvent({
+        code: "AUTH_REQUIRED",
+        httpStatus: 401,
+        message: "請先登入",
+        path: "/api/courses"
+      })
     }
 
     expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
-    // 略過只留一行告警，不會每筆都寫日誌。
+    // 略過只留一行告警，不會每筆都寫日誌；告警帶有被略過事件的情境。
     expect(loggerMock.warn).toHaveBeenCalledTimes(1)
     expect(loggerMock.warn).toHaveBeenCalledWith(
       "error_event_throttled",
-      expect.objectContaining({ code: "AUTH_REQUIRED" })
+      expect.objectContaining({
+        code: "AUTH_REQUIRED",
+        scope: "kind",
+        limit: 120,
+        message: "請先登入",
+        path: "/api/courses"
+      })
     )
+  })
+
+  it("keeps a flooded error kind from using up another kind with the same code", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    // 未登入即可觸發的 405 與登入後的資料驗證失敗共用同一個代碼，而且多數呼叫端
+    // 不會附上 userId；前者被灌爆時，後者仍要留得下紀錄。
+    for (let i = 0; i < 200; i++) {
+      await recordErrorEvent({
+        code: "VALIDATION_ERROR",
+        httpStatus: 405,
+        message: "Method Not Allowed"
+      })
+    }
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
+
+    await recordErrorEvent({ code: "VALIDATION_ERROR", httpStatus: 400, message: "資料格式錯誤" })
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(121)
+  })
+
+  it("treats numbers inside a message as the same error kind", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    for (let i = 0; i < 130; i++) {
+      await recordErrorEvent({
+        code: "VALIDATION_ERROR",
+        httpStatus: 413,
+        message: `JSON 資料不得超過 ${1000 + i} bytes`
+      })
+    }
+
+    // 訊息裡的數字不同不會各自拿到一份額度。
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
+  })
+
+  it("limits how much of the shared budget a single source can take", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+    const blocked = (ipAddress: string) =>
+      recordErrorEvent({
+        code: "CONNECTION_BLOCKED",
+        httpStatus: 403,
+        message: "此連線來源已被系統封鎖，請聯絡課程管理員",
+        ipAddress
+      })
+
+    for (let i = 0; i < 50; i++) await blocked("203.0.113.10")
+    // 單一來源每分鐘最多 20 筆。
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(20)
+    expect(loggerMock.warn).toHaveBeenCalledWith(
+      "error_event_throttled",
+      expect.objectContaining({ scope: "source", ipAddress: "203.0.113.10" })
+    )
+
+    // 其他來源被封鎖時仍留得下紀錄。
+    await blocked("198.51.100.7")
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(21)
+
+    // IPv6 在同一個 /64 內輪替位址仍算同一個來源。
+    for (let i = 0; i < 50; i++) await blocked(`2001:db8:1:2::${(i + 1).toString(16)}`)
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(41)
+  })
+
+  it("still bounds the kind when one flood rotates through many sources", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    for (let i = 0; i < 200; i++) {
+      await recordErrorEvent({
+        code: "CONNECTION_BLOCKED",
+        httpStatus: 403,
+        message: "此連線來源已被系統封鎖，請聯絡課程管理員",
+        ipAddress: `198.51.${Math.floor(i / 250)}.${i % 250}`
+      })
+    }
+
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
   })
 
   it("budgets each error code separately", async () => {
@@ -93,19 +179,51 @@ describe("recordErrorEvent", () => {
     expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(121)
   })
 
-  it("never drops events attributed to a signed-in account", async () => {
+  it("bounds repeated events from one signed-in account", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+    const rateLimited = (userId: string) =>
+      recordErrorEvent({
+        code: "RATE_LIMITED",
+        httpStatus: 429,
+        message: "點名嘗試過於頻繁，請稍後再試",
+        userId
+      })
+
+    // 被限流後繼續重送的帳號，每種錯誤每分鐘最多留 30 筆，不會每個請求都寫一列。
+    for (let i = 0; i < 130; i++) await rateLimited("user-1")
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(30)
+    expect(loggerMock.warn).toHaveBeenCalledTimes(1)
+    expect(loggerMock.warn).toHaveBeenCalledWith(
+      "error_event_throttled",
+      expect.objectContaining({ code: "RATE_LIMITED", scope: "account", userId: "user-1" })
+    )
+
+    // 其他帳號、同一帳號的其他錯誤代碼都不受影響。
+    await rateLimited("user-2")
+    await recordErrorEvent({
+      code: "TOKEN_INVALID",
+      httpStatus: 400,
+      message: "點名連結已失效",
+      userId: "user-1"
+    })
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(32)
+  })
+
+  it("keeps account events and anonymous events in separate budgets", async () => {
     prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
 
-    for (let i = 0; i < 130; i++) {
-      await recordErrorEvent({
-        code: "TOKEN_INVALID",
-        httpStatus: 400,
-        message: "點名連結已失效",
-        userId: "user-1"
-      })
+    for (let i = 0; i < 200; i++) {
+      await recordErrorEvent({ code: "FORBIDDEN", httpStatus: 403, message: "請求來源驗證失敗" })
     }
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
 
-    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(130)
-    expect(loggerMock.warn).not.toHaveBeenCalled()
+    // 未登入流量把 FORBIDDEN 灌滿後，登入帳號的 FORBIDDEN 仍會留下紀錄。
+    await recordErrorEvent({
+      code: "FORBIDDEN",
+      httpStatus: 403,
+      message: "權限不足",
+      userId: "user-1"
+    })
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(121)
   })
 })

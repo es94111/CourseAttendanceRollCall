@@ -4,8 +4,16 @@ import type { Prisma } from "@prisma/client"
 //
 // 學生是跨課程共用的全域資料（同一位學生可同時選修多門課），名冊本身對所有
 // 工作人員可見，才能把既有學生加入自己的課程。但「修改」與「刪除」會影響該
-// 學生在其他課程的身分綁定與出席紀錄，因此受限使用者只能異動落在自己可存取
-// 課程範圍內的學生；admin 與未受限使用者（restrictedCourseIds 為 null）不受影響。
+// 學生在其他課程的身分綁定與出席紀錄，因此受限使用者只能異動「所有選課與紀錄都
+// 落在自己可存取課程內」的學生；admin 與未受限使用者（restrictedCourseIds 為 null）
+// 不受影響。
+//
+// 編輯與刪除採用同一條規則。編輯不能放寬成「只要有一門課在自己清單內」：受限
+// 使用者可以把任何既有學生加入自己的課程，放寬後只要先加選再編輯，就能改寫其他
+// 課程學生的姓名、學號與 Google 綁定。跨課程的學生一律交由管理員異動。
+
+export const STUDENT_EDIT_OUT_OF_SCOPE_MESSAGE =
+  "此學生在你無權存取的課程仍有選課或出席紀錄，請由管理員修改"
 
 export const STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE =
   "此學生在你無權存取的課程仍有選課或出席紀錄，請由管理員處理"
@@ -28,8 +36,11 @@ export async function loadStudentCourseFootprint(
     where: { studentId },
     select: { courseId: true }
   })
+  // 請假紀錄與出席紀錄一樣掛在場次底下，刪除學生時也會一併移除，兩者都要算進來。
   const sessions = await db.attendanceSession.findMany({
-    where: { records: { some: { studentId } } },
+    where: {
+      OR: [{ records: { some: { studentId } } }, { leaveRecords: { some: { studentId } } }]
+    },
     select: { courseId: true },
     distinct: ["courseId"]
   })
@@ -40,27 +51,14 @@ export async function loadStudentCourseFootprint(
 }
 
 /**
- * 是否可編輯學生資料（姓名、學號、Google Email 綁定）。
- * - 學生選修了至少一門操作者可存取的課程：可編輯（共同授課的學生仍屬於自己的名單）。
- * - 學生沒有任何選課：僅在沒有清單外課程的出席紀錄時可編輯（例如剛建立、尚未加入課程）。
+ * 學生是否完全落在操作者可存取的課程範圍內，可由其編輯（姓名、學號、Google Email
+ * 綁定）、刪除或刪除個資。
+ *
+ * 只要學生在清單外的課程仍有選課或出席／請假紀錄就不在範圍內：這些異動會影響該
+ * 課程的點名身分與紀錄。尚未加入任何課程、也沒有任何紀錄的學生（例如剛建立）
+ * 視為在範圍內。
  */
-export function canEditStudentInScope(
-  restrictedCourseIds: string[] | null,
-  footprint: StudentCourseFootprint
-): boolean {
-  if (restrictedCourseIds === null) return true
-  const allowed = new Set(restrictedCourseIds)
-  if (footprint.enrolledCourseIds.length > 0) {
-    return footprint.enrolledCourseIds.some((courseId) => allowed.has(courseId))
-  }
-  return footprint.recordCourseIds.every((courseId) => allowed.has(courseId))
-}
-
-/**
- * 是否可刪除學生或其個資。刪除會連同該學生在所有課程的出席紀錄一併移除／去識別化，
- * 因此只要學生在清單外的課程仍有選課或紀錄，就不得由受限使用者刪除。
- */
-export function canDeleteStudentInScope(
+export function isStudentWithinCourseScope(
   restrictedCourseIds: string[] | null,
   footprint: StudentCourseFootprint
 ): boolean {

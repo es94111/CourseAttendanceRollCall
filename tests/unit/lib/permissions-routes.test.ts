@@ -351,12 +351,35 @@ describe("student mutations under course access restriction", () => {
     expect(mocks.audit).not.toHaveBeenCalled()
   })
 
-  it("allows editing a student enrolled in an accessible course", async () => {
+  it("allows editing a student whose courses are all accessible", async () => {
     signInAsRestrictedStaff()
     mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
     const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
     expect(response.status).toBe(200)
     expect(mocks.tx.student.update).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects editing after enrolling another course's student into an own course", async () => {
+    // 受限使用者可自行把任何既有學生加入自己的課程；加選後仍不得改寫該學生的
+    // 姓名、學號與 Google 綁定，否則範圍檢查等於沒有。
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([
+      { courseId: "course-9" },
+      { courseId: "course-1" }
+    ])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it("rejects editing a student who only has history left in another course", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    mocks.tx.attendanceSession.findMany.mockResolvedValue([{ courseId: "course-9" }])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
   })
 
   it("does not run the scope lookup for unrestricted staff", async () => {

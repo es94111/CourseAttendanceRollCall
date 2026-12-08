@@ -27,8 +27,21 @@ export type RateLimitResult = {
 
 export type RateLimitOptions = { limit: number; windowMs: number }
 
+/**
+ * 不消耗額度的查詢結果：
+ * - allowed：此刻呼叫 check 會通過
+ * - limited：此 key 在目前視窗內的額度已用完
+ * - full：key 表已滿，無法為新的 key 建立視窗
+ */
+export type RateLimitPeek = "allowed" | "limited" | "full"
+
 export interface RateLimiter {
   check(key: string, options: RateLimitOptions, now?: number): RateLimitResult
+  /**
+   * 查詢 check 是否會通過，但不計入額度。用於「兩層限流都通過才算數」的情境：
+   * 先 peek 內層、再 check 外層，外層拒絕時就不會白白耗掉內層的額度。
+   */
+  peek(key: string, options: RateLimitOptions, now?: number): RateLimitPeek
   /** 僅供測試重置狀態，正式流程不應呼叫。 */
   reset(): void
 }
@@ -50,6 +63,26 @@ export function createRateLimiter(maxTrackedKeys = MAX_TRACKED_KEYS): RateLimite
     }
   }
 
+  // 表滿時嘗試回收過期視窗（有節流），回傳是否還能容納新的 key。
+  function hasRoomForNewKey(now: number) {
+    if (windows.size < maxTrackedKeys) return true
+    if (now - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
+      lastCleanupAt = now
+      cleanupExpiredWindows(now)
+    }
+    return windows.size < maxTrackedKeys
+  }
+
+  function peek(key: string, options: RateLimitOptions, now = Date.now()): RateLimitPeek {
+    const existing = windows.get(key)
+    if (existing && existing.resetAt > now) {
+      return existing.count < options.limit ? "allowed" : "limited"
+    }
+    // 過期的舊 key 覆寫不增加總數；只有全新的 key 需要空位。
+    if (existing || hasRoomForNewKey(now)) return "allowed"
+    return "full"
+  }
+
   function check(key: string, options: RateLimitOptions, now = Date.now()): RateLimitResult {
     const existing = windows.get(key)
     if (existing && existing.resetAt > now) {
@@ -65,23 +98,17 @@ export function createRateLimiter(maxTrackedKeys = MAX_TRACKED_KEYS): RateLimite
     }
     // 需要為此 key 建立新視窗（新 key，或舊視窗已過期）。
     // 舊 key 覆寫不增加總數，不受上限影響；只有全新 key 受上限控管。
-    if (!existing && windows.size >= maxTrackedKeys) {
-      if (now - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
-        lastCleanupAt = now
-        cleanupExpiredWindows(now)
-      }
-      if (windows.size >= maxTrackedKeys) {
-        // Overflow 政策：fail-closed。達上限且清理無法回收時，新 key
-        // 直接視為被限流且不寫入 Map，確保追蹤數永遠不超過上限。
-        // 不採「淘汰最舊視窗」：攻擊者可用大量新 key 把正常使用者的
-        // 視窗逐出、重置其計數，反而瓦解限流本身。代價是極端洪峰下
-        // 新來源會被暫擋，但點名場景的正常不同來源數遠低於上限，
-        // 且已追蹤中的 key 完全不受影響。
-        return {
-          allowed: false,
-          remaining: 0,
-          retryAfterSeconds: Math.max(1, Math.ceil(options.windowMs / 1000))
-        }
+    if (!existing && !hasRoomForNewKey(now)) {
+      // Overflow 政策：fail-closed。達上限且清理無法回收時，新 key
+      // 直接視為被限流且不寫入 Map，確保追蹤數永遠不超過上限。
+      // 不採「淘汰最舊視窗」：攻擊者可用大量新 key 把正常使用者的
+      // 視窗逐出、重置其計數，反而瓦解限流本身。代價是極端洪峰下
+      // 新來源會被暫擋，但點名場景的正常不同來源數遠低於上限，
+      // 且已追蹤中的 key 完全不受影響。
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: Math.max(1, Math.ceil(options.windowMs / 1000))
       }
     }
     windows.set(key, { count: 1, resetAt: now + options.windowMs })
@@ -93,7 +120,7 @@ export function createRateLimiter(maxTrackedKeys = MAX_TRACKED_KEYS): RateLimite
     lastCleanupAt = Number.NEGATIVE_INFINITY
   }
 
-  return { check, reset }
+  return { check, peek, reset }
 }
 
 // 預設限流器：供點名端點使用（key 一律以登入帳號為準，見 attendance route）。

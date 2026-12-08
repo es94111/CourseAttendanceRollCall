@@ -1,9 +1,10 @@
 import { isIP } from "node:net"
 import { writeAuditLogBestEffort } from "@/lib/audit"
 import { lookupIpinfo, normalizeAsn } from "@/lib/ipinfo"
+import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { createRateLimiter } from "@/lib/rate-limit"
-import { getClientIpMetadata } from "@/lib/request-ip"
+import { getClientIpMetadata, sourceNetworkKey } from "@/lib/request-ip"
 
 export type ConnectionAccessAction = "allow" | "block"
 export type ConnectionAccessTargetType = "country" | "ip" | "asn"
@@ -213,24 +214,57 @@ export async function getConnectionIdentity(
 // 被封鎖的來源不需登入就能重複觸發封鎖，而稽核紀錄會保留兩年；若每次請求都寫一筆，
 // 被擋下的來源（或刻意重送的人）可以無限灌大稽核表。因此：
 // - 同一來源命中同一條規則，每分鐘只留一筆（足以證明「誰、何時、被哪條規則擋下」）。
+//   IPv6 以 /64 視為同一來源，在自己的網段內輪替位址不會變成新的來源。
 // - 另設全站每分鐘上限，來源 IP 無法信任（可被偽造成大量不同來源）時仍然有界。
-// 使用獨立的限流器，避免外部流量塞滿點名限流的 key 表。
+// 使用獨立的限流器，避免外部流量塞滿點名限流的 key 表；全站上限也另用一個，
+// 來源 key 表被塞滿時全站計數不受影響。
 const BLOCK_AUDIT_PER_SOURCE = { limit: 1, windowMs: 60_000 }
 const BLOCK_AUDIT_GLOBAL = { limit: 300, windowMs: 60_000 }
-const blockAuditLimiter = createRateLimiter(5_000)
+const blockAuditSourceLimiter = createRateLimiter(5_000)
+const blockAuditGlobalLimiter = createRateLimiter(1)
+const blockAuditNoticeLimiter = createRateLimiter(2)
 
 // 僅供測試重置狀態，正式流程不應呼叫。
 export function resetConnectionBlockAuditThrottle() {
-  blockAuditLimiter.reset()
+  blockAuditSourceLimiter.reset()
+  blockAuditGlobalLimiter.reset()
+  blockAuditNoticeLimiter.reset()
 }
 
 function shouldRecordBlockAudit(
   identity: ConnectionIdentity,
   result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
 ) {
-  const sourceKey = `source:${identity.ipAddress ?? "unknown"}:${result.rule?.id ?? "no-rule"}`
-  if (!blockAuditLimiter.check(sourceKey, BLOCK_AUDIT_PER_SOURCE).allowed) return false
-  return blockAuditLimiter.check("global", BLOCK_AUDIT_GLOBAL).allowed
+  const sourceKey = `${sourceNetworkKey(identity.ipAddress)}:${result.rule?.id ?? "no-rule"}`
+  // 先以 peek 查詢來源層：全站上限拒絕時，不會連帶耗掉這個來源本分鐘唯一的額度。
+  const sourceState = blockAuditSourceLimiter.peek(sourceKey, BLOCK_AUDIT_PER_SOURCE)
+  // 同一來源本分鐘已留過紀錄：預期中的去重，不需要告警。
+  if (sourceState === "limited") return false
+
+  const suppressedBy =
+    sourceState === "full"
+      ? "source_table_full"
+      : blockAuditGlobalLimiter.check("global", BLOCK_AUDIT_GLOBAL).allowed
+        ? null
+        : "global_limit"
+  if (suppressedBy) {
+    // 這裡略過的是「本來應該留下」的稽核紀錄，必須在檔案日誌留痕，管理員才知道
+    // 這段時間的封鎖稽核並不完整。每個原因每分鐘只記一行，附上第一筆被略過的來源。
+    if (blockAuditNoticeLimiter.check(suppressedBy, { limit: 1, windowMs: 60_000 }).allowed) {
+      logger.warn("connection_block_audit_throttled", {
+        suppressedBy,
+        globalLimit: BLOCK_AUDIT_GLOBAL.limit,
+        windowSeconds: BLOCK_AUDIT_GLOBAL.windowMs / 1000,
+        ipAddress: identity.ipAddress,
+        path: identity.path ?? null,
+        ruleId: result.rule?.id ?? null,
+        reason: result.reason
+      })
+    }
+    return false
+  }
+  blockAuditSourceLimiter.check(sourceKey, BLOCK_AUDIT_PER_SOURCE)
+  return true
 }
 
 export async function recordConnectionAccessBlock(

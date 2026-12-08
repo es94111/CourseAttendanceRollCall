@@ -11,10 +11,10 @@ import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import {
-  canDeleteStudentInScope,
-  canEditStudentInScope,
+  isStudentWithinCourseScope,
   loadStudentCourseFootprint,
-  STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE
+  STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE,
+  STUDENT_EDIT_OUT_OF_SCOPE_MESSAGE
 } from "@/lib/student-scope"
 import { studentSchema } from "@/lib/validation"
 
@@ -32,12 +32,13 @@ export async function PATCH(request: Request, props: any) {
     const student = await withAuditTransaction(async (tx, audit) => {
       const existing = await tx.student.findUnique({ where: { id: params.id } })
       if (!existing) throw new ApiRouteError("學生不存在", 404)
-      // 受課程限制的使用者只能編輯自己可存取課程內的學生：改 Email 會解除／改綁
-      // 學生的登入身分，不可讓無權存取該課程的人影響其他課程的點名。
+      // 受課程限制的使用者只能編輯完全落在自己課程範圍內的學生：姓名、學號與 Email
+      // 都是跨課程共用的身分資料，改 Email 還會解除／改綁學生的登入身分，不可讓無權
+      // 存取該課程的人影響其他課程的點名。
       if (guard.user.restrictedCourseIds) {
         const footprint = await loadStudentCourseFootprint(tx, existing.id)
-        if (!canEditStudentInScope(guard.user.restrictedCourseIds, footprint)) {
-          throw new ApiRouteError("僅可編輯自己可存取課程內的學生", 403, {
+        if (!isStudentWithinCourseScope(guard.user.restrictedCourseIds, footprint)) {
+          throw new ApiRouteError(STUDENT_EDIT_OUT_OF_SCOPE_MESSAGE, 403, {
             code: "FORBIDDEN",
             userId: guard.user.id,
             userEmail: guard.user.email ?? undefined,
@@ -131,7 +132,7 @@ export async function DELETE(request: Request, props: any) {
       // 刪掉自己無權存取課程的資料。
       if (guard.user.restrictedCourseIds) {
         const footprint = await loadStudentCourseFootprint(tx, student.id)
-        if (!canDeleteStudentInScope(guard.user.restrictedCourseIds, footprint)) {
+        if (!isStudentWithinCourseScope(guard.user.restrictedCourseIds, footprint)) {
           throw new ApiRouteError(STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE, 403, {
             code: "FORBIDDEN",
             userId: guard.user.id,

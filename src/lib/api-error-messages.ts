@@ -122,6 +122,10 @@ export const API_MESSAGES_EN: Record<string, string> = {
   僅可設定一般使用者的權限: "Permissions can only be configured for standard users",
   "學生綁定的帳號為工作人員帳號，僅管理員可刪除":
     "The account linked to this student is a staff account; only administrators can delete it",
+  "此學生在你無權存取的課程仍有選課或出席紀錄，請由管理員修改":
+    "This student still has enrollments or attendance records in courses you cannot access; ask an administrator to edit them",
+  "此學生在你無權存取的課程仍有選課或出席紀錄，請由管理員處理":
+    "This student still has enrollments or attendance records in courses you cannot access; ask an administrator to handle this",
   權限已更新: "Permissions updated",
   "課程 ID 過長": "Course ID is too long",
   課程數量過多: "Too many courses",

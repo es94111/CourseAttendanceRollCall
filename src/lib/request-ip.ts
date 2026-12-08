@@ -59,4 +59,52 @@ export function getClientIpMetadata(headers: Headers) {
   return { ipAddress: null, ipCountry: null }
 }
 
+function expandIpv6(ip: string): string[] | null {
+  let text = ip.toLowerCase()
+  const zone = text.indexOf("%")
+  if (zone >= 0) text = text.slice(0, zone)
+  // 內嵌 IPv4 的寫法（例如 ::ffff:203.0.113.10）先換成兩組十六進位。
+  const lastColon = text.lastIndexOf(":")
+  const tail = text.slice(lastColon + 1)
+  if (tail.includes(".")) {
+    const octets = tail.split(".").map(Number)
+    if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+      return null
+    }
+    const high = ((octets[0] << 8) | octets[1]).toString(16)
+    const low = ((octets[2] << 8) | octets[3]).toString(16)
+    text = `${text.slice(0, lastColon + 1)}${high}:${low}`
+  }
+  const halves = text.split("::")
+  if (halves.length > 2) return null
+  const left = halves[0] ? halves[0].split(":") : []
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : []
+  const missing = halves.length === 2 ? 8 - left.length - right.length : 0
+  if (missing < 0) return null
+  const groups = [...left, ...Array<string>(missing).fill("0"), ...right]
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return null
+  return groups.map((group) => group.replace(/^0+(?=.)/, ""))
+}
+
+/**
+ * 限流與去重用的「來源」鍵。
+ *
+ * IPv6 用戶端通常掌握整個 /64，逐一更換位址就能讓「每個來源」的上限形同虛設，
+ * 因此 IPv6 以 /64 前綴視為同一來源；IPv4（含 IPv4-mapped IPv6）維持單一位址。
+ * 無法辨識來源時一律歸到同一個 "unknown"。
+ */
+export function sourceNetworkKey(ipAddress: string | null | undefined): string {
+  if (!ipAddress) return "unknown"
+  if (isIP(ipAddress) !== 6) return ipAddress
+  const groups = expandIpv6(ipAddress)
+  if (!groups) return ipAddress.toLowerCase()
+  const mapped = groups.slice(0, 5).every((group) => group === "0") && groups[5] === "ffff"
+  if (mapped) {
+    const high = Number.parseInt(groups[6], 16)
+    const low = Number.parseInt(groups[7], 16)
+    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+  }
+  return `${groups.slice(0, 4).join(":")}::/64`
+}
+
 export { formatIpLocation } from "@/lib/ip-format"

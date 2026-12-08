@@ -7,6 +7,10 @@ import {
   localizeServerMessage,
   translateApiMessage
 } from "@/lib/api-error-messages"
+import {
+  STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE,
+  STUDENT_EDIT_OUT_OF_SCOPE_MESSAGE
+} from "@/lib/student-scope"
 
 const ROOT = path.resolve(__dirname, "../../..")
 const HAN = /\p{Script=Han}/u
@@ -56,6 +60,18 @@ describe("API message catalog coverage", () => {
   it("finds the server messages it is meant to guard", () => {
     expect(literalMessages.length).toBeGreaterThan(80)
     expect(templateMessages.length).toBeGreaterThan(4)
+  })
+
+  it("has an English translation for the out-of-scope student messages", () => {
+    // 這兩則訊息以常數經 ApiRouteError 丟出，不在下方字面值掃描的範圍內，另外把關：
+    // 少了翻譯時英文介面只會看到籠統的「權限不足」，使用者不知道要找管理員。
+    for (const message of [
+      STUDENT_EDIT_OUT_OF_SCOPE_MESSAGE,
+      STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE
+    ]) {
+      expect(API_MESSAGES_EN[message]).toBeTruthy()
+      expect(translateApiMessage(message)).toBe(API_MESSAGES_EN[message])
+    }
   })
 
   it("has an English translation for every literal server message", () => {

@@ -90,3 +90,33 @@ describe("checkRateLimit", () => {
     expect(checkRateLimit("user-a", options, 10_000).allowed).toBe(true)
   })
 })
+
+describe("RateLimiter.peek", () => {
+  const options = { limit: 2, windowMs: 10_000 }
+
+  it("reports whether a check would pass without spending the allowance", () => {
+    const limiter = createRateLimiter()
+    // 查詢再多次都不計入額度。
+    for (let i = 0; i < 5; i++) expect(limiter.peek("key", options, 0)).toBe("allowed")
+    expect(limiter.check("key", options, 0).allowed).toBe(true)
+    expect(limiter.peek("key", options, 0)).toBe("allowed")
+    expect(limiter.check("key", options, 0).allowed).toBe(true)
+    expect(limiter.peek("key", options, 0)).toBe("limited")
+    expect(limiter.check("key", options, 0).allowed).toBe(false)
+    // 視窗過期後恢復。
+    expect(limiter.peek("key", options, 10_000)).toBe("allowed")
+  })
+
+  it("distinguishes a full key table from a spent allowance", () => {
+    const limiter = createRateLimiter(2)
+    limiter.check("a", options, 0)
+    limiter.check("b", options, 0)
+    // 新的 key 沒有空位；已追蹤的 key 不受影響。
+    expect(limiter.peek("c", options, 1_000)).toBe("full")
+    expect(limiter.peek("a", options, 1_000)).toBe("allowed")
+    // peek 不會把被拒絕的 key 寫進表裡。
+    expect(limiter.check("c", options, 1_000).allowed).toBe(false)
+    // 舊視窗過期後可回收空位。
+    expect(limiter.peek("c", options, 40_000)).toBe("allowed")
+  })
+})
