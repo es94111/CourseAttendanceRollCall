@@ -3,15 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const prismaMock = vi.hoisted(() => ({
   errorEvent: { create: vi.fn() }
 }))
-const loggerMock = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }))
+const loggerMock = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 vi.mock("@/lib/logger", () => ({ logger: loggerMock }))
 
-import { recordErrorEvent } from "@/lib/error-events"
+import { recordErrorEvent, resetErrorEventThrottle } from "@/lib/error-events"
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetErrorEventThrottle()
 })
 
 describe("recordErrorEvent", () => {
@@ -61,5 +62,50 @@ describe("recordErrorEvent", () => {
       "error_event_log_failed",
       expect.objectContaining({ code: "INTERNAL_ERROR" })
     )
+  })
+
+  it("caps events that cannot be attributed to a signed-in account", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    // 未登入即可觸發的錯誤共用每分鐘預算：超過後不再寫入資料庫，避免被灌大資料表。
+    for (let i = 0; i < 130; i++) {
+      await recordErrorEvent({ code: "AUTH_REQUIRED", httpStatus: 401, message: "請先登入" })
+    }
+
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(120)
+    // 略過只留一行告警，不會每筆都寫日誌。
+    expect(loggerMock.warn).toHaveBeenCalledTimes(1)
+    expect(loggerMock.warn).toHaveBeenCalledWith(
+      "error_event_throttled",
+      expect.objectContaining({ code: "AUTH_REQUIRED" })
+    )
+  })
+
+  it("budgets each error code separately", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    for (let i = 0; i < 125; i++) {
+      await recordErrorEvent({ code: "AUTH_REQUIRED", httpStatus: 401, message: "請先登入" })
+    }
+    await recordErrorEvent({ code: "SESSION_NOT_FOUND", httpStatus: 404, message: "不存在" })
+
+    // AUTH_REQUIRED 用盡預算不影響其他代碼的紀錄。
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(121)
+  })
+
+  it("never drops events attributed to a signed-in account", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    for (let i = 0; i < 130; i++) {
+      await recordErrorEvent({
+        code: "TOKEN_INVALID",
+        httpStatus: 400,
+        message: "點名連結已失效",
+        userId: "user-1"
+      })
+    }
+
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledTimes(130)
+    expect(loggerMock.warn).not.toHaveBeenCalled()
   })
 })

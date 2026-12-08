@@ -2,6 +2,7 @@ import { isIP } from "node:net"
 import { writeAuditLogBestEffort } from "@/lib/audit"
 import { lookupIpinfo, normalizeAsn } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
+import { createRateLimiter } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 
 export type ConnectionAccessAction = "allow" | "block"
@@ -209,11 +210,35 @@ export async function getConnectionIdentity(
   }
 }
 
+// 被封鎖的來源不需登入就能重複觸發封鎖，而稽核紀錄會保留兩年；若每次請求都寫一筆，
+// 被擋下的來源（或刻意重送的人）可以無限灌大稽核表。因此：
+// - 同一來源命中同一條規則，每分鐘只留一筆（足以證明「誰、何時、被哪條規則擋下」）。
+// - 另設全站每分鐘上限，來源 IP 無法信任（可被偽造成大量不同來源）時仍然有界。
+// 使用獨立的限流器，避免外部流量塞滿點名限流的 key 表。
+const BLOCK_AUDIT_PER_SOURCE = { limit: 1, windowMs: 60_000 }
+const BLOCK_AUDIT_GLOBAL = { limit: 300, windowMs: 60_000 }
+const blockAuditLimiter = createRateLimiter(5_000)
+
+// 僅供測試重置狀態，正式流程不應呼叫。
+export function resetConnectionBlockAuditThrottle() {
+  blockAuditLimiter.reset()
+}
+
+function shouldRecordBlockAudit(
+  identity: ConnectionIdentity,
+  result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
+) {
+  const sourceKey = `source:${identity.ipAddress ?? "unknown"}:${result.rule?.id ?? "no-rule"}`
+  if (!blockAuditLimiter.check(sourceKey, BLOCK_AUDIT_PER_SOURCE).allowed) return false
+  return blockAuditLimiter.check("global", BLOCK_AUDIT_GLOBAL).allowed
+}
+
 export async function recordConnectionAccessBlock(
   identity: ConnectionIdentity,
   result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
 ) {
   if (result.allowed) return
+  if (!shouldRecordBlockAudit(identity, result)) return
   // 已封鎖的請求本身沒有異動可回滾，因此重試後仍失敗時留下告警，不讓封鎖流程中斷。
   await writeAuditLogBestEffort({
     eventType: "connection_access_block",
