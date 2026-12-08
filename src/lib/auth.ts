@@ -47,6 +47,19 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const userEmail = normalizeEmail(user.email)
       const profileEmail = normalizeEmail(typeof profile?.email === "string" ? profile.email : null)
       if (!userEmail) return false
+      // 帳號是以 Email 對應既有使用者（allowDangerousEmailAccountLinking），因此 Email 必須
+      // 是 Google 已驗證過的；未驗證的 Email 不可拿來繼承既有帳號的角色與學生綁定。
+      if (account?.provider === "google" && profile?.email_verified !== true) {
+        await recordErrorEvent({
+          code: "FORBIDDEN",
+          httpStatus: 403,
+          message: "Google 帳號的 Email 尚未通過驗證，無法登入",
+          path: "/login",
+          method: "POST",
+          userEmail
+        })
+        return false
+      }
       if (account?.provider === "google" && profileEmail && profileEmail !== userEmail) {
         await prisma.account.deleteMany({
           where: {

@@ -2,7 +2,7 @@
 
 以 Next.js（App Router）打造的全端課程點名系統。管理員可建立課程、匯入學生名單、開啟動態 QR Code 點名 Session；學生使用 Google 帳號掃描 QR Code 完成點名。系統自動統計出席率，並支援含 PII 警告的 CSV 匯出與雙軌稽核日誌。
 
-> **目前版本**：0.13.4（開發中）
+> **目前版本**：0.13.6（開發中）
 > **版本歷程**：[changelog.json](./changelog.json)
 > **功能規格**：[specs/001-course-attendance-rollcall/spec.md](./specs/001-course-attendance-rollcall/spec.md)
 > **實作計畫**：[specs/001-course-attendance-rollcall/plan.md](./specs/001-course-attendance-rollcall/plan.md)
@@ -72,6 +72,7 @@ npm run dev
 | `ADMIN_EMAILS` | ✅ | 首次登入即指派為管理員的 Email 白名單，逗號分隔 | `admin@school.edu,dept@school.edu` |
 | `TZ` | 建議 | 應用程式時區，固定為 `Asia/Taipei` | 預設由 Dockerfile 設好 |
 | `AUTH_TRUST_HOST` | 選填 | 反向代理後若需顯式信任 host，可設 `true`；本專案已在 `src/lib/auth.ts` 設 `trustHost: true`，通常不需另外設定 | `true` |
+| `TRUSTED_PROXY_MODE` | 正式環境必須確認 | 決定從哪個標頭取得用戶端 IP（影響連線限制規則、同 IP 代簽上限與稽核紀錄）。設錯會讓用戶端可自行偽造 IP，見下方「[來源 IP 與反向代理](#來源-ip-與反向代理)」 | `cloudflare`（預設）／`forwarded`／`none` |
 | `RAGIC_ENABLED` | 選填 | 啟用 PostgreSQL → Ragic 單向同步 | `false` |
 | `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
 | `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
@@ -259,6 +260,19 @@ TZ=Asia/Taipei
 ```
 
 > **反向代理（Nginx／Caddy／Cloudflare）**：本專案在 `src/lib/auth.ts` 已設 `trustHost: true`，反代後仍可正確解析 host。如另有特殊環境，可再加 `AUTH_TRUST_HOST=true`。
+
+##### 來源 IP 與反向代理
+
+用戶端 IP 一律取自轉發標頭，因此 `TRUSTED_PROXY_MODE` 必須與實際部署架構一致。設錯時，用戶端可以自行指定 IP，藉此繞過連線限制規則（IP／國家／ASN）與同 IP 代簽上限，並在稽核紀錄留下假 IP。
+
+| 模式 | 信任的標頭 | 適用情境 |
+|------|-----------|----------|
+| `cloudflare`（預設） | 只信任 `cf-connecting-ip`／`cf-ipcountry` | 所有流量都經過 Cloudflare，**且** origin 只接受 Cloudflare 的連線（防火牆限制來源為 Cloudflare IP，或使用 Cloudflare Tunnel） |
+| `forwarded` | `x-forwarded-for` 最右側欄位 | origin 前方只有一層你自己管理的反向代理（Nginx／Caddy 等），且該代理會覆寫或附加此標頭 |
+| `none` | 不信任任何標頭，IP 一律記為空 | origin 直接對外，或無法確認前方代理的行為 |
+
+- 若平台會提供可直接連線的公開網域（例如 Railway 的預設網域），而你又在前面另外掛了 Cloudflare，攻擊者仍可繞過 Cloudflare 直連 origin 並送出偽造的 `cf-connecting-ip`。這種情況請不要使用 `cloudflare` 模式，除非已確認 origin 無法被直連。
+- 有啟用任何連線限制規則時，無法辨識來源 IP 的請求會一律被拒絕（fail closed）。改用 `none` 前請先停用連線限制規則與同 IP 代簽上限，否則所有人都會被擋下。
 
 #### 4. 日誌持久化（選用）
 
