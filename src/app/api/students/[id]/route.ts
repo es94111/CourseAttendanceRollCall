@@ -10,6 +10,12 @@ import {
 import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { getClientIpMetadata } from "@/lib/request-ip"
+import {
+  canDeleteStudentInScope,
+  canEditStudentInScope,
+  loadStudentCourseFootprint,
+  STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE
+} from "@/lib/student-scope"
 import { studentSchema } from "@/lib/validation"
 
 export async function PATCH(request: Request, props: any) {
@@ -26,6 +32,19 @@ export async function PATCH(request: Request, props: any) {
     const student = await withAuditTransaction(async (tx, audit) => {
       const existing = await tx.student.findUnique({ where: { id: params.id } })
       if (!existing) throw new ApiRouteError("學生不存在", 404)
+      // 受課程限制的使用者只能編輯自己可存取課程內的學生：改 Email 會解除／改綁
+      // 學生的登入身分，不可讓無權存取該課程的人影響其他課程的點名。
+      if (guard.user.restrictedCourseIds) {
+        const footprint = await loadStudentCourseFootprint(tx, existing.id)
+        if (!canEditStudentInScope(guard.user.restrictedCourseIds, footprint)) {
+          throw new ApiRouteError("僅可編輯自己可存取課程內的學生", 403, {
+            code: "FORBIDDEN",
+            userId: guard.user.id,
+            userEmail: guard.user.email ?? undefined,
+            studentId: existing.id
+          })
+        }
+      }
       const userId = googleEmail && existing.googleEmail === googleEmail ? existing.userId : null
       // 解綁包含兩種情形：清空 Email，以及改成其他 Email 導致既有帳號連結被清除。
       const unbinding = Boolean(
@@ -107,6 +126,19 @@ export async function DELETE(request: Request, props: any) {
       if (!student) throw new ApiRouteError("學生不存在", 404)
       if (student.userId === guard.user.id) {
         throw new ApiRouteError("不可透過刪除學生刪除自己的管理員帳號", 400)
+      }
+      // 刪除會移除學生在所有課程的出席與請假紀錄；受課程限制的使用者不得藉此
+      // 刪掉自己無權存取課程的資料。
+      if (guard.user.restrictedCourseIds) {
+        const footprint = await loadStudentCourseFootprint(tx, student.id)
+        if (!canDeleteStudentInScope(guard.user.restrictedCourseIds, footprint)) {
+          throw new ApiRouteError(STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE, 403, {
+            code: "FORBIDDEN",
+            userId: guard.user.id,
+            userEmail: guard.user.email ?? undefined,
+            studentId: student.id
+          })
+        }
       }
       // 學生綁定的若是工作人員帳號（user／admin），刪除學生會連同刪除該帳號；
       // 帳號管理屬管理員專屬，非管理員即使有 student_delete 也不得藉此刪除工作人員帳號。
