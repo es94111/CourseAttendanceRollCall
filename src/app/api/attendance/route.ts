@@ -61,10 +61,13 @@ export async function POST(request: Request) {
   // 來源 IP 中繼資料整份請求只取一次：速率限制與後段的連線檢查／同 IP
   // 分享上限共用同一份結果，避免重複呼叫造成兩處看到不同 IP。
   const clientIp = getClientIpMetadata(request.headers)
-  // 點名端點速率限制：同一登入帳號＋來源 IP 在 5 分鐘內最多提交 60 次。
+  // 點名端點速率限制：同一登入帳號在 5 分鐘內最多提交 60 次。
   // 擋下重複猜測 QR Code token 與自動化重送；正常學生操作（含弱網路
   // 重試）遠低於此上限，不受影響。計數為程序內記憶體（見 rate-limit.ts）。
-  const rate = checkRateLimit(`checkin:${guard.user.id}:${clientIp.ipAddress ?? "unknown"}`, {
+  // key 刻意只用登入帳號、不含來源 IP：來源 IP 取自轉發標頭，origin 可被
+  // 直接連線時能由用戶端任意指定——若併入 key，單一帳號輪替假 IP 就能
+  // 繞過上限，並把限流表塞滿（達上限時 fail-closed）讓其他學生無法點名。
+  const rate = checkRateLimit(`checkin:${guard.user.id}`, {
     limit: 60,
     windowMs: 5 * 60 * 1000
   })

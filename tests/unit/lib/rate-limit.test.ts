@@ -1,5 +1,34 @@
 import { beforeEach, describe, expect, it } from "vitest"
-import { checkRateLimit, resetRateLimits } from "@/lib/rate-limit"
+import { checkRateLimit, createRateLimiter, resetRateLimits } from "@/lib/rate-limit"
+
+describe("createRateLimiter", () => {
+  beforeEach(() => {
+    resetRateLimits()
+  })
+
+  it("keeps each limiter's keys and capacity isolated", () => {
+    const options = { limit: 1, windowMs: 60_000 }
+    const flooded = createRateLimiter(3)
+    for (let i = 0; i < 3; i++) {
+      expect(flooded.check(`source-${i}`, options, 0).allowed).toBe(true)
+    }
+    // 這個限流器的 key 表已滿：新 key fail-closed。
+    expect(flooded.check("source-new", options, 1_000).allowed).toBe(false)
+
+    // 其他限流器（含點名用的預設限流器）不受影響：一張表被塞滿不會連帶擋下別的用途。
+    expect(checkRateLimit("student-1", options, 1_000).allowed).toBe(true)
+    expect(createRateLimiter(3).check("source-new", options, 1_000).allowed).toBe(true)
+  })
+
+  it("does not share counts for the same key across limiters", () => {
+    const options = { limit: 1, windowMs: 60_000 }
+    const first = createRateLimiter()
+    const second = createRateLimiter()
+    expect(first.check("same-key", options, 0).allowed).toBe(true)
+    expect(first.check("same-key", options, 1_000).allowed).toBe(false)
+    expect(second.check("same-key", options, 1_000).allowed).toBe(true)
+  })
+})
 
 describe("checkRateLimit", () => {
   beforeEach(() => {

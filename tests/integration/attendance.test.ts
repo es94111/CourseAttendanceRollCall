@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { POST } from "@/app/api/attendance/route"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
 import { generateToken } from "@/lib/hmac"
+import { resetRateLimits } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 
 // Route-level integration tests for the check-in critical path.
@@ -147,6 +148,8 @@ async function callPost(request: Request) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // 所有案例共用同一個登入帳號；逐案重置限流計數，避免案例互相影響。
+  resetRateLimits()
   prismaMock.$queryRaw.mockResolvedValue([makeSession()])
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
@@ -590,5 +593,23 @@ describe("POST /api/attendance — 學生帳號綁定與稽核 (student_email_bi
     expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1)
     // 交易失敗後不再繼續點名，資料庫端的實際回滾由真實 PostgreSQL 測試驗證。
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /api/attendance — rate limit", () => {
+  it("counts per signed-in account even when every request claims a different source IP", async () => {
+    // 來源 IP 取自轉發標頭，origin 可被直連時能由用戶端任意指定；限流不可因此被繞過。
+    prismaMock.attendanceSession.findUnique.mockResolvedValue(null)
+    const statuses: number[] = []
+    for (let i = 0; i < 61; i++) {
+      vi.mocked(getClientIpMetadata).mockReturnValueOnce({
+        ipAddress: `198.51.100.${i}`,
+        ipCountry: null
+      })
+      statuses.push((await callPost(makeRequest(generateToken(SESSION_ID)))).status)
+    }
+
+    expect(statuses.slice(0, 60).every((status) => status === 404)).toBe(true)
+    expect(statuses[60]).toBe(429)
   })
 })
