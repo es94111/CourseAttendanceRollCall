@@ -48,7 +48,11 @@ const spoolMock = vi.hoisted(() => ({
   enqueueSpooledEvent: vi.fn((_queue: string, _row: Record<string, unknown>) => true),
   newEventIdentity: () => ({ id: crypto.randomUUID(), occurredAt: new Date().toISOString() })
 }))
-vi.mock("@/lib/event-spool", () => spoolMock)
+// 只替換佇列與 id 產生；移除無法保存字元的處理沿用正式實作。
+vi.mock("@/lib/event-spool", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/event-spool")>()),
+  ...spoolMock
+}))
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(async () => ({
     user: { id: "user-1", email: "ming@school.edu", name: "王小明", role: "student" }

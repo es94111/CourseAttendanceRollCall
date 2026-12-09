@@ -1,6 +1,11 @@
 import { isIP } from "node:net"
 import { writeAuditLogBestEffort } from "@/lib/audit"
-import { enqueueSpooledEvent, newEventIdentity, type SpooledAuditLog } from "@/lib/event-spool"
+import {
+  enqueueSpooledEvent,
+  newEventIdentity,
+  type SpooledAuditLog,
+  sanitizeForDatabase
+} from "@/lib/event-spool"
 import { lookupIpinfo, normalizeAsn } from "@/lib/ipinfo"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
@@ -253,7 +258,8 @@ export async function recordConnectionAccessBlock(
       : null
   }
   // id 與發生時間在這裡決定：之後不論即時寫入或分批寫入，都是同一筆紀錄。
-  const row: SpooledAuditLog = {
+  // 來源資訊（User-Agent、路徑）由請求控制，先移除資料庫無法保存的字元。
+  const row: SpooledAuditLog = sanitizeForDatabase({
     ...newEventIdentity(),
     eventType: "connection_access_block",
     actorId: null,
@@ -262,7 +268,7 @@ export async function recordConnectionAccessBlock(
     reason: result.reason ?? null,
     ipAddress: null,
     userAgent: null
-  }
+  })
 
   if (!blockAuditDirectLimiter.check("global", BLOCK_AUDIT_DIRECT_BUDGET).allowed) {
     if (blockAuditNoticeLimiter.check("deferred", { limit: 1, windowMs: 60_000 }).allowed) {

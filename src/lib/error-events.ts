@@ -1,5 +1,10 @@
 import { errorCodeSeverity } from "@/lib/error-codes"
-import { enqueueSpooledEvent, newEventIdentity, type SpooledErrorEvent } from "@/lib/event-spool"
+import {
+  enqueueSpooledEvent,
+  newEventIdentity,
+  type SpooledErrorEvent,
+  sanitizeForDatabase
+} from "@/lib/event-spool"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { createRateLimiter, type RateLimitOptions } from "@/lib/rate-limit"
@@ -160,7 +165,8 @@ function toEventRow(input: RecordErrorEventInput): SpooledErrorEvent {
  * 原本要回應給使用者的錯誤訊息中斷或變成 500。
  */
 export async function recordErrorEvent(input: RecordErrorEventInput): Promise<void> {
-  const row = toEventRow(input)
+  // 先移除資料庫無法保存的字元（內容可能來自請求），即時與分批寫入都用同一份。
+  const row = sanitizeForDatabase(toEventRow(input))
   // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把事件當作已保存。
   if (isOverBudget(input) && enqueueSpooledEvent("error-event", row)) return
   // 即時寫入的建立時間就是發生時間，不需要另外帶 occurredAt。

@@ -1,9 +1,11 @@
-import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const prismaMock = vi.hoisted(() => ({
+  // 資料庫連線檢查：預設可用；個別測試改成失敗來模擬資料庫中斷。
+  $queryRaw: vi.fn(async (..._args: unknown[]) => [{ ok: 1 }]),
   errorEvent: { createMany: vi.fn(async (_args: { data: unknown[] }) => ({ count: 0 })) },
   auditLog: {
     createManyAndReturn: vi.fn(async (args: { data: unknown[] }) => args.data)
@@ -25,7 +27,8 @@ import {
   newEventIdentity,
   resetEventSpoolForTests,
   type SpooledAuditLog,
-  type SpooledErrorEvent
+  type SpooledErrorEvent,
+  sanitizeForDatabase
 } from "@/lib/event-spool"
 
 // 暫存佇列使用真實的檔案系統（系統暫存目錄），只把資料庫換成 mock：確認事件在寫入
@@ -158,6 +161,7 @@ describe("event spool", () => {
     const rows = [errorEvent(1), errorEvent(2)]
     for (const row of rows) enqueueSpooledEvent("error-event", row)
     prismaMock.errorEvent.createMany.mockRejectedValueOnce(new Error("db down"))
+    prismaMock.$queryRaw.mockRejectedValueOnce(new Error("db down"))
 
     await flushEventSpool()
     expect(pendingFiles()).toHaveLength(1)
@@ -178,6 +182,107 @@ describe("event spool", () => {
     const retried = prismaMock.errorEvent.createMany.mock.calls[1][0].data as Array<{ id: string }>
     expect(retried.map((row) => row.id)).toEqual(rows.map((row) => row.id))
     expect(pendingFiles()).toHaveLength(0)
+  })
+
+  it("sets aside rows the database rejects so the rest of the queue keeps draining", async () => {
+    const good = [errorEvent(1), errorEvent(3)]
+    const bad = errorEvent(2)
+    enqueueSpooledEvent("error-event", good[0])
+    enqueueSpooledEvent("error-event", bad)
+    enqueueSpooledEvent("error-event", good[1])
+    const later = errorEvent(4)
+    enqueueSpooledEvent("block-audit", blockAudit(9))
+    enqueueSpooledEvent("error-event", later)
+    // 資料庫正常，但整批因為其中一筆而被拒；逐筆重寫時只有那一筆失敗。
+    const stored: string[] = []
+    prismaMock.errorEvent.createMany.mockImplementation(async (args: { data: unknown[] }) => {
+      const ids = (args.data as Array<{ id: string }>).map((row) => row.id)
+      if (ids.includes(bad.id)) throw new Error("invalid input value")
+      stored.push(...ids)
+      return { count: ids.length }
+    })
+
+    await flushEventSpool()
+
+    expect(stored.sort()).toEqual([good[0].id, good[1].id, later.id].sort())
+    // 原檔已處理完；拒收的那筆連同原因另存，不會再被當成待寫入的檔案。
+    const files = pendingFiles()
+    expect(files.filter((name) => name.endsWith(".ready.jsonl"))).toEqual([])
+    const rejectedFiles = files.filter((name) => name.endsWith(".rejected.jsonl"))
+    expect(rejectedFiles).toHaveLength(1)
+    const saved = readFileSync(join(directory, rejectedFiles[0]), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+    expect(saved).toEqual([
+      { row: expect.objectContaining({ id: bad.id }), error: "invalid input value" }
+    ])
+    expect(loggerMock.logger.error).toHaveBeenCalledWith(
+      "event_spool_rows_rejected",
+      expect.objectContaining({ queue: "error-event", rows: 1 })
+    )
+
+    // 之後的事件照常寫入，拒收檔不會被重試。
+    stored.length = 0
+    const next = errorEvent(5)
+    enqueueSpooledEvent("error-event", next)
+    await flushEventSpool()
+    expect(stored).toEqual([next.id])
+    prismaMock.errorEvent.createMany.mockReset()
+  })
+
+  it("keeps the file untouched when the database goes away while isolating a bad row", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-09T00:00:00Z"))
+    const rows = [errorEvent(1), errorEvent(2)]
+    for (const row of rows) enqueueSpooledEvent("error-event", row)
+    prismaMock.errorEvent.createMany.mockRejectedValue(new Error("connection lost"))
+    // 整批失敗時資料庫還在，逐筆寫入時資料庫斷線。
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([{ ok: 1 }])
+      .mockRejectedValueOnce(new Error("connection lost"))
+
+    await flushEventSpool()
+
+    const files = pendingFiles()
+    expect(files.filter((name) => name.endsWith(".ready.jsonl"))).toHaveLength(1)
+    expect(files.filter((name) => name.endsWith(".rejected.jsonl"))).toEqual([])
+    expect(loggerMock.logger.error).toHaveBeenCalledWith(
+      "event_spool_flush_failed",
+      expect.objectContaining({ error: "connection lost" })
+    )
+    prismaMock.errorEvent.createMany.mockReset()
+  })
+
+  it("replaces characters PostgreSQL cannot store instead of failing the whole batch", async () => {
+    const nul = String.fromCharCode(0)
+    const loneSurrogate = String.fromCharCode(0xd800)
+    const replacement = String.fromCharCode(0xfffd)
+    const emoji = String.fromCodePoint(0x1f600)
+    const row = {
+      ...errorEvent(1),
+      sessionId: "abc" + nul + "def",
+      message: "bad" + loneSurrogate + "text " + emoji,
+      context: { ["key" + nul]: ["x" + nul], when: "kept" }
+    }
+    enqueueSpooledEvent("error-event", row)
+
+    await flushEventSpool()
+
+    const data = prismaMock.errorEvent.createMany.mock.calls[0][0].data as Array<
+      Record<string, unknown>
+    >
+    expect(data[0]).toMatchObject({
+      sessionId: "abc" + replacement + "def",
+      // 成對的 surrogate（表情符號）保持原樣。
+      message: "bad" + replacement + "text " + emoji,
+      context: { ["key" + replacement]: ["x" + replacement], when: "kept" }
+    })
+    expect(sanitizeForDatabase({ at: new Date(0), n: 1, ok: null })).toEqual({
+      at: new Date(0),
+      n: 1,
+      ok: null
+    })
   })
 
   it("writes connection-block audits through the audit table and the audit file copy", async () => {

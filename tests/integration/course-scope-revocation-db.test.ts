@@ -654,5 +654,46 @@ describe.skipIf(!databaseUrl)("PostgreSQL course scope re-check and roster queri
       expect(readdirSync(directory)).toEqual([])
       rmSync(directory, { recursive: true, force: true })
     })
+
+    it("stores events with characters PostgreSQL rejects and sets aside rows it cannot store", async () => {
+      const nul = String.fromCharCode(0)
+      const withNul = {
+        ...errorEvent("NUL"),
+        sessionId: `session${nul}id`,
+        message: `bad${nul}message`,
+        context: { [`key${nul}`]: `value${nul}` }
+      }
+      // 資料庫拒收的值（不存在的嚴重程度）：只有這一筆被另存，其他照常寫入。
+      const invalid = {
+        ...errorEvent("invalid"),
+        severity: "bogus"
+      } as unknown as SpooledErrorEvent
+      const valid = errorEvent("valid")
+      for (const row of [withNul, invalid, valid]) enqueueSpooledEvent("error-event", row)
+      const laterAudit = blockAudit("198.51.100.3")
+      enqueueSpooledEvent("block-audit", laterAudit)
+
+      await flushEventSpool()
+
+      const replacement = String.fromCharCode(0xfffd)
+      const stored = await state.client.errorEvent.findUnique({ where: { id: withNul.id } })
+      expect(stored).toMatchObject({
+        sessionId: `session${replacement}id`,
+        message: `bad${replacement}message`,
+        context: { [`key${replacement}`]: `value${replacement}` }
+      })
+      expect(await state.client.errorEvent.count({ where: { id: valid.id } })).toBe(1)
+      expect(await state.client.errorEvent.count({ where: { id: invalid.id } })).toBe(0)
+      expect(await state.client.auditLog.count({ where: { id: laterAudit.id } })).toBe(1)
+
+      const files = readdirSync(directory)
+      expect(files.filter((name) => name.endsWith(".ready.jsonl"))).toEqual([])
+      const rejected = files.filter((name) => name.endsWith(".rejected.jsonl"))
+      expect(rejected).toHaveLength(1)
+      const saved = readFileSync(join(directory, rejected[0]), "utf8")
+      expect(saved).toContain(invalid.id)
+      expect(saved).not.toContain(valid.id)
+      rmSync(directory, { recursive: true, force: true })
+    })
   })
 })

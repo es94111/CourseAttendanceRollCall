@@ -22,6 +22,11 @@ import { prisma } from "@/lib/prisma"
 //   分批寫入的事件另外把實際發生時間記在 occurredAt（錯誤事件放在 context、封鎖稽核
 //   放在 target），管理員看得到事件真正發生的時間。
 // - 暫存檔寫入成功後才刪除；資料庫暫時無法寫入時檔案保留，之後自動重試。
+// - 資料庫正常、整批卻被拒絕時，代表其中有資料本身無法保存。這時改為逐筆寫入，
+//   無法保存的那幾筆連同錯誤原因另存為 .rejected.jsonl 並記錄到應用程式日誌，其餘
+//   照常寫入，不會因為一筆壞資料讓整個佇列永遠卡住。
+// - 寫入前先移除 PostgreSQL 無法保存的字元（NUL 與落單的 surrogate），這類輸入可由
+//   請求內容控制，不應該讓事件無法保存。
 // - 程序重啟後會接手上一個程序留下的檔案。前提是暫存目錄位於會保留的磁碟
 //   （預設為 logs/spool，請與 logs 一樣掛載 Volume）；容器檔案系統若每次部署都重建，
 //   尚未寫入資料庫的事件會隨容器消失。
@@ -88,6 +93,8 @@ const NOTICE_INTERVAL_MS = 60_000
 
 const OPEN_SUFFIX = ".open.jsonl"
 const READY_SUFFIX = ".ready.jsonl"
+/** 資料庫拒收的個別事件；不會再自動重試，保留給管理員檢查。 */
+const REJECTED_SUFFIX = ".rejected.jsonl"
 
 interface OpenFile {
   fd: number
@@ -135,6 +142,35 @@ export function eventSpoolDirectory() {
 /** 產生事件的 id 與發生時間；即時寫入與暫存寫入共用，重試時才不會變成另一筆紀錄。 */
 export function newEventIdentity() {
   return { id: randomUUID(), occurredAt: new Date().toISOString() }
+}
+
+// PostgreSQL 的 text 與 jsonb 都無法保存 NUL（U+0000）；jsonb 也拒收落單的 surrogate。
+// 兩者都換成 U+FFFD，讓管理員看得出原本有無法顯示的字元。
+const NUL = String.fromCharCode(0)
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
+function stripUnstorable(value: unknown): unknown {
+  if (typeof value === "string") {
+    return value.replaceAll(NUL, "�").replace(LONE_SURROGATE, "�")
+  }
+  if (Array.isArray(value)) return value.map(stripUnstorable)
+  if (value !== null && typeof value === "object") {
+    const prototype = Object.getPrototypeOf(value)
+    // 只處理一般物件；Date 等其他物件保持原樣，交給 JSON 序列化。
+    if (prototype !== Object.prototype && prototype !== null) return value
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        stripUnstorable(key) as string,
+        stripUnstorable(entry)
+      ])
+    )
+  }
+  return value
+}
+
+/** 移除資料庫無法保存的字元。即時寫入與暫存寫入都要經過，同一筆事件內容才會一致。 */
+export function sanitizeForDatabase<T>(value: T): T {
+  return stripUnstorable(value) as T
 }
 
 function errorMessage(cause: unknown) {
@@ -307,7 +343,7 @@ function plainObject(value: unknown): Record<string, unknown> {
 
 // createdAt 不由這裡指定（資料庫會以寫入當下的時間為準）；實際發生時間併入 JSON 欄位。
 function toErrorEventData(row: SpooledErrorEvent): Prisma.ErrorEventCreateManyInput {
-  const { occurredAt, context, ...columns } = row
+  const { occurredAt, context, ...columns } = sanitizeForDatabase(row)
   return {
     ...columns,
     context: { ...plainObject(context), occurredAt } as Prisma.InputJsonValue
@@ -315,7 +351,7 @@ function toErrorEventData(row: SpooledErrorEvent): Prisma.ErrorEventCreateManyIn
 }
 
 function toAuditLogData(row: SpooledAuditLog): Prisma.AuditLogCreateManyInput {
-  const { occurredAt, target, ...columns } = row
+  const { occurredAt, target, ...columns } = sanitizeForDatabase(row)
   return {
     ...columns,
     target: { ...plainObject(target), occurredAt } as Prisma.InputJsonValue
@@ -345,6 +381,55 @@ async function writeBatch(file: PendingFile, rows: unknown[]) {
   }
 }
 
+async function databaseAvailable() {
+  try {
+    await prisma.$queryRaw`SELECT 1`
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 把資料庫拒收的事件連同原因另存，並記錄到應用程式日誌。寫檔失敗時拋出，原檔保留。 */
+function quarantineRows(file: PendingFile, rejected: Array<{ row: unknown; error: string }>) {
+  const current = state()
+  current.sequence += 1
+  const name = `${file.queue}.${Date.now()}-${current.instanceId}-${String(current.sequence).padStart(6, "0")}${REJECTED_SUFFIX}`
+  const filePath = path.join(path.dirname(file.filePath), name)
+  fs.writeFileSync(filePath, rejected.map((entry) => `${JSON.stringify(entry)}\n`).join(""))
+  logger.error("event_spool_rows_rejected", {
+    queue: file.queue,
+    rows: rejected.length,
+    file: filePath,
+    firstError: rejected[0]?.error
+  })
+}
+
+/**
+ * 寫入一個暫存檔。資料庫無法使用時拋出（檔案保留、退避重試）；資料庫正常但整批被拒
+ * 時逐筆寫入，把無法保存的事件另存後照常完成，讓後面的事件可以繼續寫入。
+ */
+async function writeFile(file: PendingFile) {
+  const rows = readRows(file)
+  try {
+    await writeBatch(file, rows)
+    return
+  } catch (cause) {
+    if (!(await databaseAvailable())) throw cause
+  }
+  const rejected: Array<{ row: unknown; error: string }> = []
+  for (const row of rows) {
+    try {
+      // 已寫入的列在重試時由 skipDuplicates 略過，中途中斷也不會重複。
+      await writeBatch(file, [row])
+    } catch (cause) {
+      if (!(await databaseAvailable())) throw cause
+      rejected.push({ row, error: errorMessage(cause) })
+    }
+  }
+  if (rejected.length > 0) quarantineRows(file, rejected)
+}
+
 async function flushOnce() {
   const current = state()
   // 先封存自己手上的檔案：這一步只動本機檔案，資料庫無法寫入時也照常進行。
@@ -364,7 +449,7 @@ async function flushOnce() {
   let written = 0
   for (const file of pending.slice(0, MAX_BATCHES_PER_TICK)) {
     try {
-      await writeBatch(file, readRows(file))
+      await writeFile(file)
       fs.rmSync(file.filePath, { force: true })
       written += 1
     } catch (cause) {

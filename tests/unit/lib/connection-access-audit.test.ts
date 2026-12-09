@@ -19,7 +19,11 @@ const spoolMock = vi.hoisted(() => {
 vi.mock("@/lib/audit", () => auditMock)
 vi.mock("@/lib/logger", () => ({ logger: loggerMock }))
 vi.mock("@/lib/prisma", () => ({ prisma: {} }))
-vi.mock("@/lib/event-spool", () => spoolMock)
+// 只替換佇列與 id 產生；移除無法保存字元的處理沿用正式實作。
+vi.mock("@/lib/event-spool", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/event-spool")>()),
+  ...spoolMock
+}))
 
 import {
   type ConnectionIdentity,
