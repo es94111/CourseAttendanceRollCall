@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { PrismaClient } from "@prisma/client"
 import { Client } from "pg"
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 以真實 PostgreSQL 驗證三件事：
 // 1. 路由守衛通過之後、交易開始之前，管理員收回操作者的課程存取或權限鍵，
@@ -564,9 +564,10 @@ describe.skipIf(!databaseUrl)("PostgreSQL course scope re-check and roster queri
       resetEventSpoolForTests()
     })
 
-    afterAll(() => {
+    afterEach(() => {
       resetEventSpoolForTests()
       process.env.EVENT_SPOOL_DIR = previousDirectory
+      rmSync(directory, { recursive: true, force: true })
     })
 
     function errorEvent(message: string): SpooledErrorEvent {
@@ -652,7 +653,47 @@ describe.skipIf(!databaseUrl)("PostgreSQL course scope re-check and roster queri
       expect(await state.client.errorEvent.count({ where: { id: { in: eventIds } } })).toBe(250)
       expect(await state.client.auditLog.count({ where: { id: { in: auditIds } } })).toBe(2)
       expect(readdirSync(directory)).toEqual([])
-      rmSync(directory, { recursive: true, force: true })
+    })
+
+    it("retries queued records after a readable PostgreSQL server becomes writable", async () => {
+      const event = errorEvent("while PostgreSQL was read-only")
+      const audit = blockAudit("198.51.100.4")
+      enqueueSpooledEvent("error-event", event)
+      enqueueSpooledEvent("block-audit", audit)
+
+      const writableClient = state.client
+      const readOnlyClient = new PrismaClient({
+        adapter: new PrismaPg(
+          {
+            connectionString: databaseUrl,
+            options: `-c search_path=${schema} -c default_transaction_read_only=on`
+          },
+          { schema }
+        )
+      })
+      state.client = readOnlyClient
+      try {
+        expect(await readOnlyClient.$queryRaw`SELECT 1 AS ok`).toEqual([{ ok: 1 }])
+        await flushEventSpool()
+
+        expect(readdirSync(directory).sort()).toEqual([
+          expect.stringMatching(/^block-audit\..+\.ready\.jsonl$/),
+          expect.stringMatching(/^error-event\..+\.ready\.jsonl$/)
+        ])
+        expect(await readOnlyClient.auditLog.count({ where: { id: audit.id } })).toBe(0)
+        expect(await readOnlyClient.errorEvent.count({ where: { id: event.id } })).toBe(0)
+      } finally {
+        state.client = writableClient
+        await readOnlyClient.$disconnect()
+      }
+
+      // 模擬重啟，從磁碟接手剛才留下的待寫入檔案。
+      resetEventSpoolForTests()
+      await flushEventSpool()
+
+      expect(await writableClient.errorEvent.count({ where: { id: event.id } })).toBe(1)
+      expect(await writableClient.auditLog.count({ where: { id: audit.id } })).toBe(1)
+      expect(readdirSync(directory)).toEqual([])
     })
 
     it("stores events with characters PostgreSQL rejects and sets aside rows it cannot store", async () => {
@@ -663,13 +704,15 @@ describe.skipIf(!databaseUrl)("PostgreSQL course scope re-check and roster queri
         message: `bad${nul}message`,
         context: { [`key${nul}`]: `value${nul}` }
       }
-      // 資料庫拒收的值（不存在的嚴重程度）：只有這一筆被另存，其他照常寫入。
+      // 無效的嚴重程度與不完整的資料列應另存，其他照常寫入。
       const invalid = {
         ...errorEvent("invalid"),
         severity: "bogus"
       } as unknown as SpooledErrorEvent
       const valid = errorEvent("valid")
-      for (const row of [withNul, invalid, valid]) enqueueSpooledEvent("error-event", row)
+      for (const row of [withNul, invalid, null, valid]) {
+        enqueueSpooledEvent("error-event", row as SpooledErrorEvent)
+      }
       const laterAudit = blockAudit("198.51.100.3")
       enqueueSpooledEvent("block-audit", laterAudit)
 
@@ -691,9 +734,13 @@ describe.skipIf(!databaseUrl)("PostgreSQL course scope re-check and roster queri
       const rejected = files.filter((name) => name.endsWith(".rejected.jsonl"))
       expect(rejected).toHaveLength(1)
       const saved = readFileSync(join(directory, rejected[0]), "utf8")
-      expect(saved).toContain(invalid.id)
-      expect(saved).not.toContain(valid.id)
-      rmSync(directory, { recursive: true, force: true })
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+      expect(saved).toEqual([
+        { row: invalid, error: expect.any(String) },
+        { row: null, error: expect.any(String) }
+      ])
     })
   })
 })

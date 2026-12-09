@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import type { Prisma } from "@prisma/client"
+import { Prisma } from "@prisma/client"
 import { auditLogger, logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 
@@ -22,9 +22,9 @@ import { prisma } from "@/lib/prisma"
 //   分批寫入的事件另外把實際發生時間記在 occurredAt（錯誤事件放在 context、封鎖稽核
 //   放在 target），管理員看得到事件真正發生的時間。
 // - 暫存檔寫入成功後才刪除；資料庫暫時無法寫入時檔案保留，之後自動重試。
-// - 資料庫正常、整批卻被拒絕時，代表其中有資料本身無法保存。這時改為逐筆寫入，
-//   無法保存的那幾筆連同錯誤原因另存為 .rejected.jsonl 並記錄到應用程式日誌，其餘
-//   照常寫入，不會因為一筆壞資料讓整個佇列永遠卡住。
+// - 整批因資料格式或欄位驗證失敗時改為逐筆寫入。確認無法保存的紀錄另存為
+//   .rejected.jsonl 並記錄到應用程式日誌，其餘照常寫入。寫入服務異常或原因未明時，
+//   整批保留並退避重試。
 // - 寫入前先移除 PostgreSQL 無法保存的字元（NUL 與落單的 surrogate），這類輸入可由
 //   請求內容控制，不應該讓事件無法保存。
 // - 程序重啟後會接手上一個程序留下的檔案。前提是暫存目錄位於會保留的磁碟
@@ -342,16 +342,16 @@ function plainObject(value: unknown): Record<string, unknown> {
 }
 
 // createdAt 不由這裡指定（資料庫會以寫入當下的時間為準）；實際發生時間併入 JSON 欄位。
-function toErrorEventData(row: SpooledErrorEvent): Prisma.ErrorEventCreateManyInput {
-  const { occurredAt, context, ...columns } = sanitizeForDatabase(row)
+function toErrorEventData(row: unknown): Prisma.ErrorEventCreateManyInput {
+  const { occurredAt, context, ...columns } = plainObject(sanitizeForDatabase(row))
   return {
     ...columns,
     context: { ...plainObject(context), occurredAt } as Prisma.InputJsonValue
   } as Prisma.ErrorEventCreateManyInput
 }
 
-function toAuditLogData(row: SpooledAuditLog): Prisma.AuditLogCreateManyInput {
-  const { occurredAt, target, ...columns } = sanitizeForDatabase(row)
+function toAuditLogData(row: unknown): Prisma.AuditLogCreateManyInput {
+  const { occurredAt, target, ...columns } = plainObject(sanitizeForDatabase(row))
   return {
     ...columns,
     target: { ...plainObject(target), occurredAt } as Prisma.InputJsonValue
@@ -362,13 +362,13 @@ async function writeBatch(file: PendingFile, rows: unknown[]) {
   if (rows.length === 0) return
   if (file.queue === "error-event") {
     await prisma.errorEvent.createMany({
-      data: (rows as SpooledErrorEvent[]).map(toErrorEventData),
+      data: rows.map(toErrorEventData),
       skipDuplicates: true
     })
     return
   }
   const created = await prisma.auditLog.createManyAndReturn({
-    data: (rows as SpooledAuditLog[]).map(toAuditLogData),
+    data: rows.map(toAuditLogData),
     skipDuplicates: true
   })
   // 與即時寫入相同：資料庫確認寫入後才寫稽核檔案副本，失敗只通報不影響已保存的紀錄。
@@ -381,13 +381,24 @@ async function writeBatch(file: PendingFile, rows: unknown[]) {
   }
 }
 
-async function databaseAvailable() {
-  try {
-    await prisma.$queryRaw`SELECT 1`
-    return true
-  } catch {
-    return false
-  }
+// 只採用明確的資料錯誤碼。列舉值等 schema 相容性問題可能在資料庫完成更新後恢復。
+const INVALID_ROW_SQLSTATES = new Set([
+  "22001", // 資料超出欄位長度
+  "22003", // 數值超出範圍
+  "22021", // 字元不在資料庫編碼範圍內
+  "22P05" // 字元無法轉換
+])
+
+function isInvalidRowError(cause: unknown) {
+  if (cause instanceof Prisma.PrismaClientValidationError) return true
+  if (!(cause instanceof Prisma.PrismaClientKnownRequestError)) return false
+
+  // Prisma 的 PostgreSQL adapter 會將原始 SQLSTATE 保留在底層錯誤裡。
+  const driverError = cause.meta?.driverAdapterError as
+    | { cause?: { originalCode?: unknown } }
+    | undefined
+  const sqlState = driverError?.cause?.originalCode
+  return typeof sqlState === "string" && INVALID_ROW_SQLSTATES.has(sqlState)
 }
 
 /** 把資料庫拒收的事件連同原因另存，並記錄到應用程式日誌。寫檔失敗時拋出，原檔保留。 */
@@ -406,8 +417,8 @@ function quarantineRows(file: PendingFile, rejected: Array<{ row: unknown; error
 }
 
 /**
- * 寫入一個暫存檔。資料庫無法使用時拋出（檔案保留、退避重試）；資料庫正常但整批被拒
- * 時逐筆寫入，把無法保存的事件另存後照常完成，讓後面的事件可以繼續寫入。
+ * 寫入一個暫存檔。只有明確的資料錯誤才逐筆隔離；寫入服務異常或原因未明時拋出，
+ * 保留原檔以便退避重試。唯讀的資料庫仍能回應查詢，因此以實際寫入錯誤判斷。
  */
 async function writeFile(file: PendingFile) {
   const rows = readRows(file)
@@ -415,7 +426,7 @@ async function writeFile(file: PendingFile) {
     await writeBatch(file, rows)
     return
   } catch (cause) {
-    if (!(await databaseAvailable())) throw cause
+    if (!isInvalidRowError(cause)) throw cause
   }
   const rejected: Array<{ row: unknown; error: string }> = []
   for (const row of rows) {
@@ -423,7 +434,7 @@ async function writeFile(file: PendingFile) {
       // 已寫入的列在重試時由 skipDuplicates 略過，中途中斷也不會重複。
       await writeBatch(file, [row])
     } catch (cause) {
-      if (!(await databaseAvailable())) throw cause
+      if (!isInvalidRowError(cause)) throw cause
       rejected.push({ row, error: errorMessage(cause) })
     }
   }

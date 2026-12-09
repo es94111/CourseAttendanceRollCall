@@ -74,6 +74,21 @@ describe("recordErrorEvent", () => {
     expect(payload.context).toBeUndefined()
   })
 
+  it("writes the sanitized context when the event is saved immediately", async () => {
+    prismaMock.errorEvent.create.mockResolvedValue({ id: "evt" })
+
+    await recordErrorEvent({
+      code: "INTERNAL_ERROR",
+      httpStatus: 500,
+      message: "伺服器內部錯誤",
+      detail: { notes: [`before${String.fromCharCode(0)}after`] }
+    })
+
+    expect(prismaMock.errorEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ context: { notes: ["before�after"] } })
+    })
+  })
+
   it("queues the event for a later write when the database is unavailable", async () => {
     prismaMock.errorEvent.create.mockRejectedValue(new Error("db down"))
 

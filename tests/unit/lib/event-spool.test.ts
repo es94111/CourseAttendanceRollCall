@@ -1,11 +1,10 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Prisma } from "@prisma/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const prismaMock = vi.hoisted(() => ({
-  // 資料庫連線檢查：預設可用；個別測試改成失敗來模擬資料庫中斷。
-  $queryRaw: vi.fn(async (..._args: unknown[]) => [{ ok: 1 }]),
   errorEvent: { createMany: vi.fn(async (_args: { data: unknown[] }) => ({ count: 0 })) },
   auditLog: {
     createManyAndReturn: vi.fn(async (args: { data: unknown[] }) => args.data)
@@ -79,6 +78,14 @@ function writtenErrorEvents() {
 
 function pendingFiles() {
   return readdirSync(directory)
+}
+
+function postgresWriteError(message: string, code: string, sqlState: string) {
+  return new Prisma.PrismaClientKnownRequestError(message, {
+    code,
+    clientVersion: Prisma.prismaVersion.client,
+    meta: { driverAdapterError: { cause: { originalCode: sqlState } } }
+  })
 }
 
 beforeEach(() => {
@@ -155,34 +162,41 @@ describe("event spool", () => {
     expect(new Set(writtenErrorEvents().map((row) => row.id)).size).toBe(total)
   })
 
-  it("keeps the file when the database write fails and writes it once the database is back", async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-12-09T00:00:00Z"))
-    const rows = [errorEvent(1), errorEvent(2)]
-    for (const row of rows) enqueueSpooledEvent("error-event", row)
-    prismaMock.errorEvent.createMany.mockRejectedValueOnce(new Error("db down"))
-    prismaMock.$queryRaw.mockRejectedValueOnce(new Error("db down"))
+  it.each([
+    ["database outage", new Error("db down")],
+    ["pending enum migration", postgresWriteError("database enum value missing", "P2007", "22P02")]
+  ] as const)(
+    "keeps the file and retries the same records after a %s",
+    async (_scenario, failure) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-09T00:00:00Z"))
+      const rows = [errorEvent(1), errorEvent(2)]
+      for (const row of rows) enqueueSpooledEvent("error-event", row)
+      prismaMock.errorEvent.createMany.mockRejectedValueOnce(failure)
 
-    await flushEventSpool()
-    expect(pendingFiles()).toHaveLength(1)
-    expect(loggerMock.logger.error).toHaveBeenCalledWith(
-      "event_spool_flush_failed",
-      expect.objectContaining({ queue: "error-event", error: "db down" })
-    )
+      await flushEventSpool()
+      expect(pendingFiles()).toEqual([expect.stringMatching(/\.ready\.jsonl$/)])
+      expect(loggerMock.logger.error).toHaveBeenCalledWith(
+        "event_spool_flush_failed",
+        expect.objectContaining({ queue: "error-event", error: failure.message })
+      )
 
-    // 退避期間不會反覆打資料庫。
-    await flushEventSpool()
-    expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(1)
-    expect(pendingFiles()).toHaveLength(1)
+      // 退避期間不會反覆打資料庫。
+      await flushEventSpool()
+      expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(1)
+      expect(pendingFiles()).toHaveLength(1)
 
-    vi.setSystemTime(new Date("2026-12-09T00:01:00Z"))
-    await flushEventSpool()
-    expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(2)
-    // 重試送出的是同一批、同樣 id 的事件。
-    const retried = prismaMock.errorEvent.createMany.mock.calls[1][0].data as Array<{ id: string }>
-    expect(retried.map((row) => row.id)).toEqual(rows.map((row) => row.id))
-    expect(pendingFiles()).toHaveLength(0)
-  })
+      vi.setSystemTime(new Date("2026-12-09T00:01:00Z"))
+      await flushEventSpool()
+      expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(2)
+      // 重試送出的是同一批、同樣 id 的事件。
+      const retried = prismaMock.errorEvent.createMany.mock.calls[1][0].data as Array<{
+        id: string
+      }>
+      expect(retried.map((row) => row.id)).toEqual(rows.map((row) => row.id))
+      expect(pendingFiles()).toHaveLength(0)
+    }
+  )
 
   it("sets aside rows the database rejects so the rest of the queue keeps draining", async () => {
     const good = [errorEvent(1), errorEvent(3)]
@@ -197,7 +211,9 @@ describe("event spool", () => {
     const stored: string[] = []
     prismaMock.errorEvent.createMany.mockImplementation(async (args: { data: unknown[] }) => {
       const ids = (args.data as Array<{ id: string }>).map((row) => row.id)
-      if (ids.includes(bad.id)) throw new Error("invalid input value")
+      if (ids.includes(bad.id)) {
+        throw postgresWriteError("untranslatable character", "P2039", "22P05")
+      }
       stored.push(...ids)
       return { count: ids.length }
     })
@@ -215,7 +231,7 @@ describe("event spool", () => {
       .filter(Boolean)
       .map((line) => JSON.parse(line))
     expect(saved).toEqual([
-      { row: expect.objectContaining({ id: bad.id }), error: "invalid input value" }
+      { row: expect.objectContaining({ id: bad.id }), error: "untranslatable character" }
     ])
     expect(loggerMock.logger.error).toHaveBeenCalledWith(
       "event_spool_rows_rejected",
@@ -231,27 +247,38 @@ describe("event spool", () => {
     prismaMock.errorEvent.createMany.mockReset()
   })
 
-  it("keeps the file untouched when the database goes away while isolating a bad row", async () => {
+  it("keeps the whole file pending when PostgreSQL runs out of disk space during row isolation", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-12-09T00:00:00Z"))
     const rows = [errorEvent(1), errorEvent(2)]
     for (const row of rows) enqueueSpooledEvent("error-event", row)
-    prismaMock.errorEvent.createMany.mockRejectedValue(new Error("connection lost"))
-    // 整批失敗時資料庫還在，逐筆寫入時資料庫斷線。
-    prismaMock.$queryRaw
-      .mockResolvedValueOnce([{ ok: 1 }])
-      .mockRejectedValueOnce(new Error("connection lost"))
+    prismaMock.errorEvent.createMany
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientValidationError("invalid input value", {
+          clientVersion: Prisma.prismaVersion.client
+        })
+      )
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(postgresWriteError("disk full", "P2039", "53100"))
 
     await flushEventSpool()
 
     const files = pendingFiles()
     expect(files.filter((name) => name.endsWith(".ready.jsonl"))).toHaveLength(1)
     expect(files.filter((name) => name.endsWith(".rejected.jsonl"))).toEqual([])
+    expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(3)
     expect(loggerMock.logger.error).toHaveBeenCalledWith(
       "event_spool_flush_failed",
-      expect.objectContaining({ error: "connection lost" })
+      expect.objectContaining({ error: "disk full" })
     )
-    prismaMock.errorEvent.createMany.mockReset()
+
+    vi.setSystemTime(new Date("2026-12-09T00:01:00Z"))
+    await flushEventSpool()
+    expect(prismaMock.errorEvent.createMany).toHaveBeenLastCalledWith({
+      data: rows.map((row) => expect.objectContaining({ id: row.id })),
+      skipDuplicates: true
+    })
+    expect(pendingFiles()).toHaveLength(0)
   })
 
   it("replaces characters PostgreSQL cannot store instead of failing the whole batch", async () => {

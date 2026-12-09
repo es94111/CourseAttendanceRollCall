@@ -293,8 +293,8 @@ export async function recordConnectionAccessBlock(
     eventType: "connection_access_block",
     actorId: null,
     actorEmail: "system",
-    target,
-    reason: result.reason
+    target: row.target,
+    reason: row.reason
   })
   if (!record) enqueueSpooledEvent("block-audit", row)
 }

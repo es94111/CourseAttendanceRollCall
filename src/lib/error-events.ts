@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client"
 import { errorCodeSeverity } from "@/lib/error-codes"
 import {
   enqueueSpooledEvent,
@@ -135,7 +136,7 @@ function isOverBudget(input: RecordErrorEventInput) {
   return true
 }
 
-function toEventRow(input: RecordErrorEventInput): SpooledErrorEvent {
+function toEventRow(input: RecordErrorEventInput) {
   return {
     // id 與發生時間在這裡決定：之後不論即時寫入或分批寫入，都是同一筆紀錄。
     ...newEventIdentity(),
@@ -153,8 +154,8 @@ function toEventRow(input: RecordErrorEventInput): SpooledErrorEvent {
     ipAddress: input.ipAddress ?? null,
     ipCountry: input.ipCountry ?? null,
     userAgent: input.userAgent ?? null,
-    context: input.detail ? (input.detail as object) : undefined
-  }
+    context: input.detail ?? undefined
+  } satisfies SpooledErrorEvent
 }
 
 /**
@@ -170,14 +171,12 @@ export async function recordErrorEvent(input: RecordErrorEventInput): Promise<vo
   // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把事件當作已保存。
   if (isOverBudget(input) && enqueueSpooledEvent("error-event", row)) return
   // 即時寫入的建立時間就是發生時間，不需要另外帶 occurredAt。
-  const { occurredAt: _occurredAt, ...columns } = row
+  const { occurredAt: _occurredAt, context, ...columns } = row
   try {
     await prisma.errorEvent.create({
       data: {
         ...columns,
-        code: input.code,
-        severity: errorCodeSeverity(input.code),
-        context: input.detail ? (input.detail as object) : undefined
+        context: context as Prisma.InputJsonValue | undefined
       }
     })
   } catch (cause) {

@@ -80,6 +80,17 @@ describe("recordConnectionAccessBlock", () => {
     expect(spoolMock.enqueueSpooledEvent).not.toHaveBeenCalled()
   })
 
+  it("writes the sanitized target when a block is saved immediately", async () => {
+    await recordConnectionAccessBlock(
+      { ...identity("203.0.113.10"), userAgent: `before${String.fromCharCode(0xd800)}after` },
+      blockedBy(null)
+    )
+
+    expect(auditMock.writeAuditLogBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({ target: expect.objectContaining({ userAgent: "before�after" }) })
+    )
+  })
+
   it("records every block from the same source and rule, without de-duplicating", async () => {
     for (let i = 0; i < 25; i++) {
       await recordConnectionAccessBlock(identity("203.0.113.10"), blockedBy("rule-1"))
