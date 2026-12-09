@@ -1,45 +1,79 @@
 "use client"
 
 import { useRouter } from "next/navigation"
-import { useEffect, useMemo, useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
 
 interface StudentOption {
   id: string
   studentCode: string | null
   name: string
-  googleEmail: string | null
 }
 
-export function ExistingStudentPicker({
-  courseId,
-  enrolledStudentIds
-}: {
-  courseId: string
-  enrolledStudentIds: string[]
-}) {
+const MIN_QUERY_LENGTH = 2
+const SEARCH_DELAY_MS = 300
+
+export function ExistingStudentPicker({ courseId }: { courseId: string }) {
   const router = useRouter()
   const { t, apiErrorMessage } = usePreferences()
-  const [students, setStudents] = useState<StudentOption[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [query, setQuery] = useState("")
+  const [results, setResults] = useState<StudentOption[]>([])
+  const [hasMore, setHasMore] = useState(false)
+  const [searchedQuery, setSearchedQuery] = useState("")
+  const [isSearching, setIsSearching] = useState(false)
   const [studentId, setStudentId] = useState("")
   const [error, setError] = useState("")
-  const [loadFailed, setLoadFailed] = useState(false)
+  const [searchError, setSearchError] = useState("")
   const [message, setMessage] = useState("")
+  const [isAdding, setIsAdding] = useState(false)
   const [isPending, startTransition] = useTransition()
 
-  useEffect(() => {
-    fetch("/api/students")
-      .then((response) => response.json())
-      .then((body) => setStudents(Array.isArray(body) ? body : []))
-      .catch(() => setLoadFailed(true))
-      .finally(() => setIsLoading(false))
-  }, [])
+  const trimmedQuery = query.trim()
 
-  const options = useMemo(
-    () => students.filter((student) => !enrolledStudentIds.includes(student.id)),
-    [students, enrolledStudentIds]
-  )
+  // 停止輸入一小段時間後才查詢；輸入改變時取消尚未完成的上一次查詢。
+  useEffect(() => {
+    setStudentId("")
+    setSearchError("")
+    if (trimmedQuery.length < MIN_QUERY_LENGTH) {
+      setResults([])
+      setHasMore(false)
+      setSearchedQuery("")
+      setIsSearching(false)
+      return
+    }
+    const controller = new AbortController()
+    setIsSearching(true)
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `/api/courses/${courseId}/students/search?q=${encodeURIComponent(trimmedQuery)}`,
+          { signal: controller.signal }
+        )
+        const body = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          setResults([])
+          setHasMore(false)
+          setSearchError(apiErrorMessage(body, "搜尋學生失敗", "Failed to search students"))
+        } else {
+          setResults(Array.isArray(body.results) ? body.results : [])
+          setHasMore(Boolean(body.hasMore))
+        }
+        setSearchedQuery(trimmedQuery)
+        setIsSearching(false)
+      } catch {
+        if (controller.signal.aborted) return
+        setResults([])
+        setHasMore(false)
+        setSearchError(t("搜尋學生失敗", "Failed to search students"))
+        setSearchedQuery(trimmedQuery)
+        setIsSearching(false)
+      }
+    }, SEARCH_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [apiErrorMessage, courseId, t, trimmedQuery])
 
   async function addStudent() {
     setError("")
@@ -48,20 +82,27 @@ export function ExistingStudentPicker({
       setError(t("請選擇學生", "Please choose a student"))
       return
     }
-    const response = await fetch(`/api/courses/${courseId}/students`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ studentId })
-    })
-    const body = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      setError(apiErrorMessage(body, "加入學生失敗", "Failed to add the student"))
-      return
+    setIsAdding(true)
+    try {
+      const response = await fetch(`/api/courses/${courseId}/students`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId })
+      })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        setError(apiErrorMessage(body, "加入學生失敗", "Failed to add the student"))
+        return
+      }
+      setQuery("")
+      setMessage(t("學生已加入課程", "Student added to the course"))
+      startTransition(() => router.refresh())
+    } finally {
+      setIsAdding(false)
     }
-    setStudentId("")
-    setMessage(t("學生已加入課程", "Student added to the course"))
-    startTransition(() => router.refresh())
   }
+
+  const searched = !isSearching && searchedQuery === trimmedQuery && searchedQuery !== ""
 
   return (
     <section className="panel roster-tool-card">
@@ -71,11 +112,28 @@ export function ExistingStudentPicker({
           <h2>{t("加入既有學生", "Add an existing student")}</h2>
           <p>
             {t(
-              "學生已存在於其他課程時，不必重複建立資料。",
-              "If the student already exists in another course, there is no need to create them again."
+              "學生已存在於其他課程時，以姓名或學號搜尋後加入，不必重複建立資料。",
+              "If the student already exists in another course, search by name or student ID and add them instead of creating them again."
             )}
           </p>
         </div>
+      </div>
+      <div className="field">
+        <label htmlFor="existing-student-search">
+          {t("輸入姓名或學號（至少 2 個字）", "Name or student ID (at least 2 characters)")}
+        </label>
+        <input
+          id="existing-student-search"
+          type="search"
+          autoComplete="off"
+          maxLength={64}
+          value={query}
+          onChange={(event) => {
+            setMessage("")
+            setError("")
+            setQuery(event.target.value)
+          }}
+        />
       </div>
       <div className="field">
         <label htmlFor="existing-student">
@@ -84,18 +142,20 @@ export function ExistingStudentPicker({
         <select
           id="existing-student"
           value={studentId}
-          disabled={isLoading || options.length === 0}
+          disabled={results.length === 0}
           onChange={(event) => setStudentId(event.target.value)}
         >
           <option value="">
-            {isLoading
-              ? t("正在讀取學生…", "Loading students…")
-              : t("請選擇學生", "Choose a student")}
+            {isSearching
+              ? t("搜尋中…", "Searching…")
+              : results.length > 0
+                ? t("請選擇學生", "Choose a student")
+                : t("請先輸入姓名或學號", "Enter a name or student ID first")}
           </option>
-          {options.map((student) => (
+          {results.map((student) => (
             <option key={student.id} value={student.id}>
               {student.studentCode ? `${student.studentCode} ` : ""}
-              {student.name} {student.googleEmail ? `(${student.googleEmail})` : ""}
+              {student.name}
             </option>
           ))}
         </select>
@@ -103,19 +163,30 @@ export function ExistingStudentPicker({
       <button
         className="btn roster-tool-action"
         type="button"
-        disabled={isPending || !studentId}
+        disabled={isAdding || isPending || !studentId}
         onClick={addStudent}
       >
-        {isPending ? t("加入中…", "Adding…") : t("加入課程", "Add to course")}
+        {isAdding || isPending ? t("加入中…", "Adding…") : t("加入課程", "Add to course")}
       </button>
-      {!isLoading && options.length === 0 && (
+      {searched && !searchError && results.length === 0 && (
         <p className="tool-hint">
-          {t("所有既有學生都已加入本課程。", "Every existing student is already in this course.")}
+          {t(
+            "找不到符合且尚未加入本課程的學生。",
+            "No matching student who is not already in this course."
+          )}
         </p>
       )}
-      {loadFailed && (
+      {searched && hasMore && (
+        <p className="tool-hint">
+          {t(
+            "符合的學生超過 20 位，只顯示前 20 位；請輸入更完整的姓名或學號。",
+            "More than 20 students match and only the first 20 are shown. Enter a more complete name or student ID."
+          )}
+        </p>
+      )}
+      {searchError && (
         <p className="inline-feedback error" role="alert">
-          {t("讀取學生清單失敗", "Failed to load the student list")}
+          {searchError}
         </p>
       )}
       {message && (

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   ApiRouteError,
   courseAccessError,
@@ -64,6 +65,10 @@ export async function POST(request: Request, props: any) {
   try {
     // 加入名單（必要時連同新建學生）與稽核同一交易：稽核失敗時異動會回滾。
     await withAuditTransaction(async (tx, audit) => {
+      await assertActorScope(tx, guard.user, {
+        permission: "student_create",
+        courseId: params.id
+      })
       const course = await tx.course.findUnique({ where: { id: params.id } })
       if (course?.status !== "active") throw new ApiRouteError("課程不存在或已封存", 404)
 
@@ -103,7 +108,8 @@ export async function POST(request: Request, props: any) {
           where: { id: studentId },
           select: { name: true }
         })
-        studentName = student?.name ?? null
+        if (!student) throw new ApiRouteError("學生不存在", 404)
+        studentName = student.name
       }
 
       const enrollment = await tx.courseEnrollment.findUnique({

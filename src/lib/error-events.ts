@@ -1,4 +1,5 @@
 import { errorCodeSeverity } from "@/lib/error-codes"
+import { enqueueSpooledEvent, newEventIdentity, type SpooledErrorEvent } from "@/lib/event-spool"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { createRateLimiter, type RateLimitOptions } from "@/lib/rate-limit"
@@ -28,9 +29,16 @@ export interface RecordErrorEventInput extends ErrorEventContext {
   message: string
 }
 
-// 每個錯誤回應都會寫一筆 ErrorEvent 並保留 90 天。若不設上限，任何人只要持續送出
-// 會失敗的請求（未登入即可觸發的 401／來源驗證失敗／連線封鎖，或登入後被限流的
-// 重複請求）就能灌大資料表。因此每筆事件寫入前都要通過預算，超過即略過不寫：
+// 每個錯誤回應都會留下一筆 ErrorEvent 並保留 90 天，每一筆都要保存，讓管理員能在
+// 後台逐筆查詢。但任何人只要持續送出會失敗的請求（未登入即可觸發的 401／來源驗證
+// 失敗／連線封鎖，或登入後被限流的重複請求），就能讓資料庫承受等量的單筆寫入。
+// 因此這裡控制的是「寫入速度」而不是「寫不寫」：
+//
+// - 額度內的事件立即寫入資料庫，管理員馬上查得到。
+// - 超出額度的事件先寫入本機暫存檔，再由背景排程分批寫入資料庫（見 event-spool.ts）。
+//   事件不會被略過，只是晚幾秒出現在後台；實際發生時間記在 context.occurredAt。
+//
+// 即時寫入的額度分三層：
 //
 // - 帶登入帳號（userId）的事件：每個帳號、每種錯誤代碼各自計算。單一帳號重複觸發
 //   同一種錯誤不會無限寫入，也不會佔用其他帳號或未登入流量的額度。
@@ -40,8 +48,8 @@ export interface RecordErrorEventInput extends ErrorEventContext {
 // - 不帶帳號但帶來源 IP 的事件再多一層「每個來源」上限，單一來源重複觸發不會獨佔
 //   該種類的共用額度。
 //
-// 上限刻意放寬到足以涵蓋整班學生同時遇到同一種錯誤的正常尖峰。計數只存在單一程序
-// 的記憶體中，多副本部署時各副本獨立計算。
+// 額度刻意放寬到足以涵蓋整班學生同時遇到同一種錯誤的正常尖峰，平時所有事件都走
+// 即時寫入。計數只存在單一程序的記憶體中，多副本部署時各副本獨立計算。
 const WINDOW_MS = 60_000
 const ACCOUNT_EVENT_BUDGET: RateLimitOptions = { limit: 30, windowMs: WINDOW_MS }
 const SOURCE_EVENT_BUDGET: RateLimitOptions = { limit: 20, windowMs: WINDOW_MS }
@@ -51,7 +59,7 @@ const KIND_EVENT_BUDGET: RateLimitOptions = { limit: 120, windowMs: WINDOW_MS }
 const accountEventLimiter = createRateLimiter(10_000)
 const sourceEventLimiter = createRateLimiter(5_000)
 const kindEventLimiter = createRateLimiter(2_000)
-// 略過時每個視窗只留一行檔案日誌，避免告警本身變成另一個洪水。
+// 改走分批寫入時每個視窗只留一行檔案日誌，避免通知本身變成另一個洪水。
 const throttleNoticeLimiter = createRateLimiter(2_000)
 
 // 僅供測試重置狀態，正式流程不應呼叫。
@@ -105,8 +113,8 @@ function isOverBudget(input: RecordErrorEventInput) {
   if (!throttled) return false
   const noticeKey = `${throttled.scope}|${throttled.key}`
   if (throttleNoticeLimiter.check(noticeKey, { limit: 1, windowMs: WINDOW_MS }).allowed) {
-    // 附上第一筆被略過事件的情境，讓管理員能從檔案日誌看出是誰、在哪裡被節流。
-    logger.warn("error_event_throttled", {
+    // 附上第一筆改走分批寫入的事件情境，讓管理員能從檔案日誌看出是誰、在哪裡觸發尖峰。
+    logger.warn("error_event_deferred", {
       code: input.code,
       scope: throttled.scope,
       limit: BUDGET_BY_SCOPE[throttled.scope].limit,
@@ -122,37 +130,62 @@ function isOverBudget(input: RecordErrorEventInput) {
   return true
 }
 
+function toEventRow(input: RecordErrorEventInput): SpooledErrorEvent {
+  return {
+    // id 與發生時間在這裡決定：之後不論即時寫入或分批寫入，都是同一筆紀錄。
+    ...newEventIdentity(),
+    code: input.code,
+    severity: errorCodeSeverity(input.code),
+    httpStatus: input.httpStatus,
+    message: input.message,
+    path: input.path ?? null,
+    method: input.method ?? null,
+    courseId: input.courseId ?? null,
+    sessionId: input.sessionId ?? null,
+    studentId: input.studentId ?? null,
+    userId: input.userId ?? null,
+    userEmail: input.userEmail ?? null,
+    ipAddress: input.ipAddress ?? null,
+    ipCountry: input.ipCountry ?? null,
+    userAgent: input.userAgent ?? null,
+    context: input.detail ? (input.detail as object) : undefined
+  }
+}
+
 /**
- * 將一筆錯誤事件寫入資料庫，供管理後台「錯誤紀錄」頁面查詢。
- * 刻意吞下所有寫入失敗（只記錄到 winston），確保記錄錯誤事件本身的問題
- * 永遠不會讓原本要回應給使用者的錯誤訊息中斷或變成 500。
+ * 保存一筆錯誤事件，供管理後台「錯誤紀錄」頁面查詢。每一筆都會保存：額度內立即
+ * 寫入資料庫，超出額度或資料庫暫時無法寫入時改寫入暫存檔，由背景排程分批補寫。
+ *
+ * 刻意吞下所有失敗（只記錄到 winston），確保記錄錯誤事件本身的問題永遠不會讓
+ * 原本要回應給使用者的錯誤訊息中斷或變成 500。
  */
 export async function recordErrorEvent(input: RecordErrorEventInput): Promise<void> {
-  if (isOverBudget(input)) return
+  const row = toEventRow(input)
+  // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把事件當作已保存。
+  if (isOverBudget(input) && enqueueSpooledEvent("error-event", row)) return
+  // 即時寫入的建立時間就是發生時間，不需要另外帶 occurredAt。
+  const { occurredAt: _occurredAt, ...columns } = row
   try {
     await prisma.errorEvent.create({
       data: {
+        ...columns,
         code: input.code,
         severity: errorCodeSeverity(input.code),
-        httpStatus: input.httpStatus,
-        message: input.message,
-        path: input.path ?? null,
-        method: input.method ?? null,
-        courseId: input.courseId ?? null,
-        sessionId: input.sessionId ?? null,
-        studentId: input.studentId ?? null,
-        userId: input.userId ?? null,
-        userEmail: input.userEmail ?? null,
-        ipAddress: input.ipAddress ?? null,
-        ipCountry: input.ipCountry ?? null,
-        userAgent: input.userAgent ?? null,
         context: input.detail ? (input.detail as object) : undefined
       }
     })
   } catch (cause) {
-    logger.error("error_event_log_failed", {
-      error: cause instanceof Error ? cause.message : String(cause),
-      code: input.code
-    })
+    const error = cause instanceof Error ? cause.message : String(cause)
+    // 資料庫暫時無法寫入：改放暫存檔，恢復後補寫（同一個 id，不會重複）。
+    if (enqueueSpooledEvent("error-event", row)) {
+      // 資料庫異常期間每種代碼每分鐘只留一行，避免通知本身灌爆檔案日誌。
+      const noticeKey = `write-failed|${input.code}`
+      if (throttleNoticeLimiter.check(noticeKey, { limit: 1, windowMs: WINDOW_MS }).allowed) {
+        logger.warn("error_event_write_deferred", { error, code: input.code, eventId: row.id })
+      }
+      return
+    }
+    // 資料庫與暫存檔都失敗時，把完整事件留在檔案日誌，至少不會無聲消失。
+    logger.error("error_event_log_failed", { error, code: input.code, event: row })
   }
 }

@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   ApiRouteError,
   error,
@@ -57,6 +58,11 @@ export async function PATCH(request: Request, props: any) {
     // 場次設定與稽核同一交易：稽核失敗時設定不會變更。
     const session = await withAuditTransaction(
       async (tx, audit) => {
+        await assertActorScope(tx, guard.user, {
+          permission: "session_update",
+          courseId: existing.courseId,
+          courseNotFoundMessage: "點名 Session 不存在"
+        })
         const course = await lockCourse(tx, existing.courseId, "manage")
         if (!course) throw new ApiRouteError("點名 Session 不存在", 404)
         const current = await tx.attendanceSession.findUnique({

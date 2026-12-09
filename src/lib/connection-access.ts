@@ -1,10 +1,11 @@
 import { isIP } from "node:net"
 import { writeAuditLogBestEffort } from "@/lib/audit"
+import { enqueueSpooledEvent, newEventIdentity, type SpooledAuditLog } from "@/lib/event-spool"
 import { lookupIpinfo, normalizeAsn } from "@/lib/ipinfo"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { createRateLimiter } from "@/lib/rate-limit"
-import { getClientIpMetadata, sourceNetworkKey } from "@/lib/request-ip"
+import { getClientIpMetadata } from "@/lib/request-ip"
 
 export type ConnectionAccessAction = "allow" | "block"
 export type ConnectionAccessTargetType = "country" | "ip" | "asn"
@@ -211,60 +212,21 @@ export async function getConnectionIdentity(
   }
 }
 
-// 被封鎖的來源不需登入就能重複觸發封鎖，而稽核紀錄會保留兩年；若每次請求都寫一筆，
-// 被擋下的來源（或刻意重送的人）可以無限灌大稽核表。因此：
-// - 同一來源命中同一條規則，每分鐘只留一筆（足以證明「誰、何時、被哪條規則擋下」）。
-//   IPv6 以 /64 視為同一來源，在自己的網段內輪替位址不會變成新的來源。
-// - 另設全站每分鐘上限，來源 IP 無法信任（可被偽造成大量不同來源）時仍然有界。
-// 使用獨立的限流器，避免外部流量塞滿點名限流的 key 表；全站上限也另用一個，
-// 來源 key 表被塞滿時全站計數不受影響。
-const BLOCK_AUDIT_PER_SOURCE = { limit: 1, windowMs: 60_000 }
-const BLOCK_AUDIT_GLOBAL = { limit: 300, windowMs: 60_000 }
-const blockAuditSourceLimiter = createRateLimiter(5_000)
-const blockAuditGlobalLimiter = createRateLimiter(1)
-const blockAuditNoticeLimiter = createRateLimiter(2)
+// 每一次連線封鎖都要留下稽核紀錄，讓管理員能逐筆查詢「誰、何時、被哪條規則擋下」。
+// 但被封鎖的來源不需登入就能重複觸發封鎖；若每次都立刻寫一筆，被擋下的來源（或
+// 刻意重送的人）就能讓資料庫承受等量的單筆寫入。因此這裡控制的是寫入速度：
+// - 全站每分鐘 BLOCK_AUDIT_DIRECT_BUDGET 筆以內的封鎖立即寫入稽核表。
+// - 超出的封鎖先寫入本機暫存檔，再由背景排程分批寫入（見 event-spool.ts），
+//   不去重、不略過；實際發生時間記在 target.occurredAt。
+// 使用獨立的限流器，避免外部流量影響點名限流的 key 表。
+const BLOCK_AUDIT_DIRECT_BUDGET = { limit: 300, windowMs: 60_000 }
+const blockAuditDirectLimiter = createRateLimiter(1)
+const blockAuditNoticeLimiter = createRateLimiter(1)
 
 // 僅供測試重置狀態，正式流程不應呼叫。
 export function resetConnectionBlockAuditThrottle() {
-  blockAuditSourceLimiter.reset()
-  blockAuditGlobalLimiter.reset()
+  blockAuditDirectLimiter.reset()
   blockAuditNoticeLimiter.reset()
-}
-
-function shouldRecordBlockAudit(
-  identity: ConnectionIdentity,
-  result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
-) {
-  const sourceKey = `${sourceNetworkKey(identity.ipAddress)}:${result.rule?.id ?? "no-rule"}`
-  // 先以 peek 查詢來源層：全站上限拒絕時，不會連帶耗掉這個來源本分鐘唯一的額度。
-  const sourceState = blockAuditSourceLimiter.peek(sourceKey, BLOCK_AUDIT_PER_SOURCE)
-  // 同一來源本分鐘已留過紀錄：預期中的去重，不需要告警。
-  if (sourceState === "limited") return false
-
-  const suppressedBy =
-    sourceState === "full"
-      ? "source_table_full"
-      : blockAuditGlobalLimiter.check("global", BLOCK_AUDIT_GLOBAL).allowed
-        ? null
-        : "global_limit"
-  if (suppressedBy) {
-    // 這裡略過的是「本來應該留下」的稽核紀錄，必須在檔案日誌留痕，管理員才知道
-    // 這段時間的封鎖稽核並不完整。每個原因每分鐘只記一行，附上第一筆被略過的來源。
-    if (blockAuditNoticeLimiter.check(suppressedBy, { limit: 1, windowMs: 60_000 }).allowed) {
-      logger.warn("connection_block_audit_throttled", {
-        suppressedBy,
-        globalLimit: BLOCK_AUDIT_GLOBAL.limit,
-        windowSeconds: BLOCK_AUDIT_GLOBAL.windowMs / 1000,
-        ipAddress: identity.ipAddress,
-        path: identity.path ?? null,
-        ruleId: result.rule?.id ?? null,
-        reason: result.reason
-      })
-    }
-    return false
-  }
-  blockAuditSourceLimiter.check(sourceKey, BLOCK_AUDIT_PER_SOURCE)
-  return true
 }
 
 export async function recordConnectionAccessBlock(
@@ -272,32 +234,63 @@ export async function recordConnectionAccessBlock(
   result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
 ) {
   if (result.allowed) return
-  if (!shouldRecordBlockAudit(identity, result)) return
-  // 已封鎖的請求本身沒有異動可回滾，因此重試後仍失敗時留下告警，不讓封鎖流程中斷。
-  await writeAuditLogBestEffort({
+  const target = {
+    ipAddress: identity.ipAddress,
+    ipCountry: identity.ipCountry,
+    ipCountryName: identity.ipCountryName ?? null,
+    ipAsn: identity.ipAsn ?? null,
+    ipAsnName: identity.ipAsnName ?? null,
+    userAgent: identity.userAgent ?? null,
+    path: identity.path ?? null,
+    matchedRule: result.rule
+      ? {
+          id: result.rule.id,
+          action: result.rule.action,
+          targetType: result.rule.targetType,
+          value: result.rule.value,
+          note: result.rule.note
+        }
+      : null
+  }
+  // id 與發生時間在這裡決定：之後不論即時寫入或分批寫入，都是同一筆紀錄。
+  const row: SpooledAuditLog = {
+    ...newEventIdentity(),
     eventType: "connection_access_block",
     actorId: null,
     actorEmail: "system",
-    target: {
-      ipAddress: identity.ipAddress,
-      ipCountry: identity.ipCountry,
-      ipCountryName: identity.ipCountryName ?? null,
-      ipAsn: identity.ipAsn ?? null,
-      ipAsnName: identity.ipAsnName ?? null,
-      userAgent: identity.userAgent ?? null,
-      path: identity.path ?? null,
-      matchedRule: result.rule
-        ? {
-            id: result.rule.id,
-            action: result.rule.action,
-            targetType: result.rule.targetType,
-            value: result.rule.value,
-            note: result.rule.note
-          }
-        : null
-    },
+    target,
+    reason: result.reason ?? null,
+    ipAddress: null,
+    userAgent: null
+  }
+
+  if (!blockAuditDirectLimiter.check("global", BLOCK_AUDIT_DIRECT_BUDGET).allowed) {
+    if (blockAuditNoticeLimiter.check("deferred", { limit: 1, windowMs: 60_000 }).allowed) {
+      // 每分鐘一行，附上第一筆改走分批寫入的來源，讓管理員知道這段時間出現封鎖尖峰。
+      logger.warn("connection_block_audit_deferred", {
+        directLimit: BLOCK_AUDIT_DIRECT_BUDGET.limit,
+        windowSeconds: BLOCK_AUDIT_DIRECT_BUDGET.windowMs / 1000,
+        ipAddress: identity.ipAddress,
+        path: identity.path ?? null,
+        ruleId: result.rule?.id ?? null,
+        reason: result.reason
+      })
+    }
+    // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把封鎖當作已留下紀錄。
+    if (enqueueSpooledEvent("block-audit", row)) return
+  }
+
+  // 已封鎖的請求本身沒有異動可回滾，因此即時寫入重試後仍失敗時不讓封鎖流程中斷：
+  // 改放暫存檔等資料庫恢復後補寫（同一個 id，不會重複）。
+  const record = await writeAuditLogBestEffort({
+    id: row.id,
+    eventType: "connection_access_block",
+    actorId: null,
+    actorEmail: "system",
+    target,
     reason: result.reason
   })
+  if (!record) enqueueSpooledEvent("block-audit", row)
 }
 
 export async function checkConnectionAccess(headers: Headers, path?: string | null) {

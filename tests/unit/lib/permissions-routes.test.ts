@@ -112,16 +112,31 @@ function ensureResponse(response: Response | undefined): Response {
   return response as Response
 }
 
-function setStaffContext(context: {
+interface StaffContextInput {
   permissionOverrides?: Array<{ key: string; allowed: boolean }>
   courseAccessRestricted?: boolean
   courseAccess?: Array<{ courseId: string }>
-}) {
-  mocks.prisma.user.findUnique.mockResolvedValue({
+}
+
+function staffContextRow(context: StaffContextInput = {}) {
+  return {
     courseAccessRestricted: context.courseAccessRestricted ?? false,
     permissionOverrides: context.permissionOverrides ?? [],
     courseAccess: context.courseAccess ?? []
-  })
+  }
+}
+
+// 交易內重查到的權限。預設與路由守衛讀到的相同；setTransactionStaffContext 可單獨
+// 改寫，模擬「守衛通過之後、交易開始之前」權限被管理員收回。
+let transactionStaffContext = staffContextRow()
+
+function setStaffContext(context: StaffContextInput) {
+  mocks.prisma.user.findUnique.mockResolvedValue(staffContextRow(context))
+  transactionStaffContext = staffContextRow(context)
+}
+
+function setTransactionStaffContext(context: StaffContextInput) {
+  transactionStaffContext = staffContextRow(context)
 }
 
 function signInAs(user: { id: string; email: string; role: string }) {
@@ -146,11 +161,8 @@ const coursePayload = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.prisma.user.findUnique.mockResolvedValue({
-    courseAccessRestricted: false,
-    permissionOverrides: [],
-    courseAccess: []
-  })
+  mocks.prisma.user.findUnique.mockResolvedValue(staffContextRow())
+  transactionStaffContext = staffContextRow()
   mocks.tx.course.create.mockImplementation(async ({ data }: any) => ({
     id: "course-new",
     ...data,
@@ -164,8 +176,20 @@ beforeEach(() => {
     updatedAt: new Date()
   }))
   mocks.tx.user.findUnique.mockImplementation(async ({ where }: any) => {
-    if (where.id === "admin-1") return { id: "admin-1", email: "admin@example.test", role: "admin" }
-    if (where.id === "user-1") return { id: "user-1", email: "staff@example.test", role: "user" }
+    if (where.id === "admin-1")
+      return {
+        id: "admin-1",
+        email: "admin@example.test",
+        role: "admin",
+        ...transactionStaffContext
+      }
+    if (where.id === "user-1")
+      return {
+        id: "user-1",
+        email: "staff@example.test",
+        role: "user",
+        ...transactionStaffContext
+      }
     if (where.id === "target-admin")
       return { id: "target-admin", email: "boss@example.test", role: "admin" }
     if (where.id === "target-user")
@@ -326,8 +350,6 @@ describe("student mutations under course access restriction", () => {
       courseAccessRestricted: true,
       courseAccess: [{ courseId: "course-1" }]
     })
-    // 交易內會重查操作者的權限覆寫。
-    mocks.tx.userPermission.findMany.mockResolvedValue(overrides)
   }
 
   beforeEach(() => {
@@ -380,6 +402,47 @@ describe("student mutations under course access restriction", () => {
     const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
     expect(response.status).toBe(403)
     expect(mocks.tx.student.update).not.toHaveBeenCalled()
+  })
+
+  it("blocks an edit when course access was revoked after the route guard passed", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    // 守衛讀到的仍是舊清單（含 course-1）；交易內重查時管理員已收回所有課程。
+    setTransactionStaffContext({ courseAccessRestricted: true, courseAccess: [] })
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it("blocks an edit when student_update was revoked after the route guard passed", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    setTransactionStaffContext({
+      permissionOverrides: [{ key: "student_update", allowed: false }],
+      courseAccessRestricted: true,
+      courseAccess: [{ courseId: "course-1" }]
+    })
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.findUnique).not.toHaveBeenCalled()
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+  })
+
+  it("blocks a delete when the remaining course access was revoked mid-request", async () => {
+    signInAsRestrictedStaff({ canDelete: true })
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    setTransactionStaffContext({
+      permissionOverrides: [{ key: "student_delete", allowed: true }],
+      courseAccessRestricted: true,
+      courseAccess: [{ courseId: "course-9" }]
+    })
+    const response = ensureResponse(
+      await deleteStudent(deleteRequest("/api/students/student-1"), routeParams)
+    )
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.delete).not.toHaveBeenCalled()
+    expect(mocks.tx.attendanceRecord.deleteMany).not.toHaveBeenCalled()
   })
 
   it("does not run the scope lookup for unrestricted staff", async () => {

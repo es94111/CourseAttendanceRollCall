@@ -2,11 +2,14 @@ import type { Prisma } from "@prisma/client"
 
 // 受課程存取限制的工作人員對「學生」的異動範圍。
 //
-// 學生是跨課程共用的全域資料（同一位學生可同時選修多門課），名冊本身對所有
-// 工作人員可見，才能把既有學生加入自己的課程。但「修改」與「刪除」會影響該
-// 學生在其他課程的身分綁定與出席紀錄，因此受限使用者只能異動「所有選課與紀錄都
-// 落在自己可存取課程內」的學生；admin 與未受限使用者（restrictedCourseIds 為 null）
-// 不受影響。
+// 學生是跨課程共用的全域資料（同一位學生可同時選修多門課）。
+//
+// 可見範圍：受限使用者的名冊只列出「至少選修一門其可存取課程」的學生。要把其他
+// 課程的既有學生加進自己的課程時，改用該課程的跨課程搜尋（只回傳姓名與學號）。
+//
+// 異動範圍：「修改」與「刪除」會影響學生在其他課程的身分綁定與出席紀錄，因此受限
+// 使用者只能異動「所有選課與紀錄都落在自己可存取課程內」的學生；admin 與未受限
+// 使用者（restrictedCourseIds 為 null）不受影響。
 //
 // 編輯與刪除採用同一條規則。編輯不能放寬成「只要有一門課在自己清單內」：受限
 // 使用者可以把任何既有學生加入自己的課程，放寬後只要先加選再編輯，就能改寫其他
@@ -19,6 +22,53 @@ export const STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE =
   "此學生在你無權存取的課程仍有選課或出席紀錄，請由管理員處理"
 
 type ScopeDb = Pick<Prisma.TransactionClient, "courseEnrollment" | "attendanceSession">
+type StudentDb = Pick<Prisma.TransactionClient, "student">
+
+/**
+ * 名冊可見範圍的查詢條件：未受限（null）不加條件；受限時只列出至少選修一門可存取
+ * 課程的學生。尚未加入任何課程的學生對受限使用者不可見。
+ */
+export function visibleStudentWhere(
+  restrictedCourseIds: string[] | null
+): Prisma.StudentWhereInput {
+  if (restrictedCourseIds === null) return {}
+  return { enrollments: { some: { courseId: { in: restrictedCourseIds } } } }
+}
+
+/**
+ * isStudentWithinCourseScope 的批次版本：在 within 指定的學生之中，找出「在可存取
+ * 課程之外仍有選課或出席／請假紀錄」的學生 ID。名冊頁用它決定編輯／刪除按鈕是否
+ * 可用；實際的權限判斷仍由 API 在交易內執行。
+ */
+export async function findStudentIdsOutsideCourseScope(
+  db: StudentDb,
+  restrictedCourseIds: string[] | null,
+  within: Prisma.StudentWhereInput
+): Promise<Set<string>> {
+  if (restrictedCourseIds === null) return new Set()
+  const outside = { courseId: { notIn: restrictedCourseIds } }
+  const rows = await db.student.findMany({
+    where: {
+      AND: [
+        within,
+        {
+          OR: [
+            { enrollments: { some: outside } },
+            { records: { some: { session: outside } } },
+            { leaveRecords: { some: { session: outside } } }
+          ]
+        }
+      ]
+    },
+    select: { id: true }
+  })
+  return new Set(rows.map((row) => row.id))
+}
+
+/** 讓使用者輸入的 %、_ 與 \ 在 LIKE／ILIKE 查詢中只代表字元本身。 */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`)
+}
 
 export interface StudentCourseFootprint {
   /** 學生目前選修的課程 */

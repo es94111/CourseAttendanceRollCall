@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   error,
   handleRouteError,
@@ -44,6 +45,11 @@ export async function POST(request: Request) {
     })
 
     const { record } = await withAuditTransaction(async (tx, audit) => {
+      await assertActorScope(tx, guard.user, {
+        permission: "attendance_override",
+        courseId: session.courseId,
+        courseNotFoundMessage: "點名 Session 不存在"
+      })
       const leave = await tx.leaveRecord.create({
         data: { ...parsed.data, createdBy: guard.user.id }
       })

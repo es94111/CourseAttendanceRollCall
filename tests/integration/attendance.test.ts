@@ -43,6 +43,12 @@ const prismaMock = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
+// 超出即時寫入額度的錯誤事件改走暫存佇列（佇列本身在 event-spool.test.ts 驗證）。
+const spoolMock = vi.hoisted(() => ({
+  enqueueSpooledEvent: vi.fn((_queue: string, _row: Record<string, unknown>) => true),
+  newEventIdentity: () => ({ id: crypto.randomUUID(), occurredAt: new Date().toISOString() })
+}))
+vi.mock("@/lib/event-spool", () => spoolMock)
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(async () => ({
     user: { id: "user-1", email: "ming@school.edu", name: "王小明", role: "student" }
@@ -634,8 +640,8 @@ describe("POST /api/attendance — rate limit", () => {
     expect(statuses[60]).toBe(429)
     expect(prismaMock.attendanceSession.findUnique).not.toHaveBeenCalled()
 
-    // 格式錯誤的請求歸屬到登入帳號，因此受該帳號自己的錯誤紀錄額度（每分鐘 30 筆）
-    // 約束，不會佔用所有流程共用的額度。
+    // 格式錯誤的請求歸屬到登入帳號，因此受該帳號自己的即時寫入額度（每分鐘 30 筆）
+    // 約束，不會佔用所有流程共用的額度；超出的 30 筆改走分批寫入，一筆都不會少。
     const validationEvents = prismaMock.errorEvent.create.mock.calls
       .map((call) => (call as unknown as [{ data: Record<string, unknown> }])[0].data)
       .filter((data) => data.code === "VALIDATION_ERROR")
@@ -646,5 +652,10 @@ describe("POST /api/attendance — rate limit", () => {
       path: "/api/attendance",
       method: "POST"
     })
+    const queuedEvents = spoolMock.enqueueSpooledEvent.mock.calls
+      .map((call) => call[1])
+      .filter((row) => row.code === "VALIDATION_ERROR")
+    expect(queuedEvents).toHaveLength(30)
+    expect(queuedEvents[0]).toMatchObject({ userId: "user-1", path: "/api/attendance" })
   })
 })

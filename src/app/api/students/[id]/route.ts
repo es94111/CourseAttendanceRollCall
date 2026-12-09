@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import { assertAdminRemains, withPermissionTransaction } from "@/lib/admin-users"
 import {
   ApiRouteError,
@@ -30,14 +31,16 @@ export async function PATCH(request: Request, props: any) {
     // 學生資料更新與稽核同一交易：前像（existing）在交易內讀取，變更判定與
     // oldValue 才不會被並行編輯污染；稽核失敗時更新會回滾。
     const student = await withAuditTransaction(async (tx, audit) => {
+      // 以交易當下的權限與課程範圍為準，不沿用請求開頭讀到的快照。
+      const scope = await assertActorScope(tx, guard.user, { permission: "student_update" })
       const existing = await tx.student.findUnique({ where: { id: params.id } })
       if (!existing) throw new ApiRouteError("學生不存在", 404)
       // 受課程限制的使用者只能編輯完全落在自己課程範圍內的學生：姓名、學號與 Email
       // 都是跨課程共用的身分資料，改 Email 還會解除／改綁學生的登入身分，不可讓無權
       // 存取該課程的人影響其他課程的點名。
-      if (guard.user.restrictedCourseIds) {
+      if (scope.restrictedCourseIds) {
         const footprint = await loadStudentCourseFootprint(tx, existing.id)
-        if (!isStudentWithinCourseScope(guard.user.restrictedCourseIds, footprint)) {
+        if (!isStudentWithinCourseScope(scope.restrictedCourseIds, footprint)) {
           throw new ApiRouteError(STUDENT_EDIT_OUT_OF_SCOPE_MESSAGE, 403, {
             code: "FORBIDDEN",
             userId: guard.user.id,
@@ -119,7 +122,7 @@ export async function DELETE(request: Request, props: any) {
   try {
     const url = new URL(request.url)
     if (url.searchParams.get("confirmed") !== "true") return error("需二次確認刪除學生", 400)
-    await withPermissionTransaction(guard.user.id, "student_delete", async (tx, audit) => {
+    await withPermissionTransaction(guard.user, "student_delete", async (tx, audit, scope) => {
       const student = await tx.student.findUnique({
         where: { id: params.id },
         include: { user: { select: { role: true } } }
@@ -129,10 +132,10 @@ export async function DELETE(request: Request, props: any) {
         throw new ApiRouteError("不可透過刪除學生刪除自己的管理員帳號", 400)
       }
       // 刪除會移除學生在所有課程的出席與請假紀錄；受課程限制的使用者不得藉此
-      // 刪掉自己無權存取課程的資料。
-      if (guard.user.restrictedCourseIds) {
+      // 刪掉自己無權存取課程的資料。範圍以交易當下的課程清單為準。
+      if (scope.restrictedCourseIds) {
         const footprint = await loadStudentCourseFootprint(tx, student.id)
-        if (!isStudentWithinCourseScope(guard.user.restrictedCourseIds, footprint)) {
+        if (!isStudentWithinCourseScope(scope.restrictedCourseIds, footprint)) {
           throw new ApiRouteError(STUDENT_DELETE_OUT_OF_SCOPE_MESSAGE, 403, {
             code: "FORBIDDEN",
             userId: guard.user.id,
@@ -147,7 +150,7 @@ export async function DELETE(request: Request, props: any) {
         student.userId &&
         student.user &&
         student.user.role !== "student" &&
-        guard.user.role !== "admin"
+        scope.role !== "admin"
       ) {
         throw new ApiRouteError("學生綁定的帳號為工作人員帳號，僅管理員可刪除", 403)
       }

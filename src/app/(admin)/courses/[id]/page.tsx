@@ -15,6 +15,7 @@ import { getPreferences } from "@/lib/i18n-server"
 import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
 import { sessionStatusLabel } from "@/lib/status-label"
+import { findStudentIdsOutsideCourseScope } from "@/lib/student-scope"
 
 export default async function CourseDetailPage(props: any) {
   const params = await props.params
@@ -35,6 +36,11 @@ export default async function CourseDetailPage(props: any) {
   })
   if (!course) notFound()
   const readonly = course.status === "archived"
+  // 同時選修其他（操作者無權存取）課程的學生只能由管理員編輯或刪除個資：按鈕停用，
+  // API 也會在交易內再檢查一次。
+  const adminOnlyIds = await findStudentIdsOutsideCourseScope(prisma, staff.restrictedCourseIds, {
+    enrollments: { some: { courseId: course.id } }
+  })
   const activeSession = course.sessions.find((session) => session.status === "active")
   const sessionsWithOrder = course.sessions.map((session) => ({
     ...session,
@@ -155,7 +161,8 @@ export default async function CourseDetailPage(props: any) {
             id: item.student.id,
             studentCode: item.student.studentCode,
             name: item.student.name,
-            googleEmail: item.student.googleEmail
+            googleEmail: item.student.googleEmail,
+            adminOnly: adminOnlyIds.has(item.student.id)
           }))}
         />
       </section>
@@ -163,10 +170,7 @@ export default async function CourseDetailPage(props: any) {
       {!readonly && permissions.student_create && (
         <div className="roster-tools-grid">
           <StudentManager courseId={course.id} />
-          <ExistingStudentPicker
-            courseId={course.id}
-            enrolledStudentIds={course.enrollments.map((enrollment) => enrollment.studentId)}
-          />
+          <ExistingStudentPicker courseId={course.id} />
           <StudentImportDialog courseId={course.id} />
         </div>
       )}

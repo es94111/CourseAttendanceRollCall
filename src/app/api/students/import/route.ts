@@ -1,4 +1,5 @@
-import { error, handleRouteError, json, requirePermission } from "@/lib/api"
+import { assertActorScope } from "@/lib/actor-scope"
+import { ApiRouteError, error, handleRouteError, json, requirePermission } from "@/lib/api"
 import { writeAuditLogBestEffort } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
@@ -56,6 +57,9 @@ export async function POST(request: Request) {
     const errors: Array<{ row: number; reason: string }> = []
     const dbFailures: Array<{ row: number; studentCode: string | null }> = []
     let successCount = 0
+    // 匯入途中權限或課程存取被收回時，停止處理剩餘的列。
+    let revoked: ApiRouteError | null = null
+    const importCourseId = typeof courseId === "string" && courseId ? courseId : null
 
     for (const row of rows) {
       if (!row.name) {
@@ -89,6 +93,12 @@ export async function POST(request: Request) {
       if (row.googleEmail) seenEmails.add(row.googleEmail)
       try {
         await prisma.$transaction(async (tx) => {
+          // 每一列各自一筆交易，因此每一列都以當下的權限與課程範圍為準。
+          await assertActorScope(tx, guard.user, {
+            permission: "student_create",
+            courseId: importCourseId,
+            courseNotFoundMessage: "課程不存在或已封存"
+          })
           const student = await tx.student.create({
             data: {
               studentCode: row.studentCode || null,
@@ -103,7 +113,11 @@ export async function POST(request: Request) {
           }
         })
         successCount += 1
-      } catch {
+      } catch (cause) {
+        if (cause instanceof ApiRouteError) {
+          revoked = cause
+          break
+        }
         errors.push({ row: row.row, reason: "學號或 Google Email 已存在" })
         dbFailures.push({ row: row.row, studentCode: row.studentCode || null })
       }
@@ -143,6 +157,8 @@ export async function POST(request: Request) {
       })
     }
 
+    // 已匯入的列各自提交且已寫入上方的摘要稽核；回應則如實反映權限已被收回。
+    if (revoked) return handleRouteError(revoked)
     return json({ successCount, skipCount: errors.length, errors })
   } catch (cause) {
     if (cause instanceof RequestSecurityError) return error(cause.message, cause.status)

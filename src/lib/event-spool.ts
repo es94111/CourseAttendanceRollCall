@@ -1,0 +1,446 @@
+import { randomUUID } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+import type { Prisma } from "@prisma/client"
+import { auditLogger, logger } from "@/lib/logger"
+import { prisma } from "@/lib/prisma"
+
+// 事件暫存佇列：錯誤事件與連線封鎖稽核「每一筆都要保存」，但不能讓尖峰流量
+// （尤其是未登入就能觸發的請求）變成等量的資料庫寫入。
+//
+// 做法是把「保存」和「寫入資料庫」拆開：
+// 1. 超出即時寫入額度的事件，先同步附加到本機的暫存檔（一行一筆 JSON）。這一步不
+//    碰資料庫，成本固定，事件在回應送出前就已經落地。
+// 2. 背景排程每秒把暫存檔分批寫入資料庫，每秒最多 MAX_BATCHES_PER_TICK 批、每批
+//    BATCH_ROWS 筆。資料庫看到的是固定節奏的批次寫入，不是與請求數等量的單筆寫入。
+//
+// 可靠性：
+// - 每筆事件在進入暫存檔時就決定好 id；寫入資料庫時使用 skipDuplicates，因此同一個
+//   檔案被重複處理（程序在寫入後、刪檔前中斷）也不會產生重複紀錄。
+// - 兩張紀錄表的 createdAt 一律由資料庫在寫入當下決定（log_retention_protection 的
+//   trigger 會覆寫呼叫端給的時間，避免有人回填日期繞過保留期限）。這條規則維持不變；
+//   分批寫入的事件另外把實際發生時間記在 occurredAt（錯誤事件放在 context、封鎖稽核
+//   放在 target），管理員看得到事件真正發生的時間。
+// - 暫存檔寫入成功後才刪除；資料庫暫時無法寫入時檔案保留，之後自動重試。
+// - 程序重啟後會接手上一個程序留下的檔案。前提是暫存目錄位於會保留的磁碟
+//   （預設為 logs/spool，請與 logs 一樣掛載 Volume）；容器檔案系統若每次部署都重建，
+//   尚未寫入資料庫的事件會隨容器消失。
+// - 事件只附加到檔案、不逐筆 fsync：程序當掉不會遺失，但主機斷電可能遺失最後一秒
+//   內尚未落盤的事件。
+//
+// 這裡不設「超過就丟棄」的上限：持續的洪水流量會讓暫存檔與資料表持續成長，只受
+// 紀錄保留期限約束。流量本身的節流應放在應用程式之前（例如 Cloudflare 的速率限制）。
+
+export type SpoolQueue = "error-event" | "block-audit"
+
+/** 寫入 ErrorEvent 資料表的一列；id 與 occurredAt（ISO 時間）在事件發生時決定。 */
+export interface SpooledErrorEvent {
+  id: string
+  occurredAt: string
+  code: string
+  severity: string
+  httpStatus: number
+  message: string
+  path: string | null
+  method: string | null
+  courseId: string | null
+  sessionId: string | null
+  studentId: string | null
+  userId: string | null
+  userEmail: string | null
+  ipAddress: string | null
+  ipCountry: string | null
+  userAgent: string | null
+  context?: unknown
+}
+
+/** 寫入 AuditLog 資料表的一列；id 與 occurredAt（ISO 時間）在事件發生時決定。 */
+export interface SpooledAuditLog {
+  id: string
+  occurredAt: string
+  eventType: string
+  actorId: string | null
+  actorEmail: string
+  target: unknown
+  reason: string | null
+  ipAddress: string | null
+  userAgent: string | null
+}
+
+interface SpoolRowByQueue {
+  "error-event": SpooledErrorEvent
+  "block-audit": SpooledAuditLog
+}
+
+const QUEUES: SpoolQueue[] = ["error-event", "block-audit"]
+
+/** 每批寫入資料庫的筆數，也是單一暫存檔的筆數上限。 */
+export const BATCH_ROWS = 200
+/** 每次排程最多寫入的批數：寫入速度上限為 BATCH_ROWS × MAX_BATCHES_PER_TICK 筆／秒。 */
+export const MAX_BATCHES_PER_TICK = 5
+const FLUSH_INTERVAL_MS = 1_000
+const MAX_RETRY_DELAY_MS = 30_000
+// 其他程序留下的未封存檔案：超過這段時間沒有變動就視為該程序已結束，由目前程序接手。
+// 運作中的程序每秒都會封存自己的檔案，不會留下這麼舊的未封存檔。
+const ORPHAN_AFTER_MS = 60_000
+const BACKLOG_WARN_FILES = 100
+const NOTICE_INTERVAL_MS = 60_000
+
+const OPEN_SUFFIX = ".open.jsonl"
+const READY_SUFFIX = ".ready.jsonl"
+
+interface OpenFile {
+  fd: number
+  filePath: string
+  rows: number
+}
+
+interface SpoolState {
+  instanceId: string
+  sequence: number
+  open: Partial<Record<SpoolQueue, OpenFile>>
+  timer: ReturnType<typeof setTimeout> | null
+  running: Promise<void> | null
+  failures: number
+  /** 資料庫寫入失敗後的退避期限；在此之前只封存檔案，不再嘗試寫入。 */
+  retryAt: number
+  lastNoticeAt: Record<string, number>
+  shutdownRegistered: boolean
+}
+
+declare global {
+  var __rollcallEventSpool: SpoolState | undefined
+}
+
+// 以 globalThis 保存狀態：開發模式的模組熱重載不會產生第二組檔案控制代碼與排程。
+function state(): SpoolState {
+  globalThis.__rollcallEventSpool ??= {
+    instanceId: `${process.pid}-${randomUUID().slice(0, 8)}`,
+    sequence: 0,
+    open: {},
+    timer: null,
+    running: null,
+    failures: 0,
+    retryAt: 0,
+    lastNoticeAt: {},
+    shutdownRegistered: false
+  }
+  return globalThis.__rollcallEventSpool
+}
+
+export function eventSpoolDirectory() {
+  return path.resolve(process.env.EVENT_SPOOL_DIR || path.join("logs", "spool"))
+}
+
+/** 產生事件的 id 與發生時間；即時寫入與暫存寫入共用，重試時才不會變成另一筆紀錄。 */
+export function newEventIdentity() {
+  return { id: randomUUID(), occurredAt: new Date().toISOString() }
+}
+
+function errorMessage(cause: unknown) {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+function noticeDue(key: string, now = Date.now()) {
+  const current = state()
+  if (now - (current.lastNoticeAt[key] ?? Number.NEGATIVE_INFINITY) < NOTICE_INTERVAL_MS) {
+    return false
+  }
+  current.lastNoticeAt[key] = now
+  return true
+}
+
+function openFileFor(queue: SpoolQueue): OpenFile {
+  const current = state()
+  const existing = current.open[queue]
+  if (existing) return existing
+  const directory = eventSpoolDirectory()
+  fs.mkdirSync(directory, { recursive: true })
+  const filePath = path.join(directory, `${queue}.${current.instanceId}${OPEN_SUFFIX}`)
+  const opened: OpenFile = { fd: fs.openSync(filePath, "a"), filePath, rows: 0 }
+  current.open[queue] = opened
+  return opened
+}
+
+/** 封存目前程序的未封存檔：關閉後改名為 ready，交給排程寫入資料庫。 */
+function sealOpenFile(queue: SpoolQueue) {
+  const current = state()
+  const opened = current.open[queue]
+  if (!opened) return
+  delete current.open[queue]
+  // 以檔案實際大小判斷有沒有內容，不依賴記憶體中的計數。
+  let size = 0
+  try {
+    size = fs.fstatSync(opened.fd).size
+    fs.closeSync(opened.fd)
+  } catch {
+    // 控制代碼異常時保守視為有內容，改名後交給排程處理。
+    size = 1
+  }
+  if (size === 0) {
+    fs.rmSync(opened.filePath, { force: true })
+    return
+  }
+  current.sequence += 1
+  const name = `${queue}.${Date.now()}-${current.instanceId}-${String(current.sequence).padStart(6, "0")}${READY_SUFFIX}`
+  fs.renameSync(opened.filePath, path.join(path.dirname(opened.filePath), name))
+}
+
+function sealAllOpenFiles() {
+  for (const queue of QUEUES) {
+    try {
+      sealOpenFile(queue)
+    } catch (cause) {
+      logger.error("event_spool_seal_failed", { queue, error: errorMessage(cause) })
+    }
+  }
+}
+
+/**
+ * 把一筆事件附加到暫存檔。同步完成：回傳 true 時事件已寫入檔案，之後由排程分批寫入
+ * 資料庫。回傳 false 表示暫存檔無法寫入（磁碟已滿、目錄不可寫），呼叫端必須改走
+ * 即時寫入，不可當作已保存。
+ */
+export function enqueueSpooledEvent<Q extends SpoolQueue>(
+  queue: Q,
+  row: SpoolRowByQueue[Q]
+): boolean {
+  try {
+    const opened = openFileFor(queue)
+    fs.writeSync(opened.fd, `${JSON.stringify(row)}\n`)
+    opened.rows += 1
+    if (opened.rows >= BATCH_ROWS) sealOpenFile(queue)
+  } catch (cause) {
+    if (noticeDue("write_failed")) {
+      logger.error("event_spool_write_failed", {
+        queue,
+        directory: eventSpoolDirectory(),
+        error: errorMessage(cause)
+      })
+    }
+    return false
+  }
+  scheduleFlush(FLUSH_INTERVAL_MS)
+  return true
+}
+
+function scheduleFlush(delayMs: number) {
+  const current = state()
+  if (current.timer) return
+  current.timer = setTimeout(() => {
+    current.timer = null
+    void flushEventSpool()
+  }, delayMs)
+  // 不讓排程阻止程序結束；結束前尚未寫入的事件留在暫存檔，由下一個程序接手。
+  current.timer.unref?.()
+}
+
+interface PendingFile {
+  queue: SpoolQueue
+  filePath: string
+}
+
+function parseQueue(fileName: string): SpoolQueue | null {
+  return QUEUES.find((queue) => fileName.startsWith(`${queue}.`)) ?? null
+}
+
+/** 列出待寫入的檔案（依檔名排序即依封存時間排序），並接手其他程序遺留的未封存檔。 */
+function collectPendingFiles(): PendingFile[] {
+  const directory = eventSpoolDirectory()
+  let names: string[]
+  try {
+    names = fs.readdirSync(directory)
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw cause
+  }
+  const current = state()
+  const ownOpen = new Set(
+    Object.values(current.open).map((opened) => path.basename(opened.filePath))
+  )
+  const pending: PendingFile[] = []
+  for (const name of names.sort()) {
+    const queue = parseQueue(name)
+    if (!queue) continue
+    const filePath = path.join(directory, name)
+    if (name.endsWith(READY_SUFFIX)) {
+      pending.push({ queue, filePath })
+      continue
+    }
+    if (!name.endsWith(OPEN_SUFFIX) || ownOpen.has(name)) continue
+    try {
+      if (Date.now() - fs.statSync(filePath).mtimeMs < ORPHAN_AFTER_MS) continue
+      current.sequence += 1
+      const adopted = path.join(
+        directory,
+        `${queue}.${Date.now()}-${current.instanceId}-${String(current.sequence).padStart(6, "0")}${READY_SUFFIX}`
+      )
+      fs.renameSync(filePath, adopted)
+      pending.push({ queue, filePath: adopted })
+    } catch {
+      // 已被另一個程序接手，或仍被開啟中無法改名：下次排程再看。
+    }
+  }
+  return pending
+}
+
+function readRows(file: PendingFile): unknown[] {
+  const rows: unknown[] = []
+  const lines = fs.readFileSync(file.filePath, "utf8").split("\n")
+  for (const line of lines) {
+    if (!line.trim()) continue
+    try {
+      rows.push(JSON.parse(line))
+    } catch {
+      // 只可能是程序在寫入途中被強制結束留下的半行；把原文留在檔案日誌，不靜默丟棄。
+      logger.error("event_spool_unreadable_line", { queue: file.queue, line: line.slice(0, 2000) })
+    }
+  }
+  return rows
+}
+
+function plainObject(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+// createdAt 不由這裡指定（資料庫會以寫入當下的時間為準）；實際發生時間併入 JSON 欄位。
+function toErrorEventData(row: SpooledErrorEvent): Prisma.ErrorEventCreateManyInput {
+  const { occurredAt, context, ...columns } = row
+  return {
+    ...columns,
+    context: { ...plainObject(context), occurredAt } as Prisma.InputJsonValue
+  } as Prisma.ErrorEventCreateManyInput
+}
+
+function toAuditLogData(row: SpooledAuditLog): Prisma.AuditLogCreateManyInput {
+  const { occurredAt, target, ...columns } = row
+  return {
+    ...columns,
+    target: { ...plainObject(target), occurredAt } as Prisma.InputJsonValue
+  } as Prisma.AuditLogCreateManyInput
+}
+
+async function writeBatch(file: PendingFile, rows: unknown[]) {
+  if (rows.length === 0) return
+  if (file.queue === "error-event") {
+    await prisma.errorEvent.createMany({
+      data: (rows as SpooledErrorEvent[]).map(toErrorEventData),
+      skipDuplicates: true
+    })
+    return
+  }
+  const created = await prisma.auditLog.createManyAndReturn({
+    data: (rows as SpooledAuditLog[]).map(toAuditLogData),
+    skipDuplicates: true
+  })
+  // 與即時寫入相同：資料庫確認寫入後才寫稽核檔案副本，失敗只通報不影響已保存的紀錄。
+  for (const record of created) {
+    try {
+      auditLogger.info("audit", record)
+    } catch (cause) {
+      console.error("[audit] failed to write audit log file entry", errorMessage(cause))
+    }
+  }
+}
+
+async function flushOnce() {
+  const current = state()
+  // 先封存自己手上的檔案：這一步只動本機檔案，資料庫無法寫入時也照常進行。
+  sealAllOpenFiles()
+  const pending = collectPendingFiles()
+  if (pending.length > BACKLOG_WARN_FILES && noticeDue("backlog")) {
+    logger.warn("event_spool_backlog", {
+      pendingFiles: pending.length,
+      approximateRows: pending.length * BATCH_ROWS,
+      directory: eventSpoolDirectory()
+    })
+  }
+  if (Date.now() < current.retryAt) {
+    if (pending.length > 0) scheduleFlush(Math.max(current.retryAt - Date.now(), FLUSH_INTERVAL_MS))
+    return
+  }
+  let written = 0
+  for (const file of pending.slice(0, MAX_BATCHES_PER_TICK)) {
+    try {
+      await writeBatch(file, readRows(file))
+      fs.rmSync(file.filePath, { force: true })
+      written += 1
+    } catch (cause) {
+      current.failures += 1
+      if (noticeDue("flush_failed")) {
+        logger.error("event_spool_flush_failed", {
+          queue: file.queue,
+          pendingFiles: pending.length,
+          error: errorMessage(cause)
+        })
+      }
+      // 檔案保留；退避後重試，避免資料庫異常時每秒重複失敗。
+      const delay = Math.min(FLUSH_INTERVAL_MS * 2 ** current.failures, MAX_RETRY_DELAY_MS)
+      current.retryAt = Date.now() + delay
+      scheduleFlush(delay)
+      return
+    }
+  }
+  current.failures = 0
+  current.retryAt = 0
+  // 還有檔案沒處理完，或這段期間又有新事件進來時才排下一次；
+  // 沒有待處理的事件就不再排程，閒置的服務不會因此產生任何資料庫流量。
+  const hasOpenRows = Object.values(current.open).some((opened) => opened.rows > 0)
+  if (pending.length > written || hasOpenRows) scheduleFlush(FLUSH_INTERVAL_MS)
+}
+
+/**
+ * 執行一輪分批寫入（最多 MAX_BATCHES_PER_TICK 批）。排程會自動呼叫；同一時間只會有
+ * 一輪在執行。永不拋出例外。
+ */
+export function flushEventSpool(): Promise<void> {
+  const current = state()
+  if (current.running) return current.running
+  current.running = flushOnce()
+    .catch((cause) => {
+      if (noticeDue("flush_crashed")) {
+        logger.error("event_spool_flush_failed", { error: errorMessage(cause) })
+      }
+      scheduleFlush(MAX_RETRY_DELAY_MS)
+    })
+    .finally(() => {
+      current.running = null
+    })
+  return current.running
+}
+
+/**
+ * 服務啟動時呼叫：接手上一個程序留下的暫存檔，並在收到停止訊號時把手上的事件封存，
+ * 讓下一個程序可以接手。
+ */
+export function startEventSpool() {
+  const current = state()
+  scheduleFlush(0)
+  // 上一個程序剛結束時，它的未封存檔還不夠舊；稍後再檢查一次才接得到。
+  setTimeout(() => void flushEventSpool(), ORPHAN_AFTER_MS + 15_000).unref?.()
+  if (current.shutdownRegistered) return
+  current.shutdownRegistered = true
+  const onShutdown = () => {
+    sealAllOpenFiles()
+    void flushEventSpool()
+  }
+  process.once("SIGTERM", onShutdown)
+  process.once("SIGINT", onShutdown)
+}
+
+/** 僅供測試：關閉檔案控制代碼並清掉排程，讓每個測試從乾淨的狀態開始。 */
+export function resetEventSpoolForTests() {
+  const current = globalThis.__rollcallEventSpool
+  if (!current) return
+  if (current.timer) clearTimeout(current.timer)
+  for (const opened of Object.values(current.open)) {
+    try {
+      fs.closeSync(opened.fd)
+    } catch {
+      // 測試清理：忽略已關閉的控制代碼。
+    }
+  }
+  globalThis.__rollcallEventSpool = undefined
+}
