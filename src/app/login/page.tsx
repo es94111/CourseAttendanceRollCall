@@ -18,7 +18,8 @@ const LOGIN_ERROR_CODES: Record<string, ErrorEventCode> = {
   "account-mismatch": "ACCOUNT_MISMATCH",
   "connection-blocked": "CONNECTION_BLOCKED",
   "turnstile-failed": "TURNSTILE_FAILED",
-  "domain-not-allowed": "DOMAIN_NOT_ALLOWED"
+  "domain-not-allowed": "DOMAIN_NOT_ALLOWED",
+  "email-unverified": "FORBIDDEN"
 }
 
 export default async function LoginPage({
@@ -153,6 +154,20 @@ export default async function LoginPage({
                       "本系統限制 Google 網域，請聯絡管理員確認你的帳號可登入。",
                       "Google domains are restricted. Please ask the administrator to confirm your account can sign in."
                     )}
+              </p>
+              {errorCode && <ErrorCodeBadge code={errorCode} />}
+            </div>
+          )}
+          {error === "email-unverified" && (
+            <div className="status-card error">
+              <strong>
+                {t("Google 帳號的 Email 尚未驗證", "Google account email not verified")}
+              </strong>
+              <p style={{ margin: 0 }}>
+                {t(
+                  "請先在 Google 帳號完成 Email 驗證，或改用已驗證的 Google 帳號登入。",
+                  "Verify the email address on your Google account first, or sign in with a verified Google account."
+                )}
               </p>
               {errorCode && <ErrorCodeBadge code={errorCode} />}
             </div>

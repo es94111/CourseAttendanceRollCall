@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   ApiRouteError,
   error,
@@ -27,6 +28,11 @@ export async function POST(_request: Request, props: any) {
     // 重新開啟與稽核同一交易：稽核失敗時場次維持原本狀態。
     await withAuditTransaction(
       async (tx, audit) => {
+        await assertActorScope(tx, guard.user, {
+          permission: "session_open",
+          courseId: existing.courseId,
+          courseNotFoundMessage: "點名 Session 不存在"
+        })
         const course = await lockCourse(tx, existing.courseId, "manage")
         if (!course) throw new ApiRouteError("點名 Session 不存在", 404)
         if (course.status === "archived") {

@@ -2,7 +2,7 @@
 
 以 Next.js（App Router）打造的全端課程點名系統。管理員可建立課程、匯入學生名單、開啟動態 QR Code 點名 Session；學生使用 Google 帳號掃描 QR Code 完成點名。系統自動統計出席率，並支援含 PII 警告的 CSV 匯出與雙軌稽核日誌。
 
-> **目前版本**：0.13.4（開發中）
+> **目前版本**：0.13.6（開發中）
 > **版本歷程**：[changelog.json](./changelog.json)
 > **功能規格**：[specs/001-course-attendance-rollcall/spec.md](./specs/001-course-attendance-rollcall/spec.md)
 > **實作計畫**：[specs/001-course-attendance-rollcall/plan.md](./specs/001-course-attendance-rollcall/plan.md)
@@ -72,6 +72,7 @@ npm run dev
 | `ADMIN_EMAILS` | ✅ | 首次登入即指派為管理員的 Email 白名單，逗號分隔 | `admin@school.edu,dept@school.edu` |
 | `TZ` | 建議 | 應用程式時區，固定為 `Asia/Taipei` | 預設由 Dockerfile 設好 |
 | `AUTH_TRUST_HOST` | 選填 | 反向代理後若需顯式信任 host，可設 `true`；本專案已在 `src/lib/auth.ts` 設 `trustHost: true`，通常不需另外設定 | `true` |
+| `TRUSTED_PROXY_MODE` | 正式環境必須確認 | 決定從哪個標頭取得用戶端 IP（影響連線限制規則、同 IP 代簽上限與稽核紀錄）。設錯會讓用戶端可自行偽造 IP，見下方「[來源 IP 與反向代理](#來源-ip-與反向代理)」 | `cloudflare`（預設）／`forwarded`／`none` |
 | `RAGIC_ENABLED` | 選填 | 啟用 PostgreSQL → Ragic 單向同步 | `false` |
 | `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
 | `RAGIC_FIELD_*` | 啟用 Ragic 時必填 | Ragic 出缺席表單的 Field ID | 依 Ragic 表單欄位設定 |
@@ -260,6 +261,20 @@ TZ=Asia/Taipei
 
 > **反向代理（Nginx／Caddy／Cloudflare）**：本專案在 `src/lib/auth.ts` 已設 `trustHost: true`，反代後仍可正確解析 host。如另有特殊環境，可再加 `AUTH_TRUST_HOST=true`。
 
+##### 來源 IP 與反向代理
+
+用戶端 IP 一律取自轉發標頭，因此 `TRUSTED_PROXY_MODE` 必須與實際部署架構一致。設錯時，用戶端可以自行指定 IP，藉此繞過連線限制規則（IP／國家／ASN）與同 IP 代簽上限，並在稽核紀錄留下假 IP。
+
+| 模式 | 信任的標頭 | 適用情境 |
+|------|-----------|----------|
+| `cloudflare`（預設） | 只信任 `cf-connecting-ip`／`cf-ipcountry` | 所有流量都經過 Cloudflare，**且** origin 只接受 Cloudflare 的連線（防火牆限制來源為 Cloudflare IP，或使用 Cloudflare Tunnel） |
+| `forwarded` | `x-forwarded-for` 最右側欄位 | origin 前方只有一層你自己管理的反向代理（Nginx／Caddy 等），且該代理會覆寫或附加此標頭 |
+| `none` | 不信任任何標頭，IP 一律記為空 | origin 直接對外，或無法確認前方代理的行為 |
+
+- 若平台會提供可直接連線的公開網域（例如 Railway 的預設網域），而你又在前面另外掛了 Cloudflare，攻擊者仍可繞過 Cloudflare 直連 origin 並送出偽造的 `cf-connecting-ip`。這種情況請不要使用 `cloudflare` 模式，除非已確認 origin 無法被直連。
+- 有啟用任何連線限制規則時，無法辨識來源 IP 的請求會一律被拒絕（fail closed）。改用 `none` 前請先停用所有連線限制規則，否則所有人（包含管理員）都會被擋下。
+- 同 IP 代簽上限的行為相反：辨識不出來源 IP 時不會擋人，而是**不會生效**。`none` 模式下這個上限永遠不會套用；其他模式下，沒有帶有效轉發標頭的請求同樣不受它約束。需要這個上限時，請使用能正確取得來源 IP 的模式。
+
 #### 4. 日誌持久化（選用）
 
 掛載 `/app/logs` 以保留稽核日誌的 JSON 檔案：
@@ -309,6 +324,8 @@ docker run -d \
 - 一般應用程式／錯誤日誌：`logs/app-YYYY-MM-DD.log`，保留 90 天。
 - 稽核日誌：`logs/audit-YYYY-MM-DD.log`，固定記錄 info 等級，不受 `LOG_LEVEL` 調高影響；保留 732 天，確保不短於兩個曆年。
 - 每日輪轉、單檔上限 100MB；輪轉清除在寫檔時觸發，不是準時刪除的排程。
+- 事件暫存檔：`logs/spool/`（可用 `EVENT_SPOOL_DIR` 改到其他目錄）。錯誤紀錄與連線封鎖稽核每一筆都會保存；尖峰時超出即時寫入額度的紀錄會先附加到這裡，再由背景排程分批寫入資料庫（每秒最多 5 批、每批 200 筆），寫入成功後才刪除檔案，資料庫寫入異常或失敗原因未明時會保留原檔並自動重試，服務重啟後也會接手處理。因資料格式或欄位驗證而無法保存的個別事件，會連同原因另存為 `*.rejected.jsonl` 並記錄到應用程式日誌（`event_spool_rows_rejected`），供管理員檢查。PostgreSQL 無法保存的字元（NUL 等）會先換成 U+FFFD 再寫入。這個目錄必須位於會保留的磁碟：容器檔案系統若每次部署都重建，尚未寫入資料庫的紀錄會隨容器消失。暫存檔沒有筆數上限，持續的洪水流量會讓暫存檔與資料表持續成長，流量本身的節流請設在應用程式之前（例如 Cloudflare 的速率限制規則）。
+- 紀錄的建立時間一律由資料庫在寫入當下決定（保留期限保護規則），分批寫入的紀錄另外記下實際發生時間 `occurredAt`（錯誤紀錄在補充資訊、封鎖稽核在對象欄位）。
 - 稽核檔案在資料庫寫入成功後才寫出，包含已儲存的紀錄 ID 與時間，方便對帳；非同步檔案寫入與資料庫**並非原子交易**，程序中止或磁碟故障仍可能造成缺漏。管理操作的稽核改用同一筆資料庫交易提交（見下方「稽核可靠性」），因此不會出現只有檔案、資料庫卻查不到的紀錄。
 - 日誌檔目錄不可寫或磁碟已滿時，檔案 transport 的錯誤會被記錄到標準錯誤，不會因為日誌寫入失敗而中斷服務。
 - 舊版 `app-*` 檔案不會自動搬移，也無法補回已被 90 天輪轉刪除的歷史稽核。
@@ -318,6 +335,7 @@ docker run -d \
 |---------|---------|
 | 本地 `docker-compose.yml` | 已 bind mount `../logs:/app/logs`（專案根目錄的 `logs/`） |
 | Zeabur | Dashboard → Service → **Volumes** → Add Volume，Mount path 填 `/app/logs`，大小建議 ≥ 1 GB |
+| Railway | Service → **Volumes** → 新增 Volume，Mount path 填 `/app/logs`（稽核日誌檔與事件暫存檔都在這裡） |
 | 自管 VPS | `docker run -v /var/log/rollcall:/app/logs ...` |
 
 > ⚠️ **Zeabur 注意**：容器檔案系統是 ephemeral，未掛 Volume 時每次 redeploy 都會清空 `/app/logs/`，雖然 `AuditLog` 表仍保留資料，但失去檔案軌跡。建議部署時就把 `/app/logs` Volume 加上。

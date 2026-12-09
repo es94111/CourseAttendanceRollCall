@@ -3,6 +3,7 @@ import NextAuth from "next-auth"
 import Google from "next-auth/providers/google"
 import { writeAuditLogBestEffort } from "@/lib/audit"
 import { extractEmailDomain } from "@/lib/auth-domain"
+import { hasVerifiedGoogleEmail } from "@/lib/auth-email-verified"
 import { resolveSignInRole } from "@/lib/auth-role"
 import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
@@ -47,6 +48,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const userEmail = normalizeEmail(user.email)
       const profileEmail = normalizeEmail(typeof profile?.email === "string" ? profile.email : null)
       if (!userEmail) return false
+      // 帳號是以 Email 對應既有使用者（allowDangerousEmailAccountLinking），因此 Email 必須
+      // 是 Google 已驗證過的；未驗證的 Email 不可拿來繼承既有帳號的角色與學生綁定。
+      if (account?.provider === "google" && !hasVerifiedGoogleEmail(profile)) {
+        await recordErrorEvent({
+          code: "FORBIDDEN",
+          httpStatus: 403,
+          message: "Google 帳號的 Email 尚未通過驗證，無法登入",
+          path: "/login",
+          method: "POST",
+          userEmail
+        })
+        // 回傳登入頁網址而非 false：false 會被導向 Auth.js 內建的英文錯誤頁，
+        // 使用者看不到原因與錯誤代碼。
+        return "/login?error=email-unverified"
+      }
       if (account?.provider === "google" && profileEmail && profileEmail !== userEmail) {
         await prisma.account.deleteMany({
           where: {

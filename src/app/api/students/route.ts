@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   error,
   handleRouteError,
@@ -10,13 +11,16 @@ import { withAuditTransaction } from "@/lib/audit"
 import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
+import { visibleStudentWhere } from "@/lib/student-scope"
 import { studentSchema } from "@/lib/validation"
 
 export async function GET() {
   const guard = await requireStaff()
   if ("response" in guard) return guard.response
   try {
+    // 受限使用者只會拿到自己可存取課程的學生；跨課程加人改用課程底下的搜尋端點。
     const students = await prisma.student.findMany({
+      where: visibleStudentWhere(guard.user.restrictedCourseIds),
       orderBy: [{ studentCode: "asc" }, { name: "asc" }]
     })
     return json(
@@ -41,6 +45,7 @@ export async function POST(request: Request) {
   try {
     // 建立與稽核同一交易：稽核失敗時學生不會建立。
     const student = await withAuditTransaction(async (tx, audit) => {
+      await assertActorScope(tx, guard.user, { permission: "student_create" })
       const created = await tx.student.create({
         data: {
           studentCode: parsed.data.studentCode || null,

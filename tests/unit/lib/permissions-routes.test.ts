@@ -15,7 +15,24 @@ const mocks = vi.hoisted(() => ({
       create: vi.fn(),
       findMany: vi.fn(async () => [] as Array<{ id: string }>)
     },
-    student: { create: vi.fn() },
+    student: {
+      create: vi.fn(),
+      findUnique: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(async () => ({}))
+    },
+    courseEnrollment: {
+      findMany: vi.fn(async () => [] as Array<{ courseId: string }>),
+      deleteMany: vi.fn(async () => ({ count: 0 }))
+    },
+    attendanceSession: {
+      findMany: vi.fn(async () => [] as Array<{ courseId: string }>)
+    },
+    attendanceRecord: {
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      updateMany: vi.fn(async () => ({ count: 0 }))
+    },
+    leaveRecord: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     userPermission: {
       findMany: vi.fn(async () => [] as Array<{ key: string; allowed: boolean }>),
       deleteMany: vi.fn(async () => ({ count: 0 })),
@@ -63,7 +80,8 @@ vi.mock("@/lib/course-lifecycle", () => ({ lockCourse: vi.fn(async () => null) }
 vi.mock("@/lib/ragic-sync", () => ({
   safelyFinalizeSessionRagicSync: vi.fn(async () => {}),
   safelyEnqueueExistingSessionRagicSync: vi.fn(async () => {}),
-  safelyEnqueueRagicSync: vi.fn(async () => {})
+  safelyEnqueueRagicSync: vi.fn(async () => {}),
+  safelyResyncStudentRagicSync: vi.fn(async () => {})
 }))
 vi.mock("@/lib/request-security", () => ({
   hasTrustedRequestOrigin: () => true,
@@ -84,6 +102,8 @@ vi.mock("next/headers", () => ({
 import { GET as getCourse } from "@/app/api/courses/[id]/route"
 import { POST as createCourse } from "@/app/api/courses/route"
 import { POST as closeSession } from "@/app/api/sessions/[id]/close/route"
+import { DELETE as deleteStudentData } from "@/app/api/students/[id]/data/route"
+import { DELETE as deleteStudent, PATCH as updateStudent } from "@/app/api/students/[id]/route"
 import { POST as createStudent } from "@/app/api/students/route"
 import { PUT as updatePermissions } from "@/app/api/users/[id]/permissions/route"
 
@@ -92,16 +112,31 @@ function ensureResponse(response: Response | undefined): Response {
   return response as Response
 }
 
-function setStaffContext(context: {
+interface StaffContextInput {
   permissionOverrides?: Array<{ key: string; allowed: boolean }>
   courseAccessRestricted?: boolean
   courseAccess?: Array<{ courseId: string }>
-}) {
-  mocks.prisma.user.findUnique.mockResolvedValue({
+}
+
+function staffContextRow(context: StaffContextInput = {}) {
+  return {
     courseAccessRestricted: context.courseAccessRestricted ?? false,
     permissionOverrides: context.permissionOverrides ?? [],
     courseAccess: context.courseAccess ?? []
-  })
+  }
+}
+
+// 交易內重查到的權限。預設與路由守衛讀到的相同；setTransactionStaffContext 可單獨
+// 改寫，模擬「守衛通過之後、交易開始之前」權限被管理員收回。
+let transactionStaffContext = staffContextRow()
+
+function setStaffContext(context: StaffContextInput) {
+  mocks.prisma.user.findUnique.mockResolvedValue(staffContextRow(context))
+  transactionStaffContext = staffContextRow(context)
+}
+
+function setTransactionStaffContext(context: StaffContextInput) {
+  transactionStaffContext = staffContextRow(context)
 }
 
 function signInAs(user: { id: string; email: string; role: string }) {
@@ -126,11 +161,8 @@ const coursePayload = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.prisma.user.findUnique.mockResolvedValue({
-    courseAccessRestricted: false,
-    permissionOverrides: [],
-    courseAccess: []
-  })
+  mocks.prisma.user.findUnique.mockResolvedValue(staffContextRow())
+  transactionStaffContext = staffContextRow()
   mocks.tx.course.create.mockImplementation(async ({ data }: any) => ({
     id: "course-new",
     ...data,
@@ -144,7 +176,20 @@ beforeEach(() => {
     updatedAt: new Date()
   }))
   mocks.tx.user.findUnique.mockImplementation(async ({ where }: any) => {
-    if (where.id === "admin-1") return { id: "admin-1", email: "admin@example.test", role: "admin" }
+    if (where.id === "admin-1")
+      return {
+        id: "admin-1",
+        email: "admin@example.test",
+        role: "admin",
+        ...transactionStaffContext
+      }
+    if (where.id === "user-1")
+      return {
+        id: "user-1",
+        email: "staff@example.test",
+        role: "user",
+        ...transactionStaffContext
+      }
     if (where.id === "target-admin")
       return { id: "target-admin", email: "boss@example.test", role: "admin" }
     if (where.id === "target-user")
@@ -269,6 +314,180 @@ describe("student creation guard", () => {
     )
     expect(response.status).toBe(403)
     expect(mocks.tx.student.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("student mutations under course access restriction", () => {
+  const storedStudent = {
+    id: "student-1",
+    studentCode: "A001",
+    name: "王小明",
+    googleEmail: "ming@example.test",
+    userId: null,
+    user: null
+  }
+  const studentPayload = { name: "王小明", studentCode: "A001", googleEmail: "other@example.test" }
+
+  function patchRequest() {
+    return new Request("http://localhost:3000/api/students/student-1", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(studentPayload)
+    })
+  }
+
+  function deleteRequest(path: string) {
+    return new Request(`http://localhost:3000${path}?confirmed=true`, { method: "DELETE" })
+  }
+
+  const routeParams = { params: Promise.resolve({ id: "student-1" }) }
+
+  function signInAsRestrictedStaff(options: { canDelete?: boolean } = {}) {
+    const overrides = options.canDelete ? [{ key: "student_delete", allowed: true }] : []
+    signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
+    setStaffContext({
+      permissionOverrides: overrides,
+      courseAccessRestricted: true,
+      courseAccess: [{ courseId: "course-1" }]
+    })
+  }
+
+  beforeEach(() => {
+    mocks.tx.student.findUnique.mockResolvedValue(storedStudent)
+    mocks.tx.student.update.mockImplementation(async ({ data }: any) => ({
+      ...storedStudent,
+      ...data
+    }))
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([])
+    mocks.tx.attendanceSession.findMany.mockResolvedValue([])
+    mocks.tx.userPermission.findMany.mockResolvedValue([])
+  })
+
+  it("rejects editing a student who only belongs to a course outside the list", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-9" }])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    // 不可改寫其他課程學生的 Google 綁定。
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it("allows editing a student whose courses are all accessible", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(200)
+    expect(mocks.tx.student.update).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects editing after enrolling another course's student into an own course", async () => {
+    // 受限使用者可自行把任何既有學生加入自己的課程；加選後仍不得改寫該學生的
+    // 姓名、學號與 Google 綁定，否則範圍檢查等於沒有。
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([
+      { courseId: "course-9" },
+      { courseId: "course-1" }
+    ])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it("rejects editing a student who only has history left in another course", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    mocks.tx.attendanceSession.findMany.mockResolvedValue([{ courseId: "course-9" }])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+  })
+
+  it("blocks an edit when course access was revoked after the route guard passed", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    // 守衛讀到的仍是舊清單（含 course-1）；交易內重查時管理員已收回所有課程。
+    setTransactionStaffContext({ courseAccessRestricted: true, courseAccess: [] })
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+    expect(mocks.audit).not.toHaveBeenCalled()
+  })
+
+  it("blocks an edit when student_update was revoked after the route guard passed", async () => {
+    signInAsRestrictedStaff()
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    setTransactionStaffContext({
+      permissionOverrides: [{ key: "student_update", allowed: false }],
+      courseAccessRestricted: true,
+      courseAccess: [{ courseId: "course-1" }]
+    })
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.findUnique).not.toHaveBeenCalled()
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+  })
+
+  it("blocks a delete when the remaining course access was revoked mid-request", async () => {
+    signInAsRestrictedStaff({ canDelete: true })
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    setTransactionStaffContext({
+      permissionOverrides: [{ key: "student_delete", allowed: true }],
+      courseAccessRestricted: true,
+      courseAccess: [{ courseId: "course-9" }]
+    })
+    const response = ensureResponse(
+      await deleteStudent(deleteRequest("/api/students/student-1"), routeParams)
+    )
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.delete).not.toHaveBeenCalled()
+    expect(mocks.tx.attendanceRecord.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it("does not run the scope lookup for unrestricted staff", async () => {
+    signInAs({ id: "user-1", email: "staff@example.test", role: "user" })
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-9" }])
+    const response = ensureResponse(await updateStudent(patchRequest(), routeParams))
+    expect(response.status).toBe(200)
+    expect(mocks.tx.courseEnrollment.findMany).not.toHaveBeenCalled()
+  })
+
+  it("rejects deleting a student who still has records in another course", async () => {
+    signInAsRestrictedStaff({ canDelete: true })
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    mocks.tx.attendanceSession.findMany.mockResolvedValue([{ courseId: "course-9" }])
+    const response = ensureResponse(
+      await deleteStudent(deleteRequest("/api/students/student-1"), routeParams)
+    )
+    expect(response.status).toBe(403)
+    expect(mocks.tx.attendanceRecord.deleteMany).not.toHaveBeenCalled()
+    expect(mocks.tx.student.delete).not.toHaveBeenCalled()
+  })
+
+  it("allows deleting a student whose data is entirely inside the list", async () => {
+    signInAsRestrictedStaff({ canDelete: true })
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    mocks.tx.attendanceSession.findMany.mockResolvedValue([{ courseId: "course-1" }])
+    const response = ensureResponse(
+      await deleteStudent(deleteRequest("/api/students/student-1"), routeParams)
+    )
+    expect(response.status).toBe(200)
+    expect(mocks.tx.student.delete).toHaveBeenCalledWith({ where: { id: "student-1" } })
+  })
+
+  it("rejects anonymizing a student who is also enrolled in another course", async () => {
+    signInAsRestrictedStaff({ canDelete: true })
+    mocks.tx.courseEnrollment.findMany.mockResolvedValue([
+      { courseId: "course-1" },
+      { courseId: "course-9" }
+    ])
+    const response = ensureResponse(
+      await deleteStudentData(deleteRequest("/api/students/student-1/data"), routeParams)
+    )
+    expect(response.status).toBe(403)
+    expect(mocks.tx.student.update).not.toHaveBeenCalled()
+    expect(mocks.tx.attendanceRecord.updateMany).not.toHaveBeenCalled()
   })
 })
 

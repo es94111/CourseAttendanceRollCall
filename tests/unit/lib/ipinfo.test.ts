@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { lookupIpinfo, normalizeAsn, parseIpinfoLiteResponse } from "@/lib/ipinfo"
+import { lookupIpinfo, normalizeAsn, parseIpinfoLiteResponse, resetIpinfoCache } from "@/lib/ipinfo"
 
 describe("parseIpinfoLiteResponse", () => {
   it("extracts country and ASN from IPinfo Lite", () => {
@@ -49,6 +49,7 @@ describe("lookupIpinfo", () => {
   afterEach(() => {
     process.env.IPINFO_TOKEN = originalToken
     vi.unstubAllGlobals()
+    resetIpinfoCache()
   })
 
   it("uses the IPinfo Lite endpoint with bearer token authentication", async () => {
@@ -67,8 +68,46 @@ describe("lookupIpinfo", () => {
     })
     expect(fetchMock).toHaveBeenCalledWith("https://api.ipinfo.io/lite/203.0.113.10", {
       headers: { Authorization: "Bearer test-token" },
-      cache: "no-store"
+      cache: "no-store",
+      // 對外查詢必須帶逾時，IPinfo 無回應時不可讓請求一直等待。
+      signal: expect.any(AbortSignal)
     })
+  })
+
+  it("caches a successful lookup so repeated requests from one IP hit IPinfo once", async () => {
+    process.env.IPINFO_TOKEN = "test-token"
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ country_code: "tw", country: "Taiwan", asn: "AS3462", as_name: "HiNet" })
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const first = await lookupIpinfo("203.0.113.20")
+    const second = await lookupIpinfo("203.0.113.20")
+    expect(second).toEqual(first)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // 不同 IP 各自查詢，不會共用結果。
+    await lookupIpinfo("203.0.113.21")
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not cache failures, so a transient IPinfo error is retried", async () => {
+    process.env.IPINFO_TOKEN = "test-token"
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ country_code: "jp", country: "Japan" })
+      })
+    vi.stubGlobal("fetch", fetchMock)
+
+    await expect(lookupIpinfo("203.0.113.30")).resolves.toMatchObject({ ipCountry: null })
+    await expect(lookupIpinfo("203.0.113.30")).resolves.toMatchObject({ ipCountry: null })
+    await expect(lookupIpinfo("203.0.113.30")).resolves.toMatchObject({ ipCountry: "JP" })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
   it("does not call IPinfo when token is missing", async () => {

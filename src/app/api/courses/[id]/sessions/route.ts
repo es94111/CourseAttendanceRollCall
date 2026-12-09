@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   ApiRouteError,
   courseAccessError,
@@ -48,6 +49,10 @@ export async function POST(request: Request, props: any) {
     // 開課場次與稽核同一交易：稽核失敗時不會留下沒有紀錄的場次。
     const session = await withAuditTransaction(
       async (tx, audit) => {
+        await assertActorScope(tx, guard.user, {
+          permission: "session_open",
+          courseId: params.id
+        })
         const course = await lockCourse(tx, params.id, "manage")
         if (course?.status !== "active") throw new ApiRouteError("課程不存在或已封存", 404)
         const active = await tx.attendanceSession.findFirst({

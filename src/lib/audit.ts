@@ -4,6 +4,11 @@ import { prisma } from "@/lib/prisma"
 import type { AuditEventType } from "@/types"
 
 export interface AuditInput {
+  /**
+   * 選填：由呼叫端預先決定的紀錄 id。用於同一筆事件可能經由不同途徑寫入（即時寫入
+   * 失敗後改由暫存佇列補寫）的情況，確保最後只會有一筆紀錄。
+   */
+  id?: string
   eventType: AuditEventType
   actorId?: string | null
   actorEmail: string
@@ -102,6 +107,7 @@ export function isRetryableAuditFailure(cause: unknown) {
 
 function toCreateData(input: AuditInput) {
   return {
+    ...(input.id ? { id: input.id } : {}),
     eventType: input.eventType,
     actorId: input.actorId ?? null,
     actorEmail: input.actorEmail,

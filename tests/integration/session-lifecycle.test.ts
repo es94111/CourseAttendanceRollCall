@@ -38,6 +38,10 @@ const prismaMock = vi.hoisted(() => ({
   session: {
     findUnique: vi.fn()
   },
+  // 交易內會重新讀取操作者目前的角色與課程存取範圍。
+  user: {
+    findUnique: vi.fn()
+  },
   auditLog: {
     create: vi.fn(async (_args: unknown) => ({}))
   },
@@ -145,6 +149,12 @@ async function callPost(handler: SessionRouteHandler, request: Request, props: u
 beforeEach(() => {
   vi.clearAllMocks()
   prismaMock.$queryRaw.mockResolvedValue([{ status: "active" }])
+  prismaMock.user.findUnique.mockResolvedValue({
+    role: "admin",
+    courseAccessRestricted: false,
+    permissionOverrides: [],
+    courseAccess: []
+  })
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
   )

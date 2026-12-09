@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   ApiRouteError,
   error,
@@ -33,6 +34,11 @@ export async function POST(request: Request, props: any) {
     // 作廢與稽核同一交易：稽核失敗時場次不會被作廢。
     await withAuditTransaction(
       async (tx, audit) => {
+        await assertActorScope(tx, guard.user, {
+          permission: "session_delete",
+          courseId: existing.courseId,
+          courseNotFoundMessage: "點名 Session 不存在"
+        })
         const course = await lockCourse(tx, existing.courseId, "manage")
         if (!course) throw new ApiRouteError("點名 Session 不存在", 404)
         const session = await tx.attendanceSession.findUnique({

@@ -1,7 +1,15 @@
 import { isIP } from "node:net"
 import { writeAuditLogBestEffort } from "@/lib/audit"
+import {
+  enqueueSpooledEvent,
+  newEventIdentity,
+  type SpooledAuditLog,
+  sanitizeForDatabase
+} from "@/lib/event-spool"
 import { lookupIpinfo, normalizeAsn } from "@/lib/ipinfo"
+import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
+import { createRateLimiter } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 
 export type ConnectionAccessAction = "allow" | "block"
@@ -209,36 +217,86 @@ export async function getConnectionIdentity(
   }
 }
 
+// 每一次連線封鎖都要留下稽核紀錄，讓管理員能逐筆查詢「誰、何時、被哪條規則擋下」。
+// 但被封鎖的來源不需登入就能重複觸發封鎖；若每次都立刻寫一筆，被擋下的來源（或
+// 刻意重送的人）就能讓資料庫承受等量的單筆寫入。因此這裡控制的是寫入速度：
+// - 全站每分鐘 BLOCK_AUDIT_DIRECT_BUDGET 筆以內的封鎖立即寫入稽核表。
+// - 超出的封鎖先寫入本機暫存檔，再由背景排程分批寫入（見 event-spool.ts），
+//   不去重、不略過；實際發生時間記在 target.occurredAt。
+// 使用獨立的限流器，避免外部流量影響點名限流的 key 表。
+const BLOCK_AUDIT_DIRECT_BUDGET = { limit: 300, windowMs: 60_000 }
+const blockAuditDirectLimiter = createRateLimiter(1)
+const blockAuditNoticeLimiter = createRateLimiter(1)
+
+// 僅供測試重置狀態，正式流程不應呼叫。
+export function resetConnectionBlockAuditThrottle() {
+  blockAuditDirectLimiter.reset()
+  blockAuditNoticeLimiter.reset()
+}
+
 export async function recordConnectionAccessBlock(
   identity: ConnectionIdentity,
   result: Awaited<ReturnType<typeof evaluateConnectionAccess>>
 ) {
   if (result.allowed) return
-  // 已封鎖的請求本身沒有異動可回滾，因此重試後仍失敗時留下告警，不讓封鎖流程中斷。
-  await writeAuditLogBestEffort({
+  const target = {
+    ipAddress: identity.ipAddress,
+    ipCountry: identity.ipCountry,
+    ipCountryName: identity.ipCountryName ?? null,
+    ipAsn: identity.ipAsn ?? null,
+    ipAsnName: identity.ipAsnName ?? null,
+    userAgent: identity.userAgent ?? null,
+    path: identity.path ?? null,
+    matchedRule: result.rule
+      ? {
+          id: result.rule.id,
+          action: result.rule.action,
+          targetType: result.rule.targetType,
+          value: result.rule.value,
+          note: result.rule.note
+        }
+      : null
+  }
+  // id 與發生時間在這裡決定：之後不論即時寫入或分批寫入，都是同一筆紀錄。
+  // 來源資訊（User-Agent、路徑）由請求控制，先移除資料庫無法保存的字元。
+  const row: SpooledAuditLog = sanitizeForDatabase({
+    ...newEventIdentity(),
     eventType: "connection_access_block",
     actorId: null,
     actorEmail: "system",
-    target: {
-      ipAddress: identity.ipAddress,
-      ipCountry: identity.ipCountry,
-      ipCountryName: identity.ipCountryName ?? null,
-      ipAsn: identity.ipAsn ?? null,
-      ipAsnName: identity.ipAsnName ?? null,
-      userAgent: identity.userAgent ?? null,
-      path: identity.path ?? null,
-      matchedRule: result.rule
-        ? {
-            id: result.rule.id,
-            action: result.rule.action,
-            targetType: result.rule.targetType,
-            value: result.rule.value,
-            note: result.rule.note
-          }
-        : null
-    },
-    reason: result.reason
+    target,
+    reason: result.reason ?? null,
+    ipAddress: null,
+    userAgent: null
   })
+
+  if (!blockAuditDirectLimiter.check("global", BLOCK_AUDIT_DIRECT_BUDGET).allowed) {
+    if (blockAuditNoticeLimiter.check("deferred", { limit: 1, windowMs: 60_000 }).allowed) {
+      // 每分鐘一行，附上第一筆改走分批寫入的來源，讓管理員知道這段時間出現封鎖尖峰。
+      logger.warn("connection_block_audit_deferred", {
+        directLimit: BLOCK_AUDIT_DIRECT_BUDGET.limit,
+        windowSeconds: BLOCK_AUDIT_DIRECT_BUDGET.windowMs / 1000,
+        ipAddress: identity.ipAddress,
+        path: identity.path ?? null,
+        ruleId: result.rule?.id ?? null,
+        reason: result.reason
+      })
+    }
+    // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把封鎖當作已留下紀錄。
+    if (enqueueSpooledEvent("block-audit", row)) return
+  }
+
+  // 已封鎖的請求本身沒有異動可回滾，因此即時寫入重試後仍失敗時不讓封鎖流程中斷：
+  // 改放暫存檔等資料庫恢復後補寫（同一個 id，不會重複）。
+  const record = await writeAuditLogBestEffort({
+    id: row.id,
+    eventType: "connection_access_block",
+    actorId: null,
+    actorEmail: "system",
+    target: row.target,
+    reason: row.reason
+  })
+  if (!record) enqueueSpooledEvent("block-audit", row)
 }
 
 export async function checkConnectionAccess(headers: Headers, path?: string | null) {

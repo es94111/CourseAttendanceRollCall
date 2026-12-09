@@ -5,6 +5,7 @@ import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
 import { loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
+import { visibleStudentWhere } from "@/lib/student-scope"
 
 export default async function DashboardPage() {
   const { locale, t } = await getPreferences()
@@ -12,7 +13,7 @@ export default async function DashboardPage() {
   const staff = session?.user
     ? await loadStaffPermissionContext(session.user.id, session.user.role)
     : null
-  // 受限使用者只統計自己可存取的課程與點名。
+  // 受限使用者只統計自己可存取的課程、點名與這些課程的學生。
   const courseScope = staff?.restrictedCourseIds ? { id: { in: staff.restrictedCourseIds } } : {}
   const sessionScope = staff?.restrictedCourseIds
     ? { courseId: { in: staff.restrictedCourseIds } }
@@ -36,7 +37,7 @@ export default async function DashboardPage() {
         orderBy: { createdAt: "desc" },
         take: 8
       }),
-      prisma.student.count(),
+      prisma.student.count({ where: visibleStudentWhere(staff ? staff.restrictedCourseIds : []) }),
       prisma.course.count({ where: { status: "archived", ...courseScope } })
     ])
 

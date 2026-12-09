@@ -79,6 +79,7 @@ const targetLabels: Record<string, LocalizedText> = {
   userAgent: { zh: "瀏覽器", en: "Browser" },
   path: { zh: "路徑", en: "Path" },
   matchedRule: { zh: "命中規則", en: "Matched rule" },
+  occurredAt: { zh: "實際發生時間", en: "Occurred at" },
   bindMethod: { zh: "綁定方式", en: "Link method" },
   externalKey: { zh: "Ragic 唯一鍵", en: "Ragic unique key" },
   ragicRecordId: { zh: "Ragic 紀錄 ID", en: "Ragic record ID" },

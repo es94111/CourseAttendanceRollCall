@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   ApiRouteError,
   courseAccessError,
@@ -79,6 +80,10 @@ export async function PUT(request: Request, props: any) {
     // 更新與稽核同一交易：前像（existing）在交易內讀取，避免並行更新時稽核的
     // oldValue 記錄到另一筆交易的舊值；稽核失敗時更新會回滾。
     const { course, lateThresholdChanged } = await withAuditTransaction(async (tx, audit) => {
+      await assertActorScope(tx, guard.user, {
+        permission: "course_update",
+        courseId: params.id
+      })
       const existing = await tx.course.findUnique({ where: { id: params.id } })
       if (!existing) throw new ApiRouteError("課程不存在", 404)
       const updated = await tx.course.update({ where: { id: params.id }, data })
@@ -118,6 +123,10 @@ export async function DELETE(request: Request, props: any) {
     // 封存／刪除與稽核同一交易：稽核失敗時異動會回滾，不會出現無紀錄的刪除。
     const closedSessions = await withAuditTransaction(
       async (tx, audit) => {
+        await assertActorScope(tx, guard.user, {
+          permission: "course_delete",
+          courseId: params.id
+        })
         const course = await lockCourse(tx, params.id, "manage")
         if (!course) throw new ApiRouteError("課程不存在", 404)
         if (!permanent) {

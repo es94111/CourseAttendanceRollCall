@@ -229,6 +229,7 @@ describe("new audit hooks", () => {
   it("aggregates per-row import DB failures into one ErrorEvent and one summary audit", async () => {
     mocks.prisma.$transaction.mockImplementation(async (run: (tx: unknown) => unknown) =>
       run({
+        user: mocks.tx.user,
         student: {
           create: vi.fn(async (args: { data: { studentCode: string | null } }) => {
             if (args.data.studentCode === "DUP001") {

@@ -12,6 +12,7 @@ import {
   type PermissionKey,
   type PermissionMap
 } from "@/lib/permissions"
+import { getClientIpMetadata } from "@/lib/request-ip"
 import {
   hasTrustedRequestOrigin,
   RequestSecurityError,
@@ -50,8 +51,14 @@ export function error(message: string, status = 400, options?: ErrorOptions) {
 export async function requireUser() {
   const requestHeaders = await headers()
   if (!hasTrustedRequestOrigin(requestHeaders)) {
+    // 附上來源：未登入即可觸發的錯誤才會受「每個來源」的錯誤紀錄額度約束。
+    const clientIp = getClientIpMetadata(requestHeaders)
     return {
-      response: error("請求來源驗證失敗", 403, { code: "ORIGIN_UNTRUSTED" }) as NextResponse
+      response: error("請求來源驗證失敗", 403, {
+        code: "ORIGIN_UNTRUSTED",
+        ipAddress: clientIp.ipAddress,
+        ipCountry: clientIp.ipCountry
+      }) as NextResponse
     }
   }
   const access = await checkConnectionAccess(requestHeaders)
@@ -168,22 +175,34 @@ export function sessionAccessError(user: StaffUser, courseId: string) {
   }) as NextResponse
 }
 
-export async function parseJson<T>(request: Request, schema: ZodSchema<T>) {
+/**
+ * 解析並驗證 JSON 請求內容。
+ *
+ * context 為選填的錯誤情境（路徑、登入帳號…）。學生也能呼叫的端點應傳入已知的
+ * userId：格式錯誤的請求才會計入該帳號自己的錯誤紀錄額度，而不是落到所有流程
+ * 共用的額度（見 error-events.ts）。
+ */
+export async function parseJson<T>(
+  request: Request,
+  schema: ZodSchema<T>,
+  context?: ErrorEventContext
+) {
   try {
     const body = await readBoundedJsonBody(request)
     return { data: schema.parse(body) }
   } catch (cause) {
     if (cause instanceof RequestSecurityError) {
-      return { response: error(cause.message, cause.status) }
+      return { response: error(cause.message, cause.status, context) }
     }
     if (cause instanceof ZodError) {
       return {
         response: error(cause.issues[0]?.message ?? "資料格式錯誤", 400, {
+          ...context,
           code: "VALIDATION_ERROR"
         })
       }
     }
-    return { response: error("資料格式錯誤", 400, { code: "VALIDATION_ERROR" }) }
+    return { response: error("資料格式錯誤", 400, { ...context, code: "VALIDATION_ERROR" }) }
   }
 }
 

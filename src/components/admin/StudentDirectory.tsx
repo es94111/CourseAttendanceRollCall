@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { AdminOnlyAction } from "@/components/admin/AdminOnlyAction"
 import { DeleteStudentButton } from "@/components/admin/DeleteStudentButton"
 import { EditStudentButton } from "@/components/admin/EditStudentButton"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
@@ -10,15 +11,20 @@ interface StudentRow {
   studentCode: string | null
   name: string
   googleEmail: string | null
+  /** 此學生在操作者無權存取的課程仍有選課或紀錄，只能由管理員編輯／刪除。 */
+  adminOnly?: boolean
   courses: Array<{ id: string; name: string }>
 }
 
 export function StudentDirectory({
   students,
+  scoped = false,
   canUpdate = true,
   canDelete = true
 }: {
   students: StudentRow[]
+  /** 名冊是否只包含操作者可管理課程的學生。 */
+  scoped?: boolean
   canUpdate?: boolean
   canDelete?: boolean
 }) {
@@ -45,7 +51,9 @@ export function StudentDirectory({
     <section className="panel data-panel">
       <div className="panel-header">
         <div>
-          <h2>{t("全部學生", "All students")}</h2>
+          <h2>
+            {scoped ? t("我的課程學生", "Students in my courses") : t("全部學生", "All students")}
+          </h2>
           <p>
             {t(
               "編輯身分資料，或確認學生所屬課程與帳號綁定狀態。",
@@ -146,12 +154,22 @@ export function StudentDirectory({
                     )}
                   </td>
                   <td>{student.courses.map((course) => course.name).join(t("、", ", ")) || "-"}</td>
-                  <td>{canUpdate ? <EditStudentButton student={student} /> : "-"}</td>
                   <td>
-                    {canDelete ? (
-                      <DeleteStudentButton studentId={student.id} studentName={student.name} />
-                    ) : (
+                    {!canUpdate ? (
                       "-"
+                    ) : student.adminOnly ? (
+                      <AdminOnlyAction label={t("編輯", "Edit")} />
+                    ) : (
+                      <EditStudentButton student={student} />
+                    )}
+                  </td>
+                  <td>
+                    {!canDelete ? (
+                      "-"
+                    ) : student.adminOnly ? (
+                      <AdminOnlyAction label={t("刪除", "Delete")} tone="danger" />
+                    ) : (
+                      <DeleteStudentButton studentId={student.id} studentName={student.name} />
                     )}
                   </td>
                 </tr>

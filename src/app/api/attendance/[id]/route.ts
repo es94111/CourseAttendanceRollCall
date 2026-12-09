@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import {
   error,
   handleRouteError,
@@ -35,6 +36,11 @@ export async function PUT(request: Request, props: any) {
         sessionStatus: session?.status
       })
       const record = await withAuditTransaction(async (tx, audit) => {
+        await assertActorScope(tx, guard.user, {
+          permission: "attendance_override",
+          courseId: session?.courseId,
+          courseNotFoundMessage: "點名 Session 不存在"
+        })
         const updated = await tx.attendanceRecord.update({
           where: { id: params.id },
           data: { status: parsed.data.status, attendedAt, isManual: true }
@@ -80,6 +86,11 @@ export async function PUT(request: Request, props: any) {
     })
     if (!enrollment) return error("學生未選修此課程", 400)
     const record = await withAuditTransaction(async (tx, audit) => {
+      await assertActorScope(tx, guard.user, {
+        permission: "attendance_override",
+        courseId: session.courseId,
+        courseNotFoundMessage: "點名 Session 不存在"
+      })
       const created = await tx.attendanceRecord.create({
         data: {
           id: params.id,

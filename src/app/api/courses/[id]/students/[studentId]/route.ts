@@ -1,3 +1,4 @@
+import { assertActorScope } from "@/lib/actor-scope"
 import { courseAccessError, handleRouteError, json, requirePermission } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -11,6 +12,10 @@ export async function DELETE(request: Request, props: any) {
   try {
     // 移除名單與稽核同一交易：稽核失敗時移除會回滾。
     await withAuditTransaction(async (tx, audit) => {
+      await assertActorScope(tx, guard.user, {
+        permission: "student_update",
+        courseId: params.id
+      })
       const student = await tx.student.findUnique({
         where: { id: params.studentId },
         select: { name: true, studentCode: true }

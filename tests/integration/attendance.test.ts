@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { POST } from "@/app/api/attendance/route"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
+import { resetErrorEventThrottle } from "@/lib/error-events"
 import { generateToken } from "@/lib/hmac"
+import { resetRateLimits } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 
 // Route-level integration tests for the check-in critical path.
@@ -41,6 +43,16 @@ const prismaMock = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
+// 超出即時寫入額度的錯誤事件改走暫存佇列（佇列本身在 event-spool.test.ts 驗證）。
+const spoolMock = vi.hoisted(() => ({
+  enqueueSpooledEvent: vi.fn((_queue: string, _row: Record<string, unknown>) => true),
+  newEventIdentity: () => ({ id: crypto.randomUUID(), occurredAt: new Date().toISOString() })
+}))
+// 只替換佇列與 id 產生；移除無法保存字元的處理沿用正式實作。
+vi.mock("@/lib/event-spool", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/event-spool")>()),
+  ...spoolMock
+}))
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(async () => ({
     user: { id: "user-1", email: "ming@school.edu", name: "王小明", role: "student" }
@@ -147,6 +159,9 @@ async function callPost(request: Request) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // 所有案例共用同一個登入帳號；逐案重置限流計數與錯誤紀錄額度，避免案例互相影響。
+  resetRateLimits()
+  resetErrorEventThrottle()
   prismaMock.$queryRaw.mockResolvedValue([makeSession()])
   prismaMock.$transaction.mockImplementation(async (fn) =>
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
@@ -590,5 +605,61 @@ describe("POST /api/attendance — 學生帳號綁定與稽核 (student_email_bi
     expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1)
     // 交易失敗後不再繼續點名，資料庫端的實際回滾由真實 PostgreSQL 測試驗證。
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /api/attendance — rate limit", () => {
+  it("counts per signed-in account even when every request claims a different source IP", async () => {
+    // 來源 IP 取自轉發標頭，origin 可被直連時能由用戶端任意指定；限流不可因此被繞過。
+    prismaMock.attendanceSession.findUnique.mockResolvedValue(null)
+    const statuses: number[] = []
+    for (let i = 0; i < 61; i++) {
+      vi.mocked(getClientIpMetadata).mockReturnValueOnce({
+        ipAddress: `198.51.100.${i}`,
+        ipCountry: null
+      })
+      statuses.push((await callPost(makeRequest(generateToken(SESSION_ID)))).status)
+    }
+
+    expect(statuses.slice(0, 60).every((status) => status === 404)).toBe(true)
+    expect(statuses[60]).toBe(429)
+  })
+
+  it("counts requests with a malformed body toward the limit", async () => {
+    // 限流排在解析請求內容之前：格式錯誤的請求不能拿來無限重送。
+    const malformed = () =>
+      new Request("http://localhost:3000/api/attendance", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+          "sec-fetch-site": "same-origin"
+        },
+        body: JSON.stringify({ token: 1 })
+      })
+    const statuses: number[] = []
+    for (let i = 0; i < 61; i++) statuses.push((await callPost(malformed())).status)
+
+    expect(statuses.slice(0, 60).every((status) => status === 400)).toBe(true)
+    expect(statuses[60]).toBe(429)
+    expect(prismaMock.attendanceSession.findUnique).not.toHaveBeenCalled()
+
+    // 格式錯誤的請求歸屬到登入帳號，因此受該帳號自己的即時寫入額度（每分鐘 30 筆）
+    // 約束，不會佔用所有流程共用的額度；超出的 30 筆改走分批寫入，一筆都不會少。
+    const validationEvents = prismaMock.errorEvent.create.mock.calls
+      .map((call) => (call as unknown as [{ data: Record<string, unknown> }])[0].data)
+      .filter((data) => data.code === "VALIDATION_ERROR")
+    expect(validationEvents).toHaveLength(30)
+    expect(validationEvents[0]).toMatchObject({
+      userId: "user-1",
+      userEmail: "ming@school.edu",
+      path: "/api/attendance",
+      method: "POST"
+    })
+    const queuedEvents = spoolMock.enqueueSpooledEvent.mock.calls
+      .map((call) => call[1])
+      .filter((row) => row.code === "VALIDATION_ERROR")
+    expect(queuedEvents).toHaveLength(30)
+    expect(queuedEvents[0]).toMatchObject({ userId: "user-1", path: "/api/attendance" })
   })
 })

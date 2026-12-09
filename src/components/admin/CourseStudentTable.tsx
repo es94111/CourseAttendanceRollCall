@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { AdminOnlyAction } from "@/components/admin/AdminOnlyAction"
 import { DeleteStudentDataButton } from "@/components/admin/DeleteStudentDataButton"
 import { EditStudentButton } from "@/components/admin/EditStudentButton"
 import { RemoveStudentFromCourseButton } from "@/components/admin/RemoveStudentFromCourseButton"
@@ -11,6 +12,8 @@ interface CourseStudentRow {
   studentCode: string | null
   name: string
   googleEmail: string | null
+  /** 此學生在操作者無權存取的課程仍有選課或紀錄，只能由管理員編輯或刪除個資。 */
+  adminOnly?: boolean
 }
 
 export function CourseStudentTable({
@@ -86,7 +89,15 @@ export function CourseStudentTable({
                 <td>{student.studentCode ?? "-"}</td>
                 <td>{student.name}</td>
                 <td>{student.googleEmail ?? "-"}</td>
-                <td>{readonly ? "-" : <EditStudentButton student={student} />}</td>
+                <td>
+                  {readonly ? (
+                    "-"
+                  ) : student.adminOnly ? (
+                    <AdminOnlyAction label={t("編輯", "Edit")} />
+                  ) : (
+                    <EditStudentButton student={student} />
+                  )}
+                </td>
                 <td>
                   {readonly ? (
                     "-"
@@ -97,6 +108,8 @@ export function CourseStudentTable({
                 <td>
                   {archived || !canDeleteData ? (
                     "-"
+                  ) : student.adminOnly ? (
+                    <AdminOnlyAction label={t("刪除個資", "Delete personal data")} />
                   ) : (
                     <DeleteStudentDataButton studentId={student.id} />
                   )}
