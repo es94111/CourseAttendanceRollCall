@@ -1,4 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import fs, {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Prisma } from "@prisma/client"
@@ -88,6 +95,13 @@ function postgresWriteError(message: string, code: string, sqlState: string) {
   })
 }
 
+function shortenNextSpoolWrite() {
+  const writeSync = fs.writeSync
+  vi.spyOn(fs, "writeSync").mockImplementationOnce((fd, data) =>
+    writeSync(fd, Buffer.from(data).subarray(0, 8))
+  )
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   directory = mkdtempSync(join(tmpdir(), "rollcall-spool-unit-"))
@@ -96,6 +110,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   resetEventSpoolForTests()
   process.env.EVENT_SPOOL_DIR = previousDirectory
@@ -109,6 +124,57 @@ describe("event spool", () => {
 
     expect(prismaMock.errorEvent.createMany).not.toHaveBeenCalled()
     expect(pendingFiles()).toHaveLength(1)
+  })
+
+  it.each([
+    ["an immediate rollback", false],
+    ["a rollback retry", true]
+  ] as const)(
+    "refuses a partially written event and keeps surrounding events after %s",
+    async (_scenario, retryRollback) => {
+      const first = errorEvent(1)
+      const next = errorEvent(3)
+      expect(enqueueSpooledEvent("error-event", first)).toBe(true)
+
+      shortenNextSpoolWrite()
+      if (retryRollback) {
+        vi.spyOn(fs, "ftruncateSync").mockImplementationOnce(() => {
+          throw new Error("temporary truncate failure")
+        })
+      }
+      expect(enqueueSpooledEvent("error-event", errorEvent(2))).toBe(false)
+      expect(enqueueSpooledEvent("error-event", next)).toBe(true)
+
+      await flushEventSpool()
+
+      expect(writtenErrorEvents().map((row) => row.id)).toEqual([first.id, next.id])
+      expect(loggerMock.logger.error).not.toHaveBeenCalledWith(
+        "event_spool_unreadable_line",
+        expect.anything()
+      )
+      expect(pendingFiles()).toEqual([])
+    }
+  )
+
+  it("retries a partial file's rollback on the timer when no more events arrive", async () => {
+    vi.useFakeTimers()
+    const saved = errorEvent(1)
+    expect(enqueueSpooledEvent("error-event", saved)).toBe(true)
+    shortenNextSpoolWrite()
+    const truncateFailure = () => {
+      throw new Error("temporary truncate failure")
+    }
+    vi.spyOn(fs, "ftruncateSync")
+      .mockImplementationOnce(truncateFailure)
+      .mockImplementationOnce(truncateFailure)
+    expect(enqueueSpooledEvent("error-event", errorEvent(2))).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(prismaMock.errorEvent.createMany).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(writtenErrorEvents().map((row) => row.id)).toEqual([saved.id])
+    expect(pendingFiles()).toEqual([])
   })
 
   it("writes queued events in one batch, keeps their id and occurrence time, and removes the file", async () => {
@@ -160,6 +226,35 @@ describe("event spool", () => {
     expect(pendingFiles()).toHaveLength(0)
     // 尖峰的每一筆事件最後都寫入了，沒有任何一筆被略過。
     expect(new Set(writtenErrorEvents().map((row) => row.id)).size).toBe(total)
+  })
+
+  it("writes older error files ahead of newer connection-block files", async () => {
+    const queuedAt = Date.now() - 120_000
+    const older = errorEvent(1)
+    writeFileSync(
+      join(directory, `error-event.${queuedAt}-4242-saved-000001.ready.jsonl`),
+      `${JSON.stringify(older)}\n`
+    )
+    const oldest = errorEvent(2)
+    const orphan = join(directory, "error-event.4242-orphan.open.jsonl")
+    const lastWrite = new Date(queuedAt - 1)
+    writeFileSync(orphan, `${JSON.stringify(oldest)}\n`)
+    utimesSync(orphan, lastWrite, lastWrite)
+    for (let index = 1; index <= MAX_BATCHES_PER_TICK; index += 1) {
+      writeFileSync(
+        join(directory, `block-audit.${queuedAt + index}-4242-saved-000002.ready.jsonl`),
+        `${JSON.stringify(blockAudit(index))}\n`
+      )
+    }
+
+    await flushEventSpool()
+
+    expect(writtenErrorEvents().map((row) => row.id)).toEqual([oldest.id, older.id])
+    expect(prismaMock.auditLog.createManyAndReturn).toHaveBeenCalledTimes(MAX_BATCHES_PER_TICK - 2)
+    expect(pendingFiles()).toEqual([
+      expect.stringMatching(/^block-audit\./),
+      expect.stringMatching(/^block-audit\./)
+    ])
   })
 
   it.each([
@@ -338,14 +433,24 @@ describe("event spool", () => {
     expect(prismaMock.errorEvent.createMany).not.toHaveBeenCalled()
   })
 
-  it("takes over a file left behind by a process that is gone", async () => {
+  it("retries an orphan takeover until the file is old enough and can be renamed", async () => {
+    vi.useFakeTimers()
     const left = errorEvent(7)
     const orphan = join(directory, "error-event.4242-deadbeef.open.jsonl")
     writeFileSync(orphan, `${JSON.stringify(left)}\n`)
-    const longAgo = new Date(Date.now() - 10 * 60_000)
-    utimesSync(orphan, longAgo, longAgo)
+    const lastWrite = new Date(Date.now() - 59_500)
+    utimesSync(orphan, lastWrite, lastWrite)
 
     await flushEventSpool()
+    expect(prismaMock.errorEvent.createMany).not.toHaveBeenCalled()
+
+    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw new Error("temporary rename failure")
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(prismaMock.errorEvent.createMany).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_000)
 
     expect(writtenErrorEvents().map((row) => row.id)).toEqual([left.id])
     expect(pendingFiles()).toHaveLength(0)

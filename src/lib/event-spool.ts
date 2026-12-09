@@ -100,6 +100,8 @@ interface OpenFile {
   fd: number
   filePath: string
   rows: number
+  /** 寫入不完整的檔尾位元組數。下次附加或封存前須先回復。 */
+  partialBytes: number
 }
 
 interface SpoolState {
@@ -193,9 +195,15 @@ function openFileFor(queue: SpoolQueue): OpenFile {
   const directory = eventSpoolDirectory()
   fs.mkdirSync(directory, { recursive: true })
   const filePath = path.join(directory, `${queue}.${current.instanceId}${OPEN_SUFFIX}`)
-  const opened: OpenFile = { fd: fs.openSync(filePath, "a"), filePath, rows: 0 }
+  const opened: OpenFile = { fd: fs.openSync(filePath, "a"), filePath, rows: 0, partialBytes: 0 }
   current.open[queue] = opened
   return opened
+}
+
+function rollbackPartialWrite(opened: OpenFile) {
+  if (!opened.partialBytes) return
+  fs.ftruncateSync(opened.fd, fs.fstatSync(opened.fd).size - opened.partialBytes)
+  opened.partialBytes = 0
 }
 
 /** 封存目前程序的未封存檔：關閉後改名為 ready，交給排程寫入資料庫。 */
@@ -203,6 +211,7 @@ function sealOpenFile(queue: SpoolQueue) {
   const current = state()
   const opened = current.open[queue]
   if (!opened) return
+  rollbackPartialWrite(opened)
   delete current.open[queue]
   // 以檔案實際大小判斷有沒有內容，不依賴記憶體中的計數。
   let size = 0
@@ -227,7 +236,9 @@ function sealAllOpenFiles() {
     try {
       sealOpenFile(queue)
     } catch (cause) {
-      logger.error("event_spool_seal_failed", { queue, error: errorMessage(cause) })
+      if (noticeDue(`seal_failed|${queue}`)) {
+        logger.error("event_spool_seal_failed", { queue, error: errorMessage(cause) })
+      }
     }
   }
 }
@@ -243,7 +254,15 @@ export function enqueueSpooledEvent<Q extends SpoolQueue>(
 ): boolean {
   try {
     const opened = openFileFor(queue)
-    fs.writeSync(opened.fd, `${JSON.stringify(row)}\n`)
+    rollbackPartialWrite(opened)
+    const line = Buffer.from(`${JSON.stringify(row)}\n`)
+    const written = fs.writeSync(opened.fd, line)
+    if (written !== line.byteLength) {
+      opened.partialBytes = written
+      scheduleFlush(FLUSH_INTERVAL_MS)
+      rollbackPartialWrite(opened)
+      throw new Error(`incomplete spool write (${written}/${line.byteLength} bytes)`)
+    }
     opened.rows += 1
     if (opened.rows >= BATCH_ROWS) sealOpenFile(queue)
   } catch (cause) {
@@ -274,50 +293,65 @@ function scheduleFlush(delayMs: number) {
 interface PendingFile {
   queue: SpoolQueue
   filePath: string
+  queuedAt: number
 }
 
 function parseQueue(fileName: string): SpoolQueue | null {
   return QUEUES.find((queue) => fileName.startsWith(`${queue}.`)) ?? null
 }
 
-/** 列出待寫入的檔案（依檔名排序即依封存時間排序），並接手其他程序遺留的未封存檔。 */
-function collectPendingFiles(): PendingFile[] {
+/** 依時間合併兩種待寫檔案，並以最後寫入時間接手其他程序遺留的未封存檔。 */
+function collectPendingFiles() {
   const directory = eventSpoolDirectory()
+  const pending: PendingFile[] = []
+  let hasPendingOrphans = false
   let names: string[]
   try {
     names = fs.readdirSync(directory)
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return []
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { pending, hasPendingOrphans }
     throw cause
   }
   const current = state()
   const ownOpen = new Set(
     Object.values(current.open).map((opened) => path.basename(opened.filePath))
   )
-  const pending: PendingFile[] = []
-  for (const name of names.sort()) {
+  for (const name of names) {
     const queue = parseQueue(name)
     if (!queue) continue
     const filePath = path.join(directory, name)
     if (name.endsWith(READY_SUFFIX)) {
-      pending.push({ queue, filePath })
+      const queuedAt = Number.parseInt(name.slice(queue.length + 1), 10) || 0
+      pending.push({ queue, filePath, queuedAt })
       continue
     }
     if (!name.endsWith(OPEN_SUFFIX) || ownOpen.has(name)) continue
     try {
-      if (Date.now() - fs.statSync(filePath).mtimeMs < ORPHAN_AFTER_MS) continue
+      const queuedAt = Math.trunc(fs.statSync(filePath).mtimeMs)
+      if (Date.now() - queuedAt < ORPHAN_AFTER_MS) {
+        hasPendingOrphans = true
+        continue
+      }
       current.sequence += 1
       const adopted = path.join(
         directory,
-        `${queue}.${Date.now()}-${current.instanceId}-${String(current.sequence).padStart(6, "0")}${READY_SUFFIX}`
+        `${queue}.${queuedAt}-${current.instanceId}-${String(current.sequence).padStart(6, "0")}${READY_SUFFIX}`
       )
       fs.renameSync(filePath, adopted)
-      pending.push({ queue, filePath: adopted })
-    } catch {
-      // 已被另一個程序接手，或仍被開啟中無法改名：下次排程再看。
+      pending.push({ queue, filePath: adopted, queuedAt })
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+        hasPendingOrphans = true
+        if (noticeDue(`adopt_failed|${queue}`)) {
+          logger.error("event_spool_adopt_failed", { queue, error: errorMessage(cause) })
+        }
+      }
     }
   }
-  return pending
+  pending.sort(
+    (left, right) => left.queuedAt - right.queuedAt || left.filePath.localeCompare(right.filePath)
+  )
+  return { pending, hasPendingOrphans }
 }
 
 function readRows(file: PendingFile): unknown[] {
@@ -445,7 +479,7 @@ async function flushOnce() {
   const current = state()
   // 先封存自己手上的檔案：這一步只動本機檔案，資料庫無法寫入時也照常進行。
   sealAllOpenFiles()
-  const pending = collectPendingFiles()
+  const { pending, hasPendingOrphans } = collectPendingFiles()
   if (pending.length > BACKLOG_WARN_FILES && noticeDue("backlog")) {
     logger.warn("event_spool_backlog", {
       pendingFiles: pending.length,
@@ -454,7 +488,9 @@ async function flushOnce() {
     })
   }
   if (Date.now() < current.retryAt) {
-    if (pending.length > 0) scheduleFlush(Math.max(current.retryAt - Date.now(), FLUSH_INTERVAL_MS))
+    if (pending.length > 0 || hasPendingOrphans || Object.keys(current.open).length > 0) {
+      scheduleFlush(Math.max(current.retryAt - Date.now(), FLUSH_INTERVAL_MS))
+    }
     return
   }
   let written = 0
@@ -483,8 +519,9 @@ async function flushOnce() {
   current.retryAt = 0
   // 還有檔案沒處理完，或這段期間又有新事件進來時才排下一次；
   // 沒有待處理的事件就不再排程，閒置的服務不會因此產生任何資料庫流量。
-  const hasOpenRows = Object.values(current.open).some((opened) => opened.rows > 0)
-  if (pending.length > written || hasOpenRows) scheduleFlush(FLUSH_INTERVAL_MS)
+  if (pending.length > written || hasPendingOrphans || Object.keys(current.open).length > 0) {
+    scheduleFlush(FLUSH_INTERVAL_MS)
+  }
 }
 
 /**
