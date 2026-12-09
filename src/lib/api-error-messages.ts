@@ -123,6 +123,7 @@ export const API_MESSAGES_EN: Record<string, string> = {
   "學生綁定的帳號為工作人員帳號，僅管理員可刪除":
     "The account linked to this student is a staff account; only administrators can delete it",
   "搜尋過於頻繁，請稍後再試": "Too many searches. Please try again later",
+  "請輸入 1 到 64 個字的姓名或學號": "Enter a name or student ID between 1 and 64 characters",
   "請輸入 2 到 64 個字的姓名或學號": "Enter a name or student ID between 2 and 64 characters",
   "此學生在你無權存取的課程仍有選課或出席紀錄，請由管理員修改":
     "This student still has enrollments or attendance records in courses you cannot access; ask an administrator to edit them",

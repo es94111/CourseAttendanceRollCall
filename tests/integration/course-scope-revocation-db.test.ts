@@ -474,6 +474,33 @@ describe.skipIf(!databaseUrl)("PostgreSQL course scope re-check and roster queri
       expect(everyoneWithTag.results.map((row: { id: string }) => row.id)).toEqual([elsewhere.id])
     })
 
+    it("matches a one-character name or student code exactly", async () => {
+      const { courseA } = await createScenario()
+      const studentByName = await state.client.student.create({ data: { name: "葉" } })
+      const studentByCode = await state.client.student.create({
+        data: { name: "熊同學", studentCode: "Q" }
+      })
+      const studentWithLiteralCode = await state.client.student.create({
+        data: { name: "趙同學", studentCode: "%" }
+      })
+      await state.client.student.create({
+        data: { name: "葉同學", studentCode: "Q1" }
+      })
+
+      for (const [query, student] of [
+        ["葉", studentByName],
+        ["q", studentByCode],
+        ["%", studentWithLiteralCode]
+      ] as const) {
+        const response = await search(courseA.id, query)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({
+          results: [{ id: student.id, studentCode: student.studentCode, name: student.name }],
+          hasMore: false
+        })
+      }
+    })
+
     it("treats % and _ as literal characters instead of wildcards", async () => {
       const { courseA } = await createScenario()
       const tag = unique("W")

@@ -10,7 +10,6 @@ interface StudentOption {
   name: string
 }
 
-const MIN_QUERY_LENGTH = 2
 const SEARCH_DELAY_MS = 300
 
 export function ExistingStudentPicker({ courseId }: { courseId: string }) {
@@ -19,7 +18,9 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<StudentOption[]>([])
   const [hasMore, setHasMore] = useState(false)
-  const [searchedQuery, setSearchedQuery] = useState("")
+  const [searchedInput, setSearchedInput] = useState<{ courseId: string; query: string } | null>(
+    null
+  )
   const [isSearching, setIsSearching] = useState(false)
   const [studentId, setStudentId] = useState("")
   const [error, setError] = useState("")
@@ -29,15 +30,19 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
   const [isPending, startTransition] = useTransition()
 
   const trimmedQuery = query.trim()
+  const searched =
+    !isSearching && searchedInput?.courseId === courseId && searchedInput.query === trimmedQuery
+  const options = searched ? results : []
+  const selectedStudent = options.find((student) => student.id === studentId)
 
   // 停止輸入一小段時間後才查詢；輸入改變時取消尚未完成的上一次查詢。
   useEffect(() => {
     setStudentId("")
     setSearchError("")
-    if (trimmedQuery.length < MIN_QUERY_LENGTH) {
+    if (!trimmedQuery) {
       setResults([])
       setHasMore(false)
-      setSearchedQuery("")
+      setSearchedInput(null)
       setIsSearching(false)
       return
     }
@@ -50,6 +55,7 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
           { signal: controller.signal }
         )
         const body = await response.json().catch(() => ({}))
+        if (controller.signal.aborted) return
         if (!response.ok) {
           setResults([])
           setHasMore(false)
@@ -58,14 +64,14 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
           setResults(Array.isArray(body.results) ? body.results : [])
           setHasMore(Boolean(body.hasMore))
         }
-        setSearchedQuery(trimmedQuery)
+        setSearchedInput({ courseId, query: trimmedQuery })
         setIsSearching(false)
       } catch {
         if (controller.signal.aborted) return
         setResults([])
         setHasMore(false)
         setSearchError(t("搜尋學生失敗", "Failed to search students"))
-        setSearchedQuery(trimmedQuery)
+        setSearchedInput({ courseId, query: trimmedQuery })
         setIsSearching(false)
       }
     }, SEARCH_DELAY_MS)
@@ -78,7 +84,7 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
   async function addStudent() {
     setError("")
     setMessage("")
-    if (!studentId) {
+    if (!selectedStudent) {
       setError(t("請選擇學生", "Please choose a student"))
       return
     }
@@ -87,7 +93,7 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
       const response = await fetch(`/api/courses/${courseId}/students`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studentId })
+        body: JSON.stringify({ studentId: selectedStudent.id })
       })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
@@ -101,8 +107,6 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
       setIsAdding(false)
     }
   }
-
-  const searched = !isSearching && searchedQuery === trimmedQuery && searchedQuery !== ""
 
   return (
     <section className="panel roster-tool-card">
@@ -119,9 +123,7 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
         </div>
       </div>
       <div className="field">
-        <label htmlFor="existing-student-search">
-          {t("輸入姓名或學號（至少 2 個字）", "Name or student ID (at least 2 characters)")}
-        </label>
+        <label htmlFor="existing-student-search">{t("輸入姓名或學號", "Name or student ID")}</label>
         <input
           id="existing-student-search"
           type="search"
@@ -141,18 +143,18 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
         </label>
         <select
           id="existing-student"
-          value={studentId}
-          disabled={results.length === 0}
+          value={selectedStudent?.id ?? ""}
+          disabled={options.length === 0}
           onChange={(event) => setStudentId(event.target.value)}
         >
           <option value="">
             {isSearching
               ? t("搜尋中…", "Searching…")
-              : results.length > 0
+              : options.length > 0
                 ? t("請選擇學生", "Choose a student")
                 : t("請先輸入姓名或學號", "Enter a name or student ID first")}
           </option>
-          {results.map((student) => (
+          {options.map((student) => (
             <option key={student.id} value={student.id}>
               {student.studentCode ? `${student.studentCode} ` : ""}
               {student.name}
@@ -163,12 +165,12 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
       <button
         className="btn roster-tool-action"
         type="button"
-        disabled={isAdding || isPending || !studentId}
+        disabled={isAdding || isPending || !selectedStudent}
         onClick={addStudent}
       >
         {isAdding || isPending ? t("加入中…", "Adding…") : t("加入課程", "Add to course")}
       </button>
-      {searched && !searchError && results.length === 0 && (
+      {searched && !searchError && options.length === 0 && (
         <p className="tool-hint">
           {t(
             "找不到符合且尚未加入本課程的學生。",
@@ -184,7 +186,7 @@ export function ExistingStudentPicker({ courseId }: { courseId: string }) {
           )}
         </p>
       )}
-      {searchError && (
+      {searched && searchError && (
         <p className="inline-feedback error" role="alert">
           {searchError}
         </p>

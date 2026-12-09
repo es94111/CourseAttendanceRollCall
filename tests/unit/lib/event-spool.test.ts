@@ -213,6 +213,35 @@ describe("event spool", () => {
     expect(new Set(writtenErrorEvents().map((row) => row.id)).size).toBe(total)
   })
 
+  it("keeps the next scheduled flush when it overlaps a slow write", async () => {
+    vi.useFakeTimers()
+    const first = errorEvent(0)
+    const next = Array.from({ length: BATCH_ROWS }, (_, index) => errorEvent(index + 1))
+    let finishWrite!: (result: { count: number }) => void
+    const slowWrite = new Promise<{ count: number }>((resolve) => {
+      finishWrite = resolve
+    })
+    prismaMock.errorEvent.createMany.mockReturnValueOnce(slowWrite)
+
+    expect(enqueueSpooledEvent("error-event", first)).toBe(true)
+    const running = flushEventSpool()
+    for (const row of next) enqueueSpooledEvent("error-event", row)
+    expect(pendingFiles()).toEqual([
+      expect.stringMatching(/\.ready\.jsonl$/),
+      expect.stringMatching(/\.ready\.jsonl$/)
+    ])
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(1)
+    finishWrite({ count: 1 })
+    await running
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(prismaMock.errorEvent.createMany).toHaveBeenCalledTimes(2)
+    expect(writtenErrorEvents().map((row) => row.id)).toEqual([first, ...next].map((row) => row.id))
+    expect(pendingFiles()).toEqual([])
+  })
+
   it("limits how many batches reach the database per run and finishes the rest later", async () => {
     const total = BATCH_ROWS * (MAX_BATCHES_PER_TICK + 2)
     for (let i = 0; i < total; i++) enqueueSpooledEvent("error-event", errorEvent(i))

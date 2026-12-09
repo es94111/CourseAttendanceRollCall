@@ -8,10 +8,9 @@ import { escapeLikePattern } from "@/lib/student-scope"
 // 名冊平時只顯示操作者可管理課程的學生；要把其他課程的既有學生加進來時，才透過
 // 這裡以姓名或學號查詢。為了不讓搜尋變成另一份完整名冊：
 // - 只有具備 student_create 且可存取該課程的人能查。
-// - 至少輸入 2 個字，每次最多回傳 20 筆，不提供翻頁。
+// - 單字採完整比對，每次最多回傳 20 筆，不提供翻頁。
 // - 只回傳姓名與學號（以及加入課程時要用的學生 ID），不含 Email 與綁定狀態。
 // - 每個帳號每分鐘的查詢次數有上限。
-const MIN_QUERY_LENGTH = 2
 const MAX_QUERY_LENGTH = 64
 const RESULT_LIMIT = 20
 const SEARCH_BUDGET = { limit: 60, windowMs: 60_000 }
@@ -39,18 +38,17 @@ export async function GET(request: Request, props: any) {
     return error("搜尋過於頻繁，請稍後再試", 429, { ...meta, code: "RATE_LIMITED" })
   }
   const query = (new URL(request.url).searchParams.get("q") ?? "").trim()
-  if (query.length < MIN_QUERY_LENGTH || query.length > MAX_QUERY_LENGTH) {
-    return error("請輸入 2 到 64 個字的姓名或學號", 400, { ...meta, code: "VALIDATION_ERROR" })
+  if (!query || query.length > MAX_QUERY_LENGTH) {
+    return error("請輸入 1 到 64 個字的姓名或學號", 400, { ...meta, code: "VALIDATION_ERROR" })
   }
   try {
     const pattern = escapeLikePattern(query)
+    const match = Array.from(query).length === 1 ? { equals: pattern } : { contains: pattern }
+    const filter = { ...match, mode: "insensitive" as const }
     const rows = await prisma.student.findMany({
       where: {
         enrollments: { none: { courseId: params.id } },
-        OR: [
-          { name: { contains: pattern, mode: "insensitive" } },
-          { studentCode: { contains: pattern, mode: "insensitive" } }
-        ]
+        OR: [{ name: filter }, { studentCode: filter }]
       },
       select: { id: true, studentCode: true, name: true },
       orderBy: [{ studentCode: "asc" }, { name: "asc" }, { id: "asc" }],

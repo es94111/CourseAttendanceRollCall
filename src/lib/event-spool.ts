@@ -110,6 +110,7 @@ interface SpoolState {
   open: Partial<Record<SpoolQueue, OpenFile>>
   timer: ReturnType<typeof setTimeout> | null
   running: Promise<void> | null
+  flushAgain: boolean
   failures: number
   /** 資料庫寫入失敗後的退避期限；在此之前只封存檔案，不再嘗試寫入。 */
   retryAt: number
@@ -129,6 +130,7 @@ function state(): SpoolState {
     open: {},
     timer: null,
     running: null,
+    flushAgain: false,
     failures: 0,
     retryAt: 0,
     lastNoticeAt: {},
@@ -530,7 +532,11 @@ async function flushOnce() {
  */
 export function flushEventSpool(): Promise<void> {
   const current = state()
-  if (current.running) return current.running
+  if (current.running) {
+    // 保留下一輪掃描，接續本輪開始後才封存的檔案。
+    current.flushAgain = true
+    return current.running
+  }
   current.running = flushOnce()
     .catch((cause) => {
       if (noticeDue("flush_crashed")) {
@@ -540,6 +546,10 @@ export function flushEventSpool(): Promise<void> {
     })
     .finally(() => {
       current.running = null
+      if (current.flushAgain) {
+        current.flushAgain = false
+        scheduleFlush(FLUSH_INTERVAL_MS)
+      }
     })
   return current.running
 }

@@ -206,10 +206,20 @@ describe("GET /api/courses/[id]/students/search", () => {
     expect(where.OR[0].name.contains).toBe(String.raw`\%\_`)
   })
 
+  it("uses exact matching for a one-character name outside the BMP", async () => {
+    signIn({ restrictedTo: ["course-1"] })
+    const response = await search("course-1", "𠮷")
+    expect(response.status).toBe(200)
+    const where = mocks.prisma.student.findMany.mock.calls[0][0].where
+    expect(where.OR).toEqual([
+      { name: { equals: "𠮷", mode: "insensitive" } },
+      { studentCode: { equals: "𠮷", mode: "insensitive" } }
+    ])
+  })
+
   it.each([
     ["a missing query", null],
     ["an empty query", "   "],
-    ["a one-character query", "王"],
     ["an overlong query", "a".repeat(65)]
   ])("rejects %s without querying the database", async (_label, query) => {
     signIn({ restrictedTo: ["course-1"] })
