@@ -127,22 +127,34 @@ describe("event spool", () => {
   })
 
   it.each([
-    ["an immediate rollback", false],
-    ["a rollback retry", true]
-  ] as const)(
-    "refuses a partially written event and keeps surrounding events after %s",
-    async (_scenario, retryRollback) => {
+    { scenario: "an immediate rollback", truncateError: undefined },
+    { scenario: "a rollback retry", truncateError: "EIO" },
+    { scenario: "a path-based rollback", truncateError: "EPERM" }
+  ])(
+    "refuses a partially written event and keeps surrounding events after $scenario",
+    async ({ truncateError }) => {
       const first = errorEvent(1)
       const next = errorEvent(3)
       expect(enqueueSpooledEvent("error-event", first)).toBe(true)
+      const filePath = join(directory, pendingFiles()[0])
+      const original = readFileSync(filePath)
+      const truncateByPath = vi.spyOn(fs, "truncateSync")
 
       shortenNextSpoolWrite()
-      if (retryRollback) {
+      if (truncateError) {
         vi.spyOn(fs, "ftruncateSync").mockImplementationOnce(() => {
-          throw new Error("temporary truncate failure")
+          throw Object.assign(new Error("ftruncate failed"), { code: truncateError })
         })
       }
       expect(enqueueSpooledEvent("error-event", errorEvent(2))).toBe(false)
+      if (truncateError === "EIO") {
+        expect(truncateByPath).not.toHaveBeenCalled()
+      } else {
+        expect(readFileSync(filePath)).toEqual(original)
+      }
+      if (truncateError === "EPERM") {
+        expect(truncateByPath).toHaveBeenCalledExactlyOnceWith(filePath, original.byteLength)
+      }
       expect(enqueueSpooledEvent("error-event", next)).toBe(true)
 
       await flushEventSpool()
@@ -174,33 +186,6 @@ describe("event spool", () => {
 
     await vi.advanceTimersByTimeAsync(1_000)
     expect(writtenErrorEvents().map((row) => row.id)).toEqual([saved.id])
-    expect(pendingFiles()).toEqual([])
-  })
-
-  it("rolls back a partial write where an append-mode file cannot be truncated", async () => {
-    const first = errorEvent(1)
-    const next = errorEvent(3)
-    expect(enqueueSpooledEvent("error-event", first)).toBe(true)
-    shortenNextSpoolWrite()
-    // Windows 不允許截斷以附加模式開啟的檔案，改以路徑截斷後仍要移除不完整的那一行。
-    // 只有第一次（附加模式的控制代碼）失敗；路徑截斷內部另開的控制代碼照常可截斷。
-    vi.spyOn(fs, "ftruncateSync").mockImplementationOnce(() => {
-      throw Object.assign(new Error("EPERM: operation not permitted, ftruncate"), {
-        code: "EPERM"
-      })
-    })
-    const truncateByPath = vi.spyOn(fs, "truncateSync")
-
-    expect(enqueueSpooledEvent("error-event", errorEvent(2))).toBe(false)
-    expect(enqueueSpooledEvent("error-event", next)).toBe(true)
-    await flushEventSpool()
-
-    expect(truncateByPath).toHaveBeenCalledTimes(1)
-    expect(writtenErrorEvents().map((row) => row.id)).toEqual([first.id, next.id])
-    expect(loggerMock.logger.error).not.toHaveBeenCalledWith(
-      "event_spool_unreadable_line",
-      expect.anything()
-    )
     expect(pendingFiles()).toEqual([])
   })
 
