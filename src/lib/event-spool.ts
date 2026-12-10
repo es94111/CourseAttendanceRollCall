@@ -202,9 +202,20 @@ function openFileFor(queue: SpoolQueue): OpenFile {
   return opened
 }
 
+// Windows 不允許截斷以附加模式開啟的檔案（EPERM）。改以路徑另開可寫入的控制代碼截斷；
+// 附加模式之後的寫入仍會接在新的檔尾。
+function truncateOpenFile(opened: OpenFile, size: number) {
+  try {
+    fs.ftruncateSync(opened.fd, size)
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "EPERM") throw cause
+    fs.truncateSync(opened.filePath, size)
+  }
+}
+
 function rollbackPartialWrite(opened: OpenFile) {
   if (!opened.partialBytes) return
-  fs.ftruncateSync(opened.fd, fs.fstatSync(opened.fd).size - opened.partialBytes)
+  truncateOpenFile(opened, fs.fstatSync(opened.fd).size - opened.partialBytes)
   opened.partialBytes = 0
 }
 
