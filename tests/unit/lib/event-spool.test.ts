@@ -177,6 +177,33 @@ describe("event spool", () => {
     expect(pendingFiles()).toEqual([])
   })
 
+  it("rolls back a partial write where an append-mode file cannot be truncated", async () => {
+    const first = errorEvent(1)
+    const next = errorEvent(3)
+    expect(enqueueSpooledEvent("error-event", first)).toBe(true)
+    shortenNextSpoolWrite()
+    // Windows 不允許截斷以附加模式開啟的檔案，改以路徑截斷後仍要移除不完整的那一行。
+    // 只有第一次（附加模式的控制代碼）失敗；路徑截斷內部另開的控制代碼照常可截斷。
+    vi.spyOn(fs, "ftruncateSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted, ftruncate"), {
+        code: "EPERM"
+      })
+    })
+    const truncateByPath = vi.spyOn(fs, "truncateSync")
+
+    expect(enqueueSpooledEvent("error-event", errorEvent(2))).toBe(false)
+    expect(enqueueSpooledEvent("error-event", next)).toBe(true)
+    await flushEventSpool()
+
+    expect(truncateByPath).toHaveBeenCalledTimes(1)
+    expect(writtenErrorEvents().map((row) => row.id)).toEqual([first.id, next.id])
+    expect(loggerMock.logger.error).not.toHaveBeenCalledWith(
+      "event_spool_unreadable_line",
+      expect.anything()
+    )
+    expect(pendingFiles()).toEqual([])
+  })
+
   it("writes queued events in one batch, keeps their id and occurrence time, and removes the file", async () => {
     const rows = [errorEvent(1), errorEvent(2), errorEvent(3)]
     for (const row of rows) enqueueSpooledEvent("error-event", row)
