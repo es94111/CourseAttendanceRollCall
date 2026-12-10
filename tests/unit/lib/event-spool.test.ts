@@ -127,22 +127,34 @@ describe("event spool", () => {
   })
 
   it.each([
-    ["an immediate rollback", false],
-    ["a rollback retry", true]
-  ] as const)(
-    "refuses a partially written event and keeps surrounding events after %s",
-    async (_scenario, retryRollback) => {
+    { scenario: "an immediate rollback", truncateError: undefined },
+    { scenario: "a rollback retry", truncateError: "EIO" },
+    { scenario: "a path-based rollback", truncateError: "EPERM" }
+  ])(
+    "refuses a partially written event and keeps surrounding events after $scenario",
+    async ({ truncateError }) => {
       const first = errorEvent(1)
       const next = errorEvent(3)
       expect(enqueueSpooledEvent("error-event", first)).toBe(true)
+      const filePath = join(directory, pendingFiles()[0])
+      const original = readFileSync(filePath)
+      const truncateByPath = vi.spyOn(fs, "truncateSync")
 
       shortenNextSpoolWrite()
-      if (retryRollback) {
+      if (truncateError) {
         vi.spyOn(fs, "ftruncateSync").mockImplementationOnce(() => {
-          throw new Error("temporary truncate failure")
+          throw Object.assign(new Error("ftruncate failed"), { code: truncateError })
         })
       }
       expect(enqueueSpooledEvent("error-event", errorEvent(2))).toBe(false)
+      if (truncateError === "EIO") {
+        expect(truncateByPath).not.toHaveBeenCalled()
+      } else {
+        expect(readFileSync(filePath)).toEqual(original)
+      }
+      if (truncateError === "EPERM") {
+        expect(truncateByPath).toHaveBeenCalledExactlyOnceWith(filePath, original.byteLength)
+      }
       expect(enqueueSpooledEvent("error-event", next)).toBe(true)
 
       await flushEventSpool()
