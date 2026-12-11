@@ -18,5 +18,6 @@ Thumbs.db
 .idea/
 .agents/*
 .claude/*
+!.claude/settings.json
 .specify/*
 .env.local.docker
