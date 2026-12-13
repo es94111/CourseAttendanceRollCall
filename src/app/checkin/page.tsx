@@ -55,7 +55,7 @@ function CheckinContent() {
   const token = params.get("token") ?? ""
   const sessionId = params.get("sessionId") ?? ""
   const validitySeconds = Math.max(5, Number(params.get("validitySeconds") ?? 15) || 15)
-  const gracePeriodSeconds = Math.max(0, Number(params.get("gracePeriodSeconds") ?? 60) || 60)
+  const gracePeriodSeconds = Math.max(0, Number(params.get("gracePeriodSeconds") ?? 5) || 5)
   const slot = useMemo(() => parseTokenSlot(token, validitySeconds), [token, validitySeconds])
   // null = 倒數尚未就緒（SSR／水合前）。不得以 0 起始，否則首次渲染會被誤判為
   // 「已過期」，學生一打開頁面就看到誤導性的過期畫面。

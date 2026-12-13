@@ -1,26 +1,26 @@
 import { createHash } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 
-// QR token 單次使用：QR Code token 本身是 bearer token，任何人拿到連結都能
-// 替別人點名。第一次成功驗證的使用者即「認領」該 token（以 token 的 SHA-256
-// 指紋記錄，不存 token 原文）；同一 token 再由不同帳號提交時拒絕，同一帳號
-// 重送（網路重試）則放行，由點名路由的既有去重邏輯回傳 duplicate。
-// 指紋表以 tokenHash 為主鍵，並發寫入競態由唯一約束裁定，勝者認領。
+// QR token 每人單次使用：QR Code token 本身是 bearer token，任何人拿到連結
+// 都能替自己點名。認領以 (tokenHash, userId) 複合主鍵記錄（只存 token 的
+// SHA-256 指紋，不存 token 原文）：同一帳號對同一 token 只能成功認領一次，
+// 重送（網路重試）由點名路由的既有去重邏輯回傳 duplicate；不同帳號用同一
+// 串 token 各自第一次提交都成功——老師投影的 QR code 是全班共用的，
+// v0.14.0 的全域單次認領（tokenHash 主鍵）會讓每輪只有第一人成功，大班
+// 50 人根本無法正常點名，那是修復引入的功能回歸，v0.14.1 改回每人單次。
+// 指紋表以 (tokenHash, userId) 為主鍵，寫入競態由唯一約束裁定。
 
 export function qrTokenFingerprint(token: string): string {
   return createHash("sha256").update(token).digest("hex")
 }
 
-export type QrTokenClaim =
-  | { ok: true; duplicate: boolean }
-  | { ok: false; reason: "already_claimed_by_other_user" }
+export type QrTokenClaim = { ok: true; duplicate: boolean }
 
 type QrTokenUseClient = {
   qrTokenUse: {
     create: (args: {
       data: { tokenHash: string; sessionId: string; userId: string }
     }) => Promise<unknown>
-    findUnique: (args: { where: { tokenHash: string } }) => Promise<{ userId: string } | null>
   }
 }
 
@@ -48,10 +48,9 @@ export async function claimQrToken(
         ? (cause as { code?: unknown }).code
         : null
     if (code !== "P2002") throw cause
-    // 唯一約束衝突：已有認領紀錄，確認是同一人重送還是他人冒用。
-    const existing = await client.qrTokenUse.findUnique({ where: { tokenHash } })
-    if (existing && existing.userId === userId) return { ok: true, duplicate: true }
-    return { ok: false, reason: "already_claimed_by_other_user" }
+    // 唯一約束衝突：主鍵是 (tokenHash, userId)，衝突只可能是同一帳號
+    // 對同一 token 的重送（不同帳號是不同主鍵，不會衝突），直接視為重複。
+    return { ok: true, duplicate: true }
   }
 }
 

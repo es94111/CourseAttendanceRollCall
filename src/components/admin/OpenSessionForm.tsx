@@ -16,7 +16,7 @@ function todayDateTime(time: string) {
 const DEFAULT_ADVANCED_SETTINGS = {
   autoExpireMinutes: 90,
   qrCodeValiditySeconds: 15,
-  gracePeriodSeconds: 60
+  gracePeriodSeconds: 5
 }
 
 type AdvancedSettings = typeof DEFAULT_ADVANCED_SETTINGS
@@ -40,7 +40,12 @@ function loadSavedAdvancedSettings(courseId: string): AdvancedSettings | null {
     ) {
       return null
     }
-    return { autoExpireMinutes, qrCodeValiditySeconds, gracePeriodSeconds }
+    // v0.14.1：寬限預設值由 60 秒改為 5 秒。舊版以預設值送出過的課程，
+    // localStorage 會存著 60——那幾乎都是「沒改過、直接用預設值」的
+    // 舊預設，不是管理員刻意選的 60，載入時一併換成新預設 5 秒；
+    // 管理員若刻意在表單改成其他數值（例如 30），仍以儲存值為準。
+    const savedGrace = gracePeriodSeconds === 60 ? 5 : gracePeriodSeconds
+    return { autoExpireMinutes, qrCodeValiditySeconds, gracePeriodSeconds: savedGrace }
   } catch {
     return null
   }
@@ -105,7 +110,7 @@ export function OpenSessionForm({
     }
     const autoExpireMinutes = Number(formData.get("autoExpireMinutes") || 90)
     const qrCodeValiditySeconds = Number(formData.get("qrCodeValiditySeconds") || 15)
-    const gracePeriodSeconds = Number(formData.get("gracePeriodSeconds") || 60)
+    const gracePeriodSeconds = Number(formData.get("gracePeriodSeconds") || 5)
     if (!Number.isFinite(autoExpireMinutes) || autoExpireMinutes <= 0) {
       setError(t("自動逾時分鐘必須大於 0", "Auto-close minutes must be greater than 0"))
       return
@@ -269,6 +274,7 @@ export function OpenSessionForm({
                     name="gracePeriodSeconds"
                     type="number"
                     min={1}
+                    max={120}
                     value={advancedSettings.gracePeriodSeconds}
                     onChange={(event) =>
                       updateAdvancedSetting("gracePeriodSeconds", event.target.value)
