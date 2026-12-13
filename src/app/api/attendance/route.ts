@@ -7,6 +7,7 @@ import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
+import { claimQrToken } from "@/lib/qr-token-use"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -145,37 +146,17 @@ export async function POST(request: Request) {
         ipAddress: clientIp.ipAddress,
         ipCountry
       })
-    let matchedByName = false
-    // Resolve by the current Google email first. A userId can remain attached
-    // to an older roster entry, and an unordered OR query may return that row
-    // even when the email points to the student's current roster entry.
+    // 只接受管理員預先綁定的身分：Google Email 或 userId。姓名比對已移除
+    //（H1）：同名、同音或顯示名稱可偽造，過去「唯一候選姓名即自動綁定」
+    // 會讓攻擊者用同名 Google 帳號冒名綁定並點名。未綁定的學生請管理員
+    // 在學生資料預填 googleEmail（或綁定 userId）；已綁錯的由管理員在
+    // 學生編輯頁清空 Email／解綁（PATCH /api/students/[id]，會寫
+    // student_email_unbind 稽核），不要讓受害者永久卡住。
     student = await prisma.student.findFirst({
       where: { googleEmail: { equals: userEmail, mode: "insensitive" } }
     })
     if (!student) {
       student = await prisma.student.findFirst({ where: { userId: guard.user.id } })
-    }
-    if (!student) {
-      // Deliberate design: admins may not preset googleEmail, so allow binding
-      // by matching the Google account's display name against unbound roster
-      // entries in this course — but only when the match is unambiguous
-      // (exactly one candidate). Guarded below: binding is claim-based with
-      // audit tagging, and only reaches entries no other account holds.
-      const displayName = guard.user.name?.trim()
-      if (displayName) {
-        const nameCandidates = await prisma.student.findMany({
-          where: {
-            userId: null,
-            googleEmail: null,
-            name: { equals: displayName, mode: "insensitive" },
-            enrollments: { some: { courseId: session.courseId } }
-          }
-        })
-        if (nameCandidates.length === 1) {
-          student = nameCandidates[0]
-          matchedByName = true
-        }
-      }
     }
     if (!student) {
       return error("Google 帳號尚未綁定學生資料，請聯絡課程管理員", 404, {
@@ -193,6 +174,20 @@ export async function POST(request: Request) {
         courseId: session.courseId,
         studentId: student.id,
         detail: { studentGoogleEmail: student.googleEmail }
+      })
+    }
+
+    // QR token 單次使用（H2）：簽名驗證通過後，先由目前帳號認領此 token。
+    // 同一 token 已被其他帳號認領時拒絕（分享 QR 連結給他人點名無效）；
+    // 同一帳號重送（網路重試）放行，後段既有去重邏輯回傳 duplicate。
+    // 認領放在學生身分確認之後：未綁定帳號的失敗嘗試不會燒掉正確學生的 token。
+    const claim = await claimQrToken(parsed.data.token, session.id, guard.user.id)
+    if (!claim.ok) {
+      return error("此點名連結已被其他帳號使用，請重新掃描最新的 QR Code", 409, {
+        ...requestMeta,
+        code: "TOKEN_INVALID",
+        courseId: session.courseId,
+        studentId: student.id
       })
     }
 
@@ -284,7 +279,7 @@ export async function POST(request: Request) {
         }
 
         if (!attendee.userId || attendee.googleEmail !== userEmail) {
-          const bindMethod = matchedByName ? "name_match" : "email"
+          const bindMethod = "email"
           const claimed = await tx.student.updateMany({
             where: {
               id: attendee.id,

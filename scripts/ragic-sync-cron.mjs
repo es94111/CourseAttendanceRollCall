@@ -1,8 +1,30 @@
-const workerUrl = (process.env.RAGIC_WORKER_URL ?? "").trim()
+// Ragic 同步排程：呼叫內部 worker 端點觸發同步。
+// 驗證規則比照 scripts/log-retention-cron.mjs：只允許 HTTPS（本機回環才允 HTTP）、
+// 拒絕 URL 帶帳密／查詢／hash、token 至少 32 字元。過去此腳本對 URL 零驗證，
+// 環境變數被竄改時可把 worker token 送到任意站。
+const workerUrlRaw = (process.env.RAGIC_WORKER_URL ?? "").trim()
 const workerToken = (process.env.RAGIC_WORKER_TOKEN ?? "").trim()
 
-if (!workerUrl || !workerToken) {
-  console.error("[ragic-worker] RAGIC_WORKER_URL 與 RAGIC_WORKER_TOKEN 必須設定")
+let workerUrl
+try {
+  workerUrl = new URL(workerUrlRaw)
+  const localHttp =
+    workerUrl.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(workerUrl.hostname)
+  if (
+    (workerUrl.protocol !== "https:" && !localHttp) ||
+    workerUrl.username ||
+    workerUrl.password ||
+    workerUrl.search ||
+    workerUrl.hash ||
+    Buffer.byteLength(workerToken) < 32
+  ) {
+    throw new Error("Invalid configuration")
+  }
+} catch {
+  console.error(
+    "[ragic-worker] 請設定有效 HTTPS worker 網址及至少 32 字元的專用密鑰；僅本機允許 HTTP"
+  )
   process.exit(1)
 }
 
@@ -20,6 +42,7 @@ try {
       accept: "application/json",
       authorization: `Bearer ${workerToken}`
     },
+    redirect: "error",
     signal: controller.signal
   })
 

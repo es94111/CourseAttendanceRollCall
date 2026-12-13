@@ -16,6 +16,14 @@ function getTurnstileConfig() {
   return { siteKey, secretKey }
 }
 
+/**
+ * 正式環境是否必須設定 Turnstile：未設定時登入流程必須拒絕（見 login page），
+ * 不能靜默跳過機器人驗證。
+ */
+export function isTurnstileRequired(): boolean {
+  return process.env.NODE_ENV === "production" && !isTurnstileEnabled()
+}
+
 export function isTurnstileEnabled(): boolean {
   const { siteKey, secretKey } = getTurnstileConfig()
   return Boolean(siteKey && secretKey)
@@ -31,6 +39,12 @@ export async function verifyTurnstileToken(
 ): Promise<TurnstileVerifyResult> {
   const { secretKey: secret } = getTurnstileConfig()
   if (!secret) {
+    // 正式環境未設定金鑰時拒絕驗證（fail-closed），不要靜默 success:true：
+    // 否則機器人驗證形同不存在。開發／測試環境才允許跳過。
+    if (process.env.NODE_ENV === "production") {
+      logger.error("turnstile.not_configured_in_production", {})
+      return { success: false, errorCodes: ["turnstile-not-configured"] }
+    }
     return { success: true }
   }
   if (!token) {

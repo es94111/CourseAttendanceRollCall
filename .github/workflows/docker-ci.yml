@@ -17,7 +17,9 @@ permissions:
   contents: read
 
 env:
-  DATABASE_URL: postgresql://postgres:password@localhost:5432/rollcall
+  # CI 測試資料庫密碼改用每次執行唯一的 run_id 衍生值（L11），不再寫死弱密碼。
+  # 注意：service 的 POSTGRES_PASSWORD 與下方 RETENTION_TEST_DATABASE_URL 須一致。
+  DATABASE_URL: postgresql://postgres:ci-${{ github.run_id }}@localhost:5432/rollcall
   NEXTAUTH_URL: http://localhost:3000
   NEXTAUTH_SECRET: ci-nextauth-secret-with-at-least-thirty-two-chars
   GOOGLE_CLIENT_ID: ci-google-client-id
@@ -32,10 +34,10 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_USER: retention_test
-          POSTGRES_PASSWORD: retention_test
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}
           POSTGRES_DB: retention_test
         ports:
           - 5432:5432
@@ -47,6 +49,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -76,7 +80,7 @@ jobs:
 
       - name: Run unit and integration tests
         env:
-          RETENTION_TEST_DATABASE_URL: postgresql://retention_test:retention_test@localhost:5432/retention_test
+          RETENTION_TEST_DATABASE_URL: postgresql://retention_test:ci-${{ github.run_id }}@localhost:5432/retention_test
         run: npm test
 
       - name: Typecheck

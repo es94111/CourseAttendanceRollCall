@@ -1,13 +1,17 @@
 services:
   db:
-    image: postgres:18-alpine
+    # Postgres 映像釘 digest（L12）：tag 可被重新指向，digest 才是不可變版本。
+    # 更新版本時請同步更新 digest（docker buildx imagetools inspect postgres:18-alpine）。
+    image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     environment:
       POSTGRES_DB: rollcall
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
+      # 不再寫死弱密碼（L11）：啟動前須在環境或 .env 設定 POSTGRES_PASSWORD，
+      # 未設定時 compose 直接報錯拒絕啟動。產生方式：openssl rand -base64 24。
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       TZ: Asia/Taipei
     ports:
-      # 只綁定本機：此 compose 使用固定的開發用密碼，不可讓資料庫埠對區域網路或外網開放。
+      # 只綁定本機：資料庫埠不可對區域網路或外網開放。
       - "127.0.0.1:5432:5432"
     volumes:
       # postgres:18 起 PGDATA 位於 /var/lib/postgresql/<version>/docker，
@@ -24,7 +28,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     environment:
-      DATABASE_URL: postgresql://postgres:password@db:5432/rollcall
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/rollcall
       NEXTAUTH_URL: http://localhost:3000
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}

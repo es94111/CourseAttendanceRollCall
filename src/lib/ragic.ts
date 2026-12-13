@@ -201,6 +201,12 @@ export async function updateRagicRecord(recordId: string, values: Record<string,
 }
 
 export async function findRagicRecordByExternalKey(externalKey: string) {
+  // where 參數是 Ragic 的逗號分隔查詢語法：externalKey 未驗證就拼接，逗號／
+  // 運算子可改變查詢語義。只接受內部產生的 sync key 格式（sessionId:studentId，
+  // 皆為 cuid 式英數字與 -_），其餘直接拒絕。
+  if (!/^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$/.test(externalKey)) {
+    throw new RagicApiError("Ragic Sync Key 格式不正確")
+  }
   const config = getRagicConfig()
   const url = buildSheetUrl(config)
   url.searchParams.set("api", "")

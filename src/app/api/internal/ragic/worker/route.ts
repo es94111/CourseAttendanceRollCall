@@ -16,6 +16,12 @@ function hasValidWorkerToken(request: Request) {
 }
 
 export async function POST(request: Request) {
+  // 比照 log-retention 端點：token 缺失或短於 32 bytes 時回 503 停用，
+  // 不是 401——短 token 等於弱 token，不該讓呼叫端以為只是授權失敗。
+  const configured = process.env.RAGIC_WORKER_TOKEN?.trim()
+  if (!configured || Buffer.byteLength(configured) < 32) {
+    return json({ error: "Ragic 同步尚未設定" }, { status: 503 })
+  }
   if (!hasValidWorkerToken(request)) return error("未授權", 401)
   if (!isRagicEnabled()) {
     return json({ enabled: false, message: "Ragic 未啟用，沒有執行同步" })

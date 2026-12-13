@@ -33,8 +33,11 @@ import { prisma } from "@/lib/prisma"
 // - 事件只附加到檔案、不逐筆 fsync：程序當掉不會遺失，但主機斷電可能遺失最後一秒
 //   內尚未落盤的事件。
 //
-// 這裡不設「超過就丟棄」的上限：持續的洪水流量會讓暫存檔與資料表持續成長，只受
-// 紀錄保留期限約束。流量本身的節流應放在應用程式之前（例如 Cloudflare 的速率限制）。
+// 這裡設有總量上限（見 MAX_SPOOL_FILES / MAX_SPOOL_BYTES）：持續的洪水流量
+// 會讓暫存檔無限成長、拖垮磁碟，因此超額事件直接丟棄（fail-closed：
+// enqueue 回傳 "full"，呼叫端不得再改走即時寫入，否則上限形同虛設），
+// 每分鐘只留一行檔案日誌。流量本身的節流仍應放在應用程式之前
+//（例如 Cloudflare 的速率限制）；上限是磁碟的最後防線，不是節流手段。
 
 export type SpoolQueue = "error-event" | "block-audit"
 
@@ -90,6 +93,12 @@ const MAX_RETRY_DELAY_MS = 30_000
 const ORPHAN_AFTER_MS = 60_000
 const BACKLOG_WARN_FILES = 100
 const NOTICE_INTERVAL_MS = 60_000
+/** 暫存檔總量上限（M4）：檔案數或總位元組任一超標即丟棄新事件。 */
+export const MAX_SPOOL_FILES = 500
+export const MAX_SPOOL_BYTES = 100 * 1024 * 1024
+/** 隔離檔（.rejected.jsonl）保留期限：資料庫拒收的事件保留 30 天供管理員檢查，逾期清理。 */
+export const REJECTED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const SPOOL_CAP_CHECK_INTERVAL_MS = 5_000
 
 const OPEN_SUFFIX = ".open.jsonl"
 const READY_SUFFIX = ".ready.jsonl"
@@ -116,6 +125,9 @@ interface SpoolState {
   retryAt: number
   lastNoticeAt: Record<string, number>
   shutdownRegistered: boolean
+  /** 總量上限檢查的快取：避免每次 enqueue 都掃描目錄。 */
+  capCheckAt: number
+  capFull: boolean
 }
 
 declare global {
@@ -134,9 +146,73 @@ function state(): SpoolState {
     failures: 0,
     retryAt: 0,
     lastNoticeAt: {},
-    shutdownRegistered: false
+    shutdownRegistered: false,
+    capCheckAt: 0,
+    capFull: false
   }
   return globalThis.__rollcallEventSpool
+}
+
+/** 暫存目錄目前的檔案數與總位元組（僅計算本佇列的檔案）。 */
+export function spoolUsage(): { files: number; bytes: number } {
+  let files = 0
+  let bytes = 0
+  let names: string[]
+  try {
+    names = fs.readdirSync(eventSpoolDirectory())
+  } catch {
+    return { files, bytes }
+  }
+  for (const name of names) {
+    if (!parseQueue(name)) continue
+    try {
+      bytes += fs.statSync(path.join(eventSpoolDirectory(), name)).size
+      files += 1
+    } catch {
+      // 檔案在統計途中被排程刪掉：忽略。
+    }
+  }
+  return { files, bytes }
+}
+
+/** 總量是否超標（5 秒快取，避免洪水期間每次寫入都掃描目錄）。 */
+export function isSpoolFull(now = Date.now()): boolean {
+  const current = state()
+  if (now - current.capCheckAt < SPOOL_CAP_CHECK_INTERVAL_MS) return current.capFull
+  current.capCheckAt = now
+  const usage = spoolUsage()
+  current.capFull = usage.files >= MAX_SPOOL_FILES || usage.bytes >= MAX_SPOOL_BYTES
+  return current.capFull
+}
+
+/**
+ * 清理超過保留期的隔離檔（.rejected.jsonl）。由排程每輪呼叫；僅供測試時
+ * 可傳入 now 模擬逾期。回傳刪除的檔案數。
+ */
+export function cleanupRejectedFiles(now = Date.now()): number {
+  let deleted = 0
+  let names: string[]
+  try {
+    names = fs.readdirSync(eventSpoolDirectory())
+  } catch {
+    return 0
+  }
+  for (const name of names) {
+    if (!name.endsWith(REJECTED_SUFFIX) || !parseQueue(name)) continue
+    const filePath = path.join(eventSpoolDirectory(), name)
+    try {
+      if (now - fs.statSync(filePath).mtimeMs > REJECTED_RETENTION_MS) {
+        fs.rmSync(filePath, { force: true })
+        deleted += 1
+      }
+    } catch {
+      // 檔案已消失或無法刪除：留待下一輪。
+    }
+  }
+  if (deleted > 0) {
+    logger.warn("event_spool_rejected_expired", { deletedFiles: deleted })
+  }
+  return deleted
 }
 
 export function eventSpoolDirectory() {
@@ -256,15 +332,31 @@ function sealAllOpenFiles() {
   }
 }
 
+export type SpoolEnqueueStatus = "ok" | "full" | "failed"
+
 /**
- * 把一筆事件附加到暫存檔。同步完成：回傳 true 時事件已寫入檔案，之後由排程分批寫入
- * 資料庫。回傳 false 表示暫存檔無法寫入（磁碟已滿、目錄不可寫），呼叫端必須改走
- * 即時寫入，不可當作已保存。
+ * 把一筆事件附加到暫存檔。同步完成：
+ * - "ok"：事件已寫入檔案，之後由排程分批寫入資料庫。
+ * - "full"：暫存檔總量已達上限，事件已丟棄——呼叫端不得改走即時寫入，
+ *   否則上限形同虛設；只留一行節流後的檔案日誌。
+ * - "failed"：暫存檔無法寫入（磁碟已滿、目錄不可寫），呼叫端必須改走
+ *   即時寫入，不可當作已保存。
  */
-export function enqueueSpooledEvent<Q extends SpoolQueue>(
+export function enqueueSpooledEventWithStatus<Q extends SpoolQueue>(
   queue: Q,
   row: SpoolRowByQueue[Q]
-): boolean {
+): SpoolEnqueueStatus {
+  if (isSpoolFull()) {
+    if (noticeDue("spool_full")) {
+      logger.error("event_spool_full", {
+        queue,
+        directory: eventSpoolDirectory(),
+        maxFiles: MAX_SPOOL_FILES,
+        maxBytes: MAX_SPOOL_BYTES
+      })
+    }
+    return "full"
+  }
   try {
     const opened = openFileFor(queue)
     rollbackPartialWrite(opened)
@@ -286,10 +378,22 @@ export function enqueueSpooledEvent<Q extends SpoolQueue>(
         error: errorMessage(cause)
       })
     }
-    return false
+    return "failed"
   }
   scheduleFlush(FLUSH_INTERVAL_MS)
-  return true
+  return "ok"
+}
+
+/**
+ * 把一筆事件附加到暫存檔。同步完成：回傳 true 時事件已寫入檔案，之後由排程分批寫入
+ * 資料庫。回傳 false 表示暫存檔無法寫入或總量已滿，呼叫端需區分兩者：
+ * 總量已滿時改走即時寫入會繞過上限，應使用 enqueueSpooledEventWithStatus。
+ */
+export function enqueueSpooledEvent<Q extends SpoolQueue>(
+  queue: Q,
+  row: SpoolRowByQueue[Q]
+): boolean {
+  return enqueueSpooledEventWithStatus(queue, row) === "ok"
 }
 
 function scheduleFlush(delayMs: number) {
@@ -490,6 +594,12 @@ async function writeFile(file: PendingFile) {
 
 async function flushOnce() {
   const current = state()
+  // 先清理逾期的隔離檔，再封存自己手上的檔案。
+  try {
+    cleanupRejectedFiles()
+  } catch {
+    // 清理失敗不影響本輪寫入。
+  }
   // 先封存自己手上的檔案：這一步只動本機檔案，資料庫無法寫入時也照常進行。
   sealAllOpenFiles()
   const { pending, hasPendingOrphans } = collectPendingFiles()

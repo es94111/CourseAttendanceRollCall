@@ -26,6 +26,11 @@ export async function PUT(request: Request, props: any) {
         where: { id: existing.sessionId },
         select: { status: true, courseId: true }
       })
+      // 更新路徑比照新增路徑：已作廢場次不可再改紀錄（L7）。之前只有新增補登
+      // 檢查 voided，更新路徑可改已作廢場次的紀錄，等於繞過作廢。
+      if (session?.status === "voided") {
+        return error("點名 Session 不存在或已作廢", 404)
+      }
       if (session) {
         const accessError = sessionAccessError(guard.user, session.courseId)
         if (accessError) return accessError

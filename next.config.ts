@@ -2,9 +2,13 @@ import type { NextConfig } from "next"
 
 const contentSecurityPolicy = [
   "default-src 'self'",
+  // script-src / style-src 仍含 'unsafe-inline'：Next.js 內聯腳本與樣式是
+  // 框架執行所需，移除會破壞 hydration；改用 nonce 需框架層支援，本版列為
+  // 已知限制（見 docs/security-known-limitations.md）。至少收緊 img-src：
+  // 過去 `https:` 允許任意外站圖片，現僅允許本站、data/blob 與 Google 頭像。
   `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""} https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
+  "img-src 'self' data: blob: https://lh3.googleusercontent.com",
   "font-src 'self' data:",
   "connect-src 'self' https://challenges.cloudflare.com",
   "frame-src https://challenges.cloudflare.com",
@@ -12,7 +16,9 @@ const contentSecurityPolicy = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  "manifest-src 'self'"
+  "manifest-src 'self'",
+  "worker-src 'none'",
+  "media-src 'none'"
 ].join("; ")
 
 const securityHeaders = [

@@ -66,6 +66,7 @@ enum AuditEventType {
   session_expired
   auth_login
   auth_logout
+  session_revoke
   audit_log_view
   error_log_view
   user_permissions_update
@@ -179,6 +180,11 @@ model Account {
   type              String
   provider          String
   providerAccountId String
+  // 已知限制（v0.14.0 未修，列入 v0.15 待辦）：Auth.js PrismaAdapter 直接讀寫
+  // 此表的 OAuth token（access_token / refresh_token / id_token），欄位級加密
+  // 需自訂 adapter 包裝加解密，架構改動大，本版未做。補償措施：token 不經日誌
+  // 輸出（見 src/lib/logger.ts 脫敏）、不經任何 API 回傳、DB 備份與日誌不得
+  // 含 token；詳見 docs/security-known-limitations.md。
   refresh_token     String? @db.Text
   access_token      String? @db.Text
   expires_at        Int?
@@ -195,6 +201,7 @@ model Account {
 
 model Session {
   id           String   @id @default(cuid())
+  // 已知限制（v0.14.0 未修，列入 v0.15 待辦）：同 Account token，見上方註解。
   sessionToken String   @unique
   userId       String
   expires      DateTime
@@ -202,6 +209,20 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("sessions")
+}
+
+// QR token 單次使用認領紀錄：只存 token 的 SHA-256 指紋，不存 token 原文。
+// 同一指紋第二次由不同帳號提交即拒絕；同一帳號重送放行（去重由點名路由處理）。
+// 指紋保留 1 天後由清理排程刪除（見 purgeExpiredQrTokenUses）。
+model QrTokenUse {
+  tokenHash String   @id
+  sessionId String
+  userId    String
+  usedAt    DateTime @default(now())
+
+  @@index([sessionId])
+  @@index([usedAt])
+  @@map("qr_token_uses")
 }
 
 model VerificationToken {

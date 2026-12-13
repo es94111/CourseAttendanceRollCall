@@ -78,7 +78,12 @@ export default async function SessionPage(props: any) {
           {session.status === "active" && <span className="dot" aria-hidden />}
           {sessionStatusLabel(session.status, locale)}
         </span>
-        <Link className="btn secondary" href={`/sessions/${session.id}/display`} target="_blank">
+        <Link
+          className="btn secondary"
+          href={`/sessions/${session.id}/display`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           {t("開啟投影模式 ↗", "Open projector view ↗")}
         </Link>
       </PageHeader>

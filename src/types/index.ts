@@ -39,6 +39,7 @@ export const AUDIT_EVENT_TYPES = [
   "session_expired",
   "auth_login",
   "auth_logout",
+  "session_revoke",
   "audit_log_view",
   "error_log_view",
   "user_permissions_update"

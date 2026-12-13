@@ -1,7 +1,7 @@
 import { isIP } from "node:net"
 import { writeAuditLogBestEffort } from "@/lib/audit"
 import {
-  enqueueSpooledEvent,
+  enqueueSpooledEventWithStatus,
   newEventIdentity,
   type SpooledAuditLog,
   sanitizeForDatabase
@@ -282,12 +282,14 @@ export async function recordConnectionAccessBlock(
         reason: result.reason
       })
     }
-    // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把封鎖當作已留下紀錄。
-    if (enqueueSpooledEvent("block-audit", row)) return
+    // 暫存檔無法寫入時（"failed"）退回即時寫入，不把封鎖當作已留下紀錄。
+    // 總量已滿時（"full"）事件丟棄，不得改走即時寫入，否則上限形同虛設。
+    const spoolStatus = enqueueSpooledEventWithStatus("block-audit", row)
+    if (spoolStatus === "ok" || spoolStatus === "full") return
   }
 
   // 已封鎖的請求本身沒有異動可回滾，因此即時寫入重試後仍失敗時不讓封鎖流程中斷：
-  // 改放暫存檔等資料庫恢復後補寫（同一個 id，不會重複）。
+  // 改放暫存檔等資料庫恢復後補寫（同一個 id，不會重複）。總量已滿時丟棄。
   const record = await writeAuditLogBestEffort({
     id: row.id,
     eventType: "connection_access_block",
@@ -296,7 +298,9 @@ export async function recordConnectionAccessBlock(
     target: row.target,
     reason: row.reason
   })
-  if (!record) enqueueSpooledEvent("block-audit", row)
+  // 總量已滿時 WithStatus 回傳 "full"，不改走即時寫入（見上方）；這裡只在
+  // DB 寫入失敗且暫存檔可寫時補寫，滿了就丟棄。
+  if (!record) enqueueSpooledEventWithStatus("block-audit", row)
 }
 
 export async function checkConnectionAccess(headers: Headers, path?: string | null) {

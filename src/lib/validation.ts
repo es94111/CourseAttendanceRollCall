@@ -53,12 +53,12 @@ export const sessionCreateSchema = z.object({
     .max(24 * 60)
     .optional()
     .nullable(),
-  qrCodeValiditySeconds: z.number().int().min(5).max(300).default(15),
-  gracePeriodSeconds: z.number().int().positive().max(600).default(60)
+  qrCodeValiditySeconds: z.number().int().min(5).max(60).default(15),
+  gracePeriodSeconds: z.number().int().positive().max(120).default(60)
 })
 
 export const sessionSettingsPatchSchema = z.object({
-  qrCodeValiditySeconds: z.number().int().min(5).max(300)
+  qrCodeValiditySeconds: z.number().int().min(5).max(60)
 })
 
 export const roleSchema = z.object({ role: z.enum(["admin", "user", "student"]) })

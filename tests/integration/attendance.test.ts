@@ -35,6 +35,10 @@ const prismaMock = vi.hoisted(() => ({
   auditLog: {
     create: vi.fn(async (_args: unknown) => ({}))
   },
+  qrTokenUse: {
+    create: vi.fn(async () => ({})),
+    findUnique: vi.fn(async () => null)
+  },
   errorEvent: {
     create: vi.fn(async () => ({}))
   },
@@ -44,10 +48,17 @@ const prismaMock = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 // 超出即時寫入額度的錯誤事件改走暫存佇列（佇列本身在 event-spool.test.ts 驗證）。
-const spoolMock = vi.hoisted(() => ({
-  enqueueSpooledEvent: vi.fn((_queue: string, _row: Record<string, unknown>) => true),
-  newEventIdentity: () => ({ id: crypto.randomUUID(), occurredAt: new Date().toISOString() })
-}))
+const spoolMock = vi.hoisted(() => {
+  const enqueue = vi.fn((_queue: string, _row: Record<string, unknown>) => true)
+  return {
+    enqueueSpooledEvent: enqueue,
+    // 與 enqueueSpooledEvent 連動：true → "ok"，false → "failed"。
+    enqueueSpooledEventWithStatus: vi.fn((queue: string, row: Record<string, unknown>) =>
+      enqueue(queue, row) ? "ok" : "failed"
+    ),
+    newEventIdentity: () => ({ id: crypto.randomUUID(), occurredAt: new Date().toISOString() })
+  }
+})
 // 只替換佇列與 id 產生；移除無法保存字元的處理沿用正式實作。
 vi.mock("@/lib/event-spool", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/event-spool")>()),
@@ -661,5 +672,59 @@ describe("POST /api/attendance — rate limit", () => {
       .filter((row) => row.code === "VALIDATION_ERROR")
     expect(queuedEvents).toHaveLength(30)
     expect(queuedEvents[0]).toMatchObject({ userId: "user-1", path: "/api/attendance" })
+  })
+})
+
+describe("POST /api/attendance — v0.14.0 安全修復 (H1/H2)", () => {
+  it("rejects a name-only match: no email/userId binding means STUDENT_NOT_LINKED", async () => {
+    stubHappyPath()
+    // Email 與 userId 都查不到：過去會以 Google 顯示名稱比對唯一候選人自動綁定。
+    prismaMock.student.findFirst.mockResolvedValue(null)
+    prismaMock.student.findMany.mockResolvedValue([
+      { id: "student-9", studentCode: "A999", name: "王小明", googleEmail: null, userId: null }
+    ])
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(404)
+    expect((await response.json()).code).toBe("STUDENT_NOT_LINKED")
+    expect(prismaMock.student.findMany).not.toHaveBeenCalled()
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a QR token already claimed by another account", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.qrTokenUse.create.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
+    )
+    prismaMock.qrTokenUse.findUnique.mockResolvedValueOnce({ userId: "user-2" } as never)
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(409)
+    expect((await response.json()).code).toBe("TOKEN_INVALID")
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
+  it("allows the same account to resubmit the same token (network retry)", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.create.mockResolvedValue({
+      id: "rec-1",
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "on_time",
+      attendedAt: new Date()
+    })
+    prismaMock.qrTokenUse.create.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
+    )
+    prismaMock.qrTokenUse.findUnique.mockResolvedValueOnce({ userId: "user-1" } as never)
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(200)
+    expect(prismaMock.attendanceRecord.create).toHaveBeenCalledTimes(1)
   })
 })

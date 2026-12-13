@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client"
 import { errorCodeSeverity } from "@/lib/error-codes"
 import {
-  enqueueSpooledEvent,
+  enqueueSpooledEventWithStatus,
   newEventIdentity,
   type SpooledErrorEvent,
   sanitizeForDatabase
@@ -168,8 +168,12 @@ function toEventRow(input: RecordErrorEventInput) {
 export async function recordErrorEvent(input: RecordErrorEventInput): Promise<void> {
   // 先移除資料庫無法保存的字元（內容可能來自請求），即時與分批寫入都用同一份。
   const row = sanitizeForDatabase(toEventRow(input))
-  // 暫存檔無法寫入時（回傳 false）退回即時寫入，不把事件當作已保存。
-  if (isOverBudget(input) && enqueueSpooledEvent("error-event", row)) return
+  // 暫存檔無法寫入時（"failed"）退回即時寫入，不把事件當作已保存。
+  // 總量已滿時（"full"）事件已丟棄，不得改走即時寫入，否則上限形同虛設。
+  if (isOverBudget(input)) {
+    const status = enqueueSpooledEventWithStatus("error-event", row)
+    if (status === "ok" || status === "full") return
+  }
   // 即時寫入的建立時間就是發生時間，不需要另外帶 occurredAt。
   const { occurredAt: _occurredAt, context, ...columns } = row
   try {
@@ -182,7 +186,9 @@ export async function recordErrorEvent(input: RecordErrorEventInput): Promise<vo
   } catch (cause) {
     const error = cause instanceof Error ? cause.message : String(cause)
     // 資料庫暫時無法寫入：改放暫存檔，恢復後補寫（同一個 id，不會重複）。
-    if (enqueueSpooledEvent("error-event", row)) {
+    // 總量已滿時事件丟棄（只留節流後的警告，不把完整事件寫進檔案日誌灌爆磁碟）。
+    const status = enqueueSpooledEventWithStatus("error-event", row)
+    if (status === "ok") {
       // 資料庫異常期間每種代碼每分鐘只留一行，避免通知本身灌爆檔案日誌。
       const noticeKey = `write-failed|${input.code}`
       if (throttleNoticeLimiter.check(noticeKey, { limit: 1, windowMs: WINDOW_MS }).allowed) {
@@ -190,6 +196,7 @@ export async function recordErrorEvent(input: RecordErrorEventInput): Promise<vo
       }
       return
     }
+    if (status === "full") return
     // 資料庫與暫存檔都失敗時，把完整事件留在檔案日誌，至少不會無聲消失。
     logger.error("error_event_log_failed", { error, code: input.code, event: row })
   }

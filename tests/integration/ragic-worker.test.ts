@@ -37,7 +37,8 @@ beforeEach(() => {
     originalEnvironment.set(name, process.env[name])
   }
   process.env.RAGIC_ENABLED = "true"
-  process.env.RAGIC_WORKER_TOKEN = "worker-secret"
+  process.env.RAGIC_WORKER_TOKEN =
+    "test-ragic-worker-token-with-at-least-32-chars"
   process.env.RAGIC_WORKER_BATCH_SIZE = "25"
   mocks.isRagicEnabled.mockReturnValue(true)
   mocks.processRagicSyncJobs.mockResolvedValue({
@@ -64,11 +65,24 @@ describe("Ragic worker route", () => {
     expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
   })
 
+  it("returns 503 instead of running when the configured token is shorter than 32 bytes", async () => {
+    process.env.RAGIC_WORKER_TOKEN = "too-short"
+    const response = await POST(
+      new Request("https://example.test/api/internal/ragic/worker", {
+        method: "POST",
+        headers: { authorization: "Bearer too-short" }
+      })
+    )
+
+    expect(response.status).toBe(503)
+    expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
+  })
+
   it("processes one bounded batch with the worker token", async () => {
     const response = await POST(
       new Request("https://example.test/api/internal/ragic/worker", {
         method: "POST",
-        headers: { authorization: "Bearer worker-secret" }
+        headers: { authorization: `Bearer ${process.env.RAGIC_WORKER_TOKEN}` }
       })
     )
 
@@ -86,7 +100,7 @@ describe("Ragic worker route", () => {
     const response = await POST(
       new Request("https://example.test/api/internal/ragic/worker", {
         method: "POST",
-        headers: { authorization: "Bearer worker-secret" }
+        headers: { authorization: `Bearer ${process.env.RAGIC_WORKER_TOKEN}` }
       })
     )
 

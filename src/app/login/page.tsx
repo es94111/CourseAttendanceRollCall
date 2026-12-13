@@ -8,7 +8,12 @@ import { recordErrorEvent } from "@/lib/error-events"
 import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
-import { getTurnstileSiteKey, isTurnstileEnabled, verifyTurnstileToken } from "@/lib/turnstile"
+import {
+  getTurnstileSiteKey,
+  isTurnstileEnabled,
+  isTurnstileRequired,
+  verifyTurnstileToken
+} from "@/lib/turnstile"
 import type { ErrorEventCode } from "@/types"
 
 // 將 /login?error= 的查詢字串對應回穩定的錯誤代碼，供畫面顯示給學生／管理員。
@@ -18,6 +23,7 @@ const LOGIN_ERROR_CODES: Record<string, ErrorEventCode> = {
   "account-mismatch": "ACCOUNT_MISMATCH",
   "connection-blocked": "CONNECTION_BLOCKED",
   "turnstile-failed": "TURNSTILE_FAILED",
+  "turnstile-not-configured": "TURNSTILE_FAILED",
   "domain-not-allowed": "DOMAIN_NOT_ALLOWED",
   "email-unverified": "FORBIDDEN"
 }
@@ -41,6 +47,20 @@ export default async function LoginPage({
 
   async function loginAction(formData: FormData) {
     "use server"
+    // 正式環境未設定 Turnstile 時拒絕登入（L10），不要靜默跳過機器人驗證。
+    if (isTurnstileRequired()) {
+      const { ipAddress, ipCountry } = getClientIpMetadata(await headers())
+      await recordErrorEvent({
+        code: "TURNSTILE_FAILED",
+        httpStatus: 503,
+        message: "登入驗證尚未設定，請聯絡課程管理員",
+        path: "/login",
+        method: "POST",
+        ipAddress,
+        ipCountry
+      })
+      redirect("/login?error=turnstile-not-configured")
+    }
     if (isTurnstileEnabled()) {
       const tokenValue = formData.get("cf-turnstile-response")
       const token = typeof tokenValue === "string" ? tokenValue : null

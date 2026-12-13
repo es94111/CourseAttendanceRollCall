@@ -2,7 +2,8 @@
 # 使用方式：docker compose -f docker/docker-compose.yml -f docker/docker-compose.local.yml ...
 services:
   app:
-    image: es94111/courseattendancerollcall:latest
+    # 不用 :latest（L13）：改用固定版本，部署版本明確可追蹤；發新版時更新此處。
+    image: es94111/courseattendancerollcall:v0.13.6
     platform: linux/amd64
     build: !reset null
     environment:

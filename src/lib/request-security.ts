@@ -25,6 +25,10 @@ function configuredOrigin() {
 }
 
 function requestOriginFromHeaders(headers: Headers) {
+  // 正式環境：沒有設定 NEXTAUTH_URL / AUTH_URL 時，不以 Host 標頭推導 Origin。
+  // Host 可由呼叫端任意指定，推導等於信任攻擊者提供的來源。開發環境才允許
+  // Host 退回（本機開發無固定網址）。
+  if (process.env.NODE_ENV === "production" && !configuredOrigin()) return null
   const host =
     firstHeaderValue(headers.get("x-forwarded-host")) ?? firstHeaderValue(headers.get("host"))
   if (!host) return null
@@ -41,15 +45,29 @@ function requestOriginFromHeaders(headers: Headers) {
 }
 
 /**
- * Validates browser request provenance without blocking trusted server-to-server
- * requests that do not carry browser Fetch Metadata or Origin headers.
+ * Validates browser request provenance.
+ *
+ * 預設（requireProvenance=false）維持舊行為：無 Origin / Sec-Fetch-Site 的
+ * 非瀏覽器呼叫端放行，供公開端點與既有測試使用。
+ *
+ * Cookie 驗證請求必須傳 requireProvenance=true（見 requireUser）：此時
+ * Origin 與 Sec-Fetch-Site 至少其一必須存在且可信，無任何來源標頭即拒絕。
+ * 過去「無 Origin 即放行」讓 CSRF 可用無 Origin 的請求繞過。Server-to-server
+ * 呼叫不要走 cookie 驗證，改用專用 Bearer token（Ragic worker、log-retention
+ * 內部端點），不要靠放行無 Origin 來容納它們。
  */
-export function hasTrustedRequestOrigin(headers: Headers) {
+export function hasTrustedRequestOrigin(
+  headers: Headers,
+  options: { requireProvenance?: boolean } = {}
+) {
   const fetchSite = headers.get("sec-fetch-site")?.toLowerCase()
   if (fetchSite === "cross-site") return false
 
   const origin = headers.get("origin")
-  if (!origin) return true
+  if (!origin) {
+    if (options.requireProvenance && !fetchSite) return false
+    return true
+  }
   if (origin === "null") return false
 
   let normalizedOrigin: string

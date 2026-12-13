@@ -424,9 +424,9 @@ describe("event spool", () => {
     const emoji = String.fromCodePoint(0x1f600)
     const row = {
       ...errorEvent(1),
-      sessionId: "abc" + nul + "def",
-      message: "bad" + loneSurrogate + "text " + emoji,
-      context: { ["key" + nul]: ["x" + nul], when: "kept" }
+      sessionId: `abc${nul}def`,
+      message: `bad${loneSurrogate}text ${emoji}`,
+      context: { [`key${nul}`]: [`x${nul}`], when: "kept" }
     }
     enqueueSpooledEvent("error-event", row)
 
@@ -436,10 +436,10 @@ describe("event spool", () => {
       Record<string, unknown>
     >
     expect(data[0]).toMatchObject({
-      sessionId: "abc" + replacement + "def",
+      sessionId: `abc${replacement}def`,
       // 成對的 surrogate（表情符號）保持原樣。
-      message: "bad" + replacement + "text " + emoji,
-      context: { ["key" + replacement]: ["x" + replacement], when: "kept" }
+      message: `bad${replacement}text ${emoji}`,
+      context: { [`key${replacement}`]: [`x${replacement}`], when: "kept" }
     })
     expect(sanitizeForDatabase({ at: new Date(0), n: 1, ok: null })).toEqual({
       at: new Date(0),

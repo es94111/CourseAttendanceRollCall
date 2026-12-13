@@ -12,6 +12,7 @@ import {
   type PermissionKey,
   type PermissionMap
 } from "@/lib/permissions"
+import { checkRateLimit } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import {
   hasTrustedRequestOrigin,
@@ -20,8 +21,12 @@ import {
 } from "@/lib/request-security"
 import type { ErrorEventCode, UserRole } from "@/types"
 
+/** 敏感 API 回應一律不快取：json() 共用入口，GET 的個人資料／點名狀態
+ * 不可被瀏覽器或中介快取留存。 */
 export function json(data: unknown, init?: ResponseInit) {
-  return NextResponse.json(data, init)
+  const headers = new Headers(init?.headers)
+  if (!headers.has("Cache-Control")) headers.set("Cache-Control", "no-store")
+  return NextResponse.json(data, { ...init, headers })
 }
 
 export type ErrorOptions = ErrorEventContext & { code?: ErrorEventCode }
@@ -45,12 +50,17 @@ export class ApiRouteError extends Error {
 export function error(message: string, status = 400, options?: ErrorOptions) {
   const code = options?.code ?? defaultCodeForStatus(status)
   void recordErrorEvent({ ...options, code, httpStatus: status, message })
-  return NextResponse.json({ error: message, code }, { status })
+  return NextResponse.json(
+    { error: message, code },
+    { status, headers: { "Cache-Control": "no-store" } }
+  )
 }
 
 export async function requireUser() {
   const requestHeaders = await headers()
-  if (!hasTrustedRequestOrigin(requestHeaders)) {
+  // Cookie 驗證請求要求來源證明（M3）：Origin 或 Sec-Fetch-Site 至少其一
+  // 且可信，無任何來源標頭的請求拒絕，避免 CSRF 繞過。
+  if (!hasTrustedRequestOrigin(requestHeaders, { requireProvenance: true })) {
     // 附上來源：未登入即可觸發的錯誤才會受「每個來源」的錯誤紀錄額度約束。
     const clientIp = getClientIpMetadata(requestHeaders)
     return {
@@ -78,6 +88,22 @@ export async function requireUser() {
   const session = await auth()
   if (!session?.user?.id)
     return { response: error("請先登入", 401, { code: "AUTH_REQUIRED" }) as NextResponse }
+  // 全站登入端點速率限制（M9）：每帳號每分鐘 600 次。點名等高敏感端點另有
+  // 更嚴的專用上限（見 attendance route）。計數為單機記憶體，多副本部署時
+  // 上限隨副本數放大，不取代反向代理／WAF 層級控管（見 rate-limit.ts）。
+  const apiRate = checkRateLimit(`api:${session.user.id}`, {
+    limit: 600,
+    windowMs: 60 * 1000
+  })
+  if (!apiRate.allowed) {
+    const response = error("請求過於頻繁，請稍候再試", 429, {
+      code: "RATE_LIMITED",
+      userId: session.user.id,
+      userEmail: session.user.email
+    })
+    response.headers.set("Retry-After", String(apiRate.retryAfterSeconds))
+    return { response }
+  }
   return { user: session.user }
 }
 

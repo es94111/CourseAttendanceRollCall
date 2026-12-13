@@ -1,5 +1,6 @@
 import { withAuditTransaction } from "@/lib/audit"
 import { auditLogger } from "@/lib/logger"
+import { purgeExpiredQrTokenUses } from "@/lib/qr-token-use"
 
 const BATCH_SIZE = 1000
 
@@ -77,5 +78,7 @@ export async function purgeExpiredLogs() {
       batchSize: summary.batchSize
     })
   }
+  // QR token 認領指紋只保留 1 天：清理失敗不影響本批清理結果（best-effort）。
+  await purgeExpiredQrTokenUses().catch(() => undefined)
   return summary
 }

@@ -58,6 +58,9 @@ export const API_MESSAGES_EN: Record<string, string> = {
   已完成點名: "Check-in complete",
   "點名請求過於頻繁，請稍候再試":
     "Check-in requests are too frequent. Please wait a moment and try again",
+  "此點名連結已被其他帳號使用，請重新掃描最新的 QR Code":
+    "This check-in link has already been used by another account. Please scan the latest QR code",
+  "請求過於頻繁，請稍候再試": "Requests are too frequent. Please wait a moment and try again",
 
   // 點名 Session 管理
   "此課程已有進行中的 Session": "This course already has an active session",
@@ -118,6 +121,7 @@ export const API_MESSAGES_EN: Record<string, string> = {
   "系統至少需保留 1 位管理員，無法刪除":
     "At least one administrator must remain, so this cannot be deleted",
   使用者已刪除: "User deleted",
+  "已撤銷該使用者的全部 Session": "All sessions of this user have been revoked",
   角色已更新: "Role updated",
   僅可設定一般使用者的權限: "Permissions can only be configured for standard users",
   "學生綁定的帳號為工作人員帳號，僅管理員可刪除":
@@ -141,6 +145,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
   // Ragic
   "Ragic 尚未啟用": "Ragic is not enabled",
   "Ragic 未啟用": "Ragic is not enabled",
+  "Ragic 同步尚未設定": "Ragic sync is not configured",
+  "Ragic Sync Key 格式不正確": "Invalid Ragic sync key format",
   "Ragic 未啟用，沒有執行同步": "Ragic is not enabled, so no sync was run",
   "Ragic 連線成功": "Connected to Ragic",
   "Ragic 同步失敗": "Ragic sync failed",

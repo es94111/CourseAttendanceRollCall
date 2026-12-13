@@ -9,6 +9,21 @@ import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
+import { assertNextAuthSecret } from "@/lib/secrets"
+
+// 啟動時驗證 NEXTAUTH_SECRET：缺失、過短或佔位值直接拒絕啟動（拋錯），
+// 不讓服務帶著公開／可猜的簽章密鑰上線。`next build` 階段跳過驗證：
+// Docker 映像建置時本來就沒有密鑰（密鑰只在執行期注入），建置期拋錯
+// 會讓映像建不出來；`next start` 與第一次請求時仍會驗證。
+if (process.env.NEXT_PHASE !== "phase-production-build") {
+  assertNextAuthSecret()
+}
+
+// trustHost 只在已設定對外網址（NEXTAUTH_URL / AUTH_URL）或非正式環境時啟用：
+// 正式環境未設網址時拒絕以 Host 標頭推導來源（見 L1），Auth.js 會因
+// UntrustedHost 拒絕登入而非靜默信任攻擊者提供的 Host。
+const configuredAuthUrl = process.env.NEXTAUTH_URL?.trim() || process.env.AUTH_URL?.trim()
+const trustHost = Boolean(configuredAuthUrl) || process.env.NODE_ENV !== "production"
 
 async function loadAllowedEmailDomains(): Promise<string[]> {
   const rows = await prisma.allowedEmailDomain.findMany({ select: { domain: true } })
@@ -17,8 +32,11 @@ async function loadAllowedEmailDomains(): Promise<string[]> {
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(prisma),
-  trustHost: true,
-  session: { strategy: "database" },
+  trustHost,
+  // Database session 明確有效期：最長 7 天、每 1 天刷新一次過期時間。
+  // 之前未設 maxAge/updateAge，session 依 Auth.js 預設行為可能長期有效，
+  // 且管理員無撤銷手段；撤銷見 DELETE /api/users/[id]/sessions。
+  session: { strategy: "database", maxAge: 7 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
   cookies: {
     sessionToken: {
       name: SESSION_TOKEN_COOKIE_NAME,

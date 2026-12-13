@@ -112,6 +112,7 @@ const NEW_EVENT_TYPES = [
   "session_expired",
   "auth_login",
   "auth_logout",
+  "session_revoke",
   "audit_log_view",
   "error_log_view"
 ]
@@ -134,7 +135,7 @@ describe("audit event type coverage", () => {
     for (const type of NEW_EVENT_TYPES) {
       expect(AUDIT_EVENT_TYPES).toContain(type)
     }
-    expect(AUDIT_EVENT_TYPES).toHaveLength(37)
+    expect(AUDIT_EVENT_TYPES).toHaveLength(38)
     expect(new Set(AUDIT_EVENT_TYPES).size).toBe(AUDIT_EVENT_TYPES.length)
   })
 
