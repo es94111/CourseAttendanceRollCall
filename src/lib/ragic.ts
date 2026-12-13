@@ -154,6 +154,12 @@ export function getRagicConfig(): RagicConfig {
   if (parsedBaseUrl.protocol !== "https:") {
     throw new RagicConfigError("RAGIC_BASE_URL 必須使用 HTTPS")
   }
+  // userinfo 不可出現在 base URL（B Low-3）：https://user:pass@www.ragic.com
+  // 這類寫法會把帳密帶進每次請求的 URL，記進日誌與錯誤訊息即外洩；
+  // Ragic API 金鑰走專用標頭，不需要也不應該寫在網址裡。
+  if (parsedBaseUrl.username || parsedBaseUrl.password) {
+    throw new RagicConfigError("RAGIC_BASE_URL 不可包含帳密")
+  }
   const hostname = parsedBaseUrl.hostname.toLowerCase()
   if (hostname !== "ragic.com" && !hostname.endsWith(".ragic.com")) {
     throw new RagicConfigError("RAGIC_BASE_URL 必須是 Ragic 官方網域")
@@ -163,6 +169,14 @@ export function getRagicConfig(): RagicConfig {
   }
   if (!/^\d+$/.test(sheetIndex)) {
     throw new RagicConfigError("RAGIC_SHEET_INDEX 必須是正整數")
+  }
+  // 帳號與資料夾的路徑段不得是 "."／".."（B Low 觀察）：與 buildSheetUrl
+  // 的檢查同一規則，這裡先在設定載入時就拒絕，錯誤訊息直接指出環境變數。
+  const dotSegment = [account, ...tabFolder.split("/")].find(
+    (part) => part === "." || part === ".."
+  )
+  if (dotSegment) {
+    throw new RagicConfigError("Ragic 帳號或資料夾名稱不可包含 . 或 .. 路徑段")
   }
   const invalidFieldNames = Object.entries(fields)
     .filter(([, value]) => !/^\d+$/.test(value))
@@ -201,6 +215,12 @@ export async function updateRagicRecord(recordId: string, values: Record<string,
 }
 
 export async function findRagicRecordByExternalKey(externalKey: string) {
+  // where 參數是 Ragic 的逗號分隔查詢語法：externalKey 未驗證就拼接，逗號／
+  // 運算子可改變查詢語義。只接受內部產生的 sync key 格式（sessionId:studentId，
+  // 皆為 cuid 式英數字與 -_），其餘直接拒絕。
+  if (!/^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64}$/.test(externalKey)) {
+    throw new RagicApiError("Ragic Sync Key 格式不正確")
+  }
   const config = getRagicConfig()
   const url = buildSheetUrl(config)
   url.searchParams.set("api", "")
@@ -311,6 +331,13 @@ export async function getRagicCapacity(options: { force?: boolean } = {}): Promi
 function buildSheetUrl(config: RagicConfig, recordId?: string) {
   const pathParts = [config.account, ...config.tabFolder.split("/"), config.sheetIndex]
   if (recordId) pathParts.push(recordId)
+  // 路徑段不得是 "."／".."（B Low 觀察）：encodeURIComponent 不編碼 "."，
+  // new URL 會把 ".." 段正規化折掉（…/acct/../5 變成 …/5），可能打到
+  // 非預期 sheet。account／tabFolder 只來自環境變數，控制 env 的攻擊者
+  // 本就有 API key，但設定錯誤仍不該靜默改指目標；在建 URL 前先拒絕。
+  if (pathParts.some((part) => part === "." || part === "..")) {
+    throw new RagicConfigError("Ragic 帳號或資料夾名稱不可包含 . 或 .. 路徑段")
+  }
   return new URL(
     `${config.baseUrl}/${pathParts
       .filter(Boolean)
@@ -341,6 +368,9 @@ async function requestRagic<T>(
         ...(method === "GET" ? {} : { "Content-Type": "application/json" })
       },
       body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+      // 帶 Authorization 的請求不得跟隨重新導向（B Low-3）：跟隨會把
+      // API key 送到重新導向目標，改以錯誤失敗，由呼叫端處理。
+      redirect: "error",
       signal: controller.signal
     })
     const text = await response.text()

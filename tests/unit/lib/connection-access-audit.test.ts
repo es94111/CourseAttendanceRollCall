@@ -7,8 +7,13 @@ const loggerMock = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.f
 // 暫存佇列本身在 event-spool.test.ts 驗證；這裡只確認每一次封鎖不是即時寫入就是進了佇列。
 const spoolMock = vi.hoisted(() => {
   let sequence = 0
+  const enqueue = vi.fn((_queue: string, _row: { id: string }) => true)
   return {
-    enqueueSpooledEvent: vi.fn((_queue: string, _row: { id: string }) => true),
+    enqueueSpooledEvent: enqueue,
+    // 與 enqueueSpooledEvent 連動：true → "ok"，false → "failed"。
+    enqueueSpooledEventWithStatus: vi.fn((queue: string, row: { id: string }) =>
+      enqueue(queue, row) ? "ok" : "failed"
+    ),
     newEventIdentity: vi.fn(() => {
       sequence += 1
       return { id: `audit-${sequence}`, occurredAt: "2026-12-09T00:00:00.000Z" }

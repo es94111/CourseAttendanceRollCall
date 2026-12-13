@@ -39,6 +39,22 @@ describe("request origin validation", () => {
   it("allows non-browser callers without provenance headers", () => {
     expect(hasTrustedRequestOrigin(new Headers())).toBe(true)
   })
+
+  it("requires an Origin for state-changing requests, not just Sec-Fetch-Site", () => {
+    const headers = new Headers({ "sec-fetch-site": "same-origin" })
+    expect(hasTrustedRequestOrigin(headers, { requireProvenance: true, method: "POST" })).toBe(
+      false
+    )
+    expect(hasTrustedRequestOrigin(headers, { requireProvenance: true, method: "GET" })).toBe(true)
+  })
+
+  it("still allows navigation GET with Sec-Fetch-Site: none", () => {
+    const headers = new Headers({ "sec-fetch-site": "none" })
+    expect(hasTrustedRequestOrigin(headers, { requireProvenance: true, method: "GET" })).toBe(true)
+    expect(hasTrustedRequestOrigin(headers, { requireProvenance: true, method: "POST" })).toBe(
+      false
+    )
+  })
 })
 
 describe("bounded request bodies", () => {

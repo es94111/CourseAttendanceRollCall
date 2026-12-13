@@ -3,6 +3,7 @@ import { writeAuditLogBestEffort } from "@/lib/audit"
 import { serializeAuditLogs } from "@/lib/audit-log-display"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
+import { escapeLikePattern } from "@/lib/student-scope"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 import { AUDIT_EVENT_TYPES } from "@/types"
 
@@ -16,7 +17,7 @@ function clampInt(value: string | null, fallback: number, min: number, max: numb
 }
 
 export async function GET(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)
@@ -33,7 +34,9 @@ export async function GET(request: Request) {
       // 若列入同一個遞減 offset 分頁的結果集，翻頁時紀錄會位移而重複／遺漏。
       // 以 eventType 明確篩選 audit_log_view／error_log_view 時仍可查得。
       eventType: eventType ?? { notIn: ["audit_log_view", "error_log_view"] },
-      actorEmail: actorEmail ? { contains: actorEmail, mode: "insensitive" } : undefined,
+      actorEmail: actorEmail
+        ? { contains: escapeLikePattern(actorEmail), mode: "insensitive" }
+        : undefined,
       createdAt:
         startDate || endDate
           ? {

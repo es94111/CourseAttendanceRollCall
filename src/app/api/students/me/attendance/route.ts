@@ -4,7 +4,7 @@ import { normalizeEmail } from "@/lib/email"
 import { prisma } from "@/lib/prisma"
 
 export async function GET() {
-  const guard = await requireUser()
+  const guard = await requireUser("GET")
   if ("response" in guard) return guard.response
   try {
     const student = await prisma.student.findFirst({

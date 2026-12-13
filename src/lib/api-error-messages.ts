@@ -58,6 +58,9 @@ export const API_MESSAGES_EN: Record<string, string> = {
   已完成點名: "Check-in complete",
   "點名請求過於頻繁，請稍候再試":
     "Check-in requests are too frequent. Please wait a moment and try again",
+  "此點名連結已被其他帳號使用，請重新掃描最新的 QR Code":
+    "This check-in link has already been used by another account. Please scan the latest QR code",
+  "請求過於頻繁，請稍候再試": "Requests are too frequent. Please wait a moment and try again",
 
   // 點名 Session 管理
   "此課程已有進行中的 Session": "This course already has an active session",
@@ -118,6 +121,7 @@ export const API_MESSAGES_EN: Record<string, string> = {
   "系統至少需保留 1 位管理員，無法刪除":
     "At least one administrator must remain, so this cannot be deleted",
   使用者已刪除: "User deleted",
+  "已撤銷該使用者的全部 Session": "All sessions of this user have been revoked",
   角色已更新: "Role updated",
   僅可設定一般使用者的權限: "Permissions can only be configured for standard users",
   "學生綁定的帳號為工作人員帳號，僅管理員可刪除":
@@ -137,10 +141,19 @@ export const API_MESSAGES_EN: Record<string, string> = {
   紀錄清理尚未設定: "Log cleanup is not configured",
   "紀錄清理失敗，請檢查資料庫與排程狀態":
     "Log cleanup failed. Check the database and scheduler status",
+  "登入驗證尚未設定，請聯絡課程管理員":
+    "Sign-in verification is not configured. Please contact the course administrator",
+  機器人驗證未通過: "Human verification failed",
+  "機器人驗證已使用過，請重新完成驗證":
+    "This verification has already been used. Please complete the verification again",
+  "機器人驗證未通過，請重新完成驗證後再登入":
+    "Human verification failed. Please complete the verification again and sign in",
 
   // Ragic
   "Ragic 尚未啟用": "Ragic is not enabled",
   "Ragic 未啟用": "Ragic is not enabled",
+  "Ragic 同步尚未設定": "Ragic sync is not configured",
+  "Ragic Sync Key 格式不正確": "Invalid Ragic sync key format",
   "Ragic 未啟用，沒有執行同步": "Ragic is not enabled, so no sync was run",
   "Ragic 連線成功": "Connected to Ragic",
   "Ragic 同步失敗": "Ragic sync failed",
@@ -149,11 +162,14 @@ export const API_MESSAGES_EN: Record<string, string> = {
   "Ragic 同步工作已加入佇列": "Ragic sync jobs have been queued",
   "RAGIC_BASE_URL 不是有效網址": "RAGIC_BASE_URL is not a valid URL",
   "RAGIC_BASE_URL 必須使用 HTTPS": "RAGIC_BASE_URL must use HTTPS",
+  "RAGIC_BASE_URL 不可包含帳密": "RAGIC_BASE_URL must not contain credentials",
   "RAGIC_BASE_URL 必須是 Ragic 官方網域": "RAGIC_BASE_URL must be an official Ragic domain",
   "RAGIC_BASE_URL 只能包含官方主機，不可包含路徑或查詢參數":
     "RAGIC_BASE_URL may contain only the official host, without a path or query string",
   "RAGIC_SHEET_INDEX 必須是正整數": "RAGIC_SHEET_INDEX must be a positive integer",
   "Ragic Field ID 必須是正整數": "Ragic field IDs must be positive integers",
+  "Ragic 帳號或資料夾名稱不可包含 . 或 .. 路徑段":
+    "Ragic account and folder names must not contain . or .. path segments",
   "Ragic Sync Key 對應到多筆資料，請先清理重複紀錄":
     "The Ragic sync key matches multiple records. Remove the duplicates first",
   "Ragic 建立紀錄成功，但未取得紀錄 ID":

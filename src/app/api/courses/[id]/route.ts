@@ -37,7 +37,7 @@ function courseAuditSnapshot(course: {
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireStaff()
+  const guard = await requireStaff("GET")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError
@@ -69,7 +69,7 @@ export async function GET(_request: Request, props: any) {
 
 export async function PUT(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("course_update")
+  const guard = await requirePermission("course_update", "PUT")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError
@@ -112,7 +112,7 @@ export async function PUT(request: Request, props: any) {
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("course_delete")
+  const guard = await requirePermission("course_delete", "DELETE")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError

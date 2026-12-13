@@ -1,3 +1,4 @@
+import { recheckAdminRole } from "@/lib/admin-users"
 import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
 import { prisma } from "@/lib/prisma"
 import { isRagicEnabled } from "@/lib/ragic"
@@ -9,11 +10,13 @@ import {
 
 export async function POST(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("POST")
   if ("response" in guard) return guard.response
   if (!isRagicEnabled()) return error("Ragic 尚未啟用", 409)
 
   try {
+    // 執行前重讀角色（E L3）：見 run 路由。
+    if (!(await recheckAdminRole(guard.user.id))) return error("權限不足", 403)
     const session = await prisma.attendanceSession.findUnique({
       where: { id: params.id },
       select: { status: true }

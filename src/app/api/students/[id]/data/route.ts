@@ -9,7 +9,7 @@ import {
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("student_delete")
+  const guard = await requirePermission("student_delete", "DELETE")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)

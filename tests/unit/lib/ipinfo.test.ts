@@ -68,6 +68,8 @@ describe("lookupIpinfo", () => {
     })
     expect(fetchMock).toHaveBeenCalledWith("https://api.ipinfo.io/lite/203.0.113.10", {
       headers: { Authorization: "Bearer test-token" },
+      // 帶 token 的請求不得跟隨重新導向（B Low-3）。
+      redirect: "error",
       cache: "no-store",
       // 對外查詢必須帶逾時，IPinfo 無回應時不可讓請求一直等待。
       signal: expect.any(AbortSignal)

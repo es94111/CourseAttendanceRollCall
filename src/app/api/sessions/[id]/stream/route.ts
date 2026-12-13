@@ -49,7 +49,7 @@ async function attendanceCountEvent(sessionId: string) {
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireStaff()
+  const guard = await requireStaff("GET")
   if ("response" in guard) return guard.response
   const sessionCourse = await prisma.attendanceSession.findUnique({
     where: { id: params.id },

@@ -4,6 +4,7 @@ import { ERROR_CODE_META } from "@/lib/error-codes"
 import { serializeErrorLogs } from "@/lib/error-log-display"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
+import { escapeLikePattern } from "@/lib/student-scope"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 const ALLOWED_CODES = new Set(Object.keys(ERROR_CODE_META))
@@ -16,7 +17,7 @@ function clampInt(value: string | null, fallback: number, min: number, max: numb
 }
 
 export async function GET(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)
@@ -37,8 +38,10 @@ export async function GET(request: Request) {
       severity,
       sessionId,
       studentId,
-      userEmail: userEmail ? { contains: userEmail, mode: "insensitive" } : undefined,
-      message: search ? { contains: search, mode: "insensitive" } : undefined,
+      userEmail: userEmail
+        ? { contains: escapeLikePattern(userEmail), mode: "insensitive" }
+        : undefined,
+      message: search ? { contains: escapeLikePattern(search), mode: "insensitive" } : undefined,
       createdAt:
         startDate || endDate
           ? {

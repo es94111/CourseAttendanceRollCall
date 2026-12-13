@@ -9,7 +9,10 @@ const state = vi.hoisted(() => ({ client: null as unknown as PrismaClient }))
 vi.mock("@/lib/prisma", () => ({
   prisma: new Proxy({}, { get: (_target, key) => Reflect.get(state.client, key) })
 }))
-vi.mock("@/lib/logger", () => ({ auditLogger: { info: vi.fn() } }))
+vi.mock("@/lib/logger", () => ({
+  auditLogger: { info: vi.fn() },
+  logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
+}))
 
 import { purgeExpiredLogs } from "@/lib/log-retention"
 

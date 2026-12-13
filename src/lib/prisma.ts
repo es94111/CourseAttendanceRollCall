@@ -1,10 +1,12 @@
 import { PrismaPg } from "@prisma/adapter-pg"
 import { PrismaClient } from "@prisma/client"
+import { enforceDatabaseTls } from "@/lib/db-url"
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient }
 
 function createPrismaClient() {
-  const connectionString = process.env.DATABASE_URL ?? ""
+  // 遠端資料庫強制 sslmode=require（本機回環例外），見 src/lib/db-url.ts。
+  const connectionString = enforceDatabaseTls(process.env.DATABASE_URL ?? "")
   const adapter = new PrismaPg({
     connectionString,
     max: 5,

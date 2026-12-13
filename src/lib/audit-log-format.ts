@@ -40,6 +40,7 @@ const eventLabels: Record<string, LocalizedText> = {
   enrollment_remove: { zh: "移除課程學生", en: "Remove student from course" },
   auth_login: { zh: "使用者登入", en: "User sign-in" },
   auth_logout: { zh: "使用者登出", en: "User sign-out" },
+  session_revoke: { zh: "撤銷使用者全部 Session", en: "Revoke all user sessions" },
   audit_log_view: { zh: "檢視稽核紀錄", en: "View audit logs" },
   error_log_view: { zh: "檢視錯誤紀錄", en: "View error logs" },
   connection_access_update: { zh: "更新連線限制", en: "Update connection rules" },

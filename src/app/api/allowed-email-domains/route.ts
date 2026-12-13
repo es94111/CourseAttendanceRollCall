@@ -1,11 +1,11 @@
+import { withAdminUserTransaction } from "@/lib/admin-users"
 import { error, handleRouteError, json, parseJson, requireAdmin } from "@/lib/api"
-import { withAuditTransaction } from "@/lib/audit"
 import { extractEmailDomain, normalizeEmailDomain } from "@/lib/auth-domain"
 import { prisma } from "@/lib/prisma"
 import { allowedEmailDomainsSchema } from "@/lib/validation"
 
 export async function GET() {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const domains = await prisma.allowedEmailDomain.findMany({ orderBy: { domain: "asc" } })
@@ -16,7 +16,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("PUT")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, allowedEmailDomainsSchema)
   if ("response" in parsed) return parsed.response
@@ -42,7 +42,9 @@ export async function PUT(request: Request) {
 
     const oldDomains = await prisma.allowedEmailDomain.findMany({ orderBy: { domain: "asc" } })
     // 網域清單置換與稽核同一交易：稽核失敗時不會留下沒有紀錄的名單變更。
-    await withAuditTransaction(async (tx, audit) => {
+    // 交易內重查操作者仍是管理員（E L-2）：路由層的 requireAdmin 是請求
+    // 開頭的快照，並行被收回管理員身分後仍能寫入設定。
+    await withAdminUserTransaction(guard.user.id, async (tx, audit) => {
       await tx.allowedEmailDomain.deleteMany()
       if (domains.length > 0) {
         await tx.allowedEmailDomain.createMany({ data: domains })

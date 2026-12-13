@@ -7,8 +7,13 @@ import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("attendance_export")
+  const guard = await requirePermission("attendance_export", "GET")
   if ("response" in guard) return guard.response
+  // 檔名拼接 params.id：先驗證 id 格式（與 checkin 的 SESSION_ID_PATTERN 同規則），
+  // 畸形 id 視為課程不存在，不把未驗證字串放進 Content-Disposition。
+  if (typeof params.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(params.id)) {
+    return error("課程不存在", 404, { code: "NOT_FOUND" })
+  }
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError
   try {
@@ -83,7 +88,8 @@ export async function GET(request: Request, props: any) {
     return new Response(attendanceRowsToCsv(rows), {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="attendance-${params.id}.csv"`
+        "Cache-Control": "no-store",
+        "Content-Disposition": `attachment; filename="attendance-${params.id}.csv"; filename*=UTF-8''attendance-${params.id}.csv`
       }
     })
   } catch (cause) {

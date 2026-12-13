@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { purgeExpiredLogs } from "@/lib/log-retention"
 import { logger } from "@/lib/logger"
+import { tryValidateSecret } from "@/lib/secrets"
 
 export const runtime = "nodejs"
 
@@ -9,8 +10,11 @@ function json(body: unknown, status = 200) {
 }
 
 export async function POST(request: Request) {
-  const expected = process.env.LOG_RETENTION_TOKEN?.trim()
-  if (!expected || Buffer.byteLength(expected) < 32) {
+  // token 缺失、短於 32 bytes 或是 .env.example 的佔位值時回 503 停用：
+  // 佔位值是公開字串，長度檢查攔不住，必須同時拒絕佔位值
+  //（見 src/lib/secrets.ts 的 validateSecret）。
+  const expected = tryValidateSecret("LOG_RETENTION_TOKEN", process.env.LOG_RETENTION_TOKEN)
+  if (!expected) {
     return json({ error: "紀錄清理尚未設定" }, 503)
   }
   const match = /^Bearer ([^\s]+)$/i.exec(request.headers.get("authorization") ?? "")

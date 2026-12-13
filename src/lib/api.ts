@@ -12,6 +12,7 @@ import {
   type PermissionKey,
   type PermissionMap
 } from "@/lib/permissions"
+import { checkRateLimit } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import {
   hasTrustedRequestOrigin,
@@ -20,8 +21,12 @@ import {
 } from "@/lib/request-security"
 import type { ErrorEventCode, UserRole } from "@/types"
 
+/** 敏感 API 回應一律不快取：json() 共用入口，GET 的個人資料／點名狀態
+ * 不可被瀏覽器或中介快取留存。 */
 export function json(data: unknown, init?: ResponseInit) {
-  return NextResponse.json(data, init)
+  const headers = new Headers(init?.headers)
+  if (!headers.has("Cache-Control")) headers.set("Cache-Control", "no-store")
+  return NextResponse.json(data, { ...init, headers })
 }
 
 export type ErrorOptions = ErrorEventContext & { code?: ErrorEventCode }
@@ -45,12 +50,20 @@ export class ApiRouteError extends Error {
 export function error(message: string, status = 400, options?: ErrorOptions) {
   const code = options?.code ?? defaultCodeForStatus(status)
   void recordErrorEvent({ ...options, code, httpStatus: status, message })
-  return NextResponse.json({ error: message, code }, { status })
+  return NextResponse.json(
+    { error: message, code },
+    { status, headers: { "Cache-Control": "no-store" } }
+  )
 }
 
-export async function requireUser() {
+export async function requireUser(method?: string) {
   const requestHeaders = await headers()
-  if (!hasTrustedRequestOrigin(requestHeaders)) {
+  // Cookie 驗證請求要求來源證明（M3）：Origin 或 Sec-Fetch-Site 至少其一
+  // 且可信，無任何來源標頭的請求拒絕，避免 CSRF 繞過。知道 HTTP 方法時
+  // 傳入 method：狀態變更方法要求 Origin 存在且可信，僅有 Sec-Fetch-Site
+  // 時拒絕（見 request-security.ts 的 method 區分）；安全方法（導覽型
+  // GET 匯出／SSE）維持 Sec-Fetch-Site 放行，避免誤傷。
+  if (!hasTrustedRequestOrigin(requestHeaders, { requireProvenance: true, method })) {
     // 附上來源：未登入即可觸發的錯誤才會受「每個來源」的錯誤紀錄額度約束。
     const clientIp = getClientIpMetadata(requestHeaders)
     return {
@@ -78,11 +91,27 @@ export async function requireUser() {
   const session = await auth()
   if (!session?.user?.id)
     return { response: error("請先登入", 401, { code: "AUTH_REQUIRED" }) as NextResponse }
+  // 全站登入端點速率限制（M9）：每帳號每分鐘 600 次。點名等高敏感端點另有
+  // 更嚴的專用上限（見 attendance route）。計數為單機記憶體，多副本部署時
+  // 上限隨副本數放大，不取代反向代理／WAF 層級控管（見 rate-limit.ts）。
+  const apiRate = checkRateLimit(`api:${session.user.id}`, {
+    limit: 600,
+    windowMs: 60 * 1000
+  })
+  if (!apiRate.allowed) {
+    const response = error("請求過於頻繁，請稍候再試", 429, {
+      code: "RATE_LIMITED",
+      userId: session.user.id,
+      userEmail: session.user.email
+    })
+    response.headers.set("Retry-After", String(apiRate.retryAfterSeconds))
+    return { response }
+  }
   return { user: session.user }
 }
 
-export async function requireAdmin() {
-  const result = await requireUser()
+export async function requireAdmin(method?: string) {
+  const result = await requireUser(method)
   if ("response" in result) return result
   if (result.user.role !== "admin")
     return {
@@ -123,8 +152,8 @@ export type StaffGuardResult = { user: StaffUser } | { response: NextResponse }
  * 回傳的 user 帶有依「角色預設＋管理員覆寫」計算出的有效權限與課程存取限制，
  * 後續的權限鍵與課程存取檢查都以此為準，不信任任何前端傳入的權限資訊。
  */
-export async function requireStaff(): Promise<StaffGuardResult> {
-  const result = await requireUser()
+export async function requireStaff(method?: string): Promise<StaffGuardResult> {
+  const result = await requireUser(method)
   // requireUser 的推論回傳型別是帶 optional 鍵的聯集，`in` 無法判別，
   // 改以 response 是否有值收窄並重組回傳物件，確保型別乾淨。
   if (result.response) return { response: result.response }
@@ -143,8 +172,11 @@ export async function requireStaff(): Promise<StaffGuardResult> {
 }
 
 /** 要求具備單一權限鍵（admin 由權限解析直接全開，不需另外判斷）。 */
-export async function requirePermission(key: PermissionKey): Promise<StaffGuardResult> {
-  const result = await requireStaff()
+export async function requirePermission(
+  key: PermissionKey,
+  method?: string
+): Promise<StaffGuardResult> {
+  const result = await requireStaff(method)
   if ("response" in result) return result
   if (!result.user.permissions[key]) return { response: forbidden(result.user, key) }
   return result

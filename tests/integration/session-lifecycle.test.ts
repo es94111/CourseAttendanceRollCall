@@ -148,7 +148,25 @@ async function callPost(handler: SessionRouteHandler, request: Request, props: u
 
 beforeEach(() => {
   vi.clearAllMocks()
-  prismaMock.$queryRaw.mockResolvedValue([{ status: "active" }])
+  lockedSessionStatus = "active"
+  // $queryRaw 同時服務 lockCourse（courses 表）與 lockAttendanceSession
+  //（attendance_sessions 表，E-B1）：按 SQL 區分回傳，場次鎖的狀態由
+  // setLockedSessionStatus 控制，預設 active。
+  prismaMock.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    const sql = strings.join("")
+    if (sql.includes("attendance_sessions")) return [{ status: lockedSessionStatus }]
+    return [
+      {
+        id: COURSE_ID,
+        name: "課程",
+        dayOfWeek: 1,
+        startTime: "09:00",
+        endTime: "10:00",
+        lateThresholdMinutes: 10,
+        status: "active"
+      }
+    ]
+  })
   prismaMock.user.findUnique.mockResolvedValue({
     role: "admin",
     courseAccessRestricted: false,
@@ -159,6 +177,13 @@ beforeEach(() => {
     (fn as (tx: typeof prismaMock) => Promise<unknown>)(prismaMock)
   )
 })
+
+// 場次鎖（FOR UPDATE）讀到的狀態：模擬「取鎖當下已提交」的最新狀態。
+// 並行作廢先提交時，重開交易取鎖後讀到的是 voided，不是重查快照的 closed。
+let lockedSessionStatus = "active"
+function setLockedSessionStatus(status: string) {
+  lockedSessionStatus = status
+}
 
 describe("DELETE /api/courses/[id] — archive", () => {
   it("closes active sessions when archiving and preserves historical records", async () => {
@@ -319,6 +344,7 @@ describe("POST /api/sessions/[id]/close — close rules (FR-007a)", () => {
   })
 
   it("closes an expired session (late-arrivals cleanup)", async () => {
+    setLockedSessionStatus("expired")
     prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "expired" }))
     prismaMock.attendanceSession.update.mockResolvedValue(makeSession({ status: "closed" }))
 
@@ -328,9 +354,22 @@ describe("POST /api/sessions/[id]/close — close rules (FR-007a)", () => {
   })
 
   it("preserves a session voided before it acquires the course lock", async () => {
+    setLockedSessionStatus("voided")
     prismaMock.attendanceSession.findUnique
       .mockResolvedValueOnce(makeSession({ status: "closed" }))
       .mockResolvedValueOnce(makeSession({ status: "voided" }))
+
+    const response = await callPost(closeSession, adminRequest(), routeParams())
+
+    expect(response.status).toBe(400)
+    expect(prismaMock.attendanceSession.update).not.toHaveBeenCalled()
+  })
+
+  it("does not close a session voided by a concurrent transaction (E-B1)", async () => {
+    // 並行作廢在關閉交易取鎖前提交：場次鎖讀到 voided，關閉必須拒絕，
+    // 即使交易外的預查與交易內的 findUnique 快照仍是 closed。
+    setLockedSessionStatus("voided")
+    prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "closed" }))
 
     const response = await callPost(closeSession, adminRequest(), routeParams())
 
@@ -341,6 +380,7 @@ describe("POST /api/sessions/[id]/close — close rules (FR-007a)", () => {
 
 describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
   it.each(["closed", "expired"])("reopens a %s session to active", async (fromStatus) => {
+    setLockedSessionStatus(fromStatus)
     prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: fromStatus }))
     prismaMock.attendanceSession.findFirst.mockResolvedValue(null)
     prismaMock.attendanceSession.update.mockResolvedValue(makeSession({ status: "active" }))
@@ -353,6 +393,20 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
     )
   })
 
+  it("does not revive a session voided by a concurrent transaction (E-B1)", async () => {
+    // 重開與作廢並行：重開交易先取課程鎖、後取場次鎖；作廢方先提交後，
+    // 重開取鎖時讀到 voided，必須拒絕復活。交易外預查與 findUnique
+    // 快照仍是 closed，不可作為閘門依據。
+    setLockedSessionStatus("voided")
+    prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "closed" }))
+    prismaMock.attendanceSession.findFirst.mockResolvedValue(null)
+
+    const response = await callPost(reopenSession, adminRequest(), routeParams())
+
+    expect(response.status).toBe(400)
+    expect(prismaMock.attendanceSession.update).not.toHaveBeenCalled()
+  })
+
   it("refuses to reopen while the session is already active", async () => {
     prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "active" }))
 
@@ -363,6 +417,7 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
   })
 
   it("refuses to reopen a voided session (voided is terminal)", async () => {
+    setLockedSessionStatus("voided")
     prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "voided" }))
 
     const response = await callPost(reopenSession, adminRequest(), routeParams())
@@ -382,6 +437,7 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
   })
 
   it("refuses to reopen when another session of the same course is active (FR-007c)", async () => {
+    setLockedSessionStatus("closed")
     prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "closed" }))
     prismaMock.attendanceSession.findFirst.mockResolvedValue(makeSession({ id: "other-1" }))
 
@@ -392,6 +448,7 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
   })
 
   it("clears a stale autoExpireMinutes so the reopened session does not immediately expire again", async () => {
+    setLockedSessionStatus("closed")
     // autoExpireMinutes=30, created 40 min ago → the old deadline is in the past.
     prismaMock.attendanceSession.findUnique.mockResolvedValue(
       makeSession({ status: "closed", autoExpireMinutes: 30, createdAt: minutesAgo(40) })
@@ -412,6 +469,7 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
   })
 
   it("keeps a still-future autoExpireMinutes when reopening", async () => {
+    setLockedSessionStatus("closed")
     prismaMock.attendanceSession.findUnique.mockResolvedValue(
       makeSession({ status: "closed", autoExpireMinutes: 30, createdAt: minutesAgo(5) })
     )
@@ -435,6 +493,7 @@ describe("POST /api/sessions/[id]/reopen — reopen rules", () => {
 
 describe("POST /api/sessions/[id]/void — void rules (FR-007)", () => {
   it("voids a closed session with the given reason and writes an audit log", async () => {
+    setLockedSessionStatus("closed")
     prismaMock.attendanceSession.findUnique.mockResolvedValue(makeSession({ status: "closed" }))
     prismaMock.attendanceSession.update.mockResolvedValue(
       makeSession({ status: "voided", voidReason: "誤開" })

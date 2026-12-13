@@ -23,7 +23,7 @@ import { userPermissionsSchema } from "@/lib/validation"
  */
 export async function PUT(request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("PUT")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, userPermissionsSchema)
   if ("response" in parsed) return parsed.response

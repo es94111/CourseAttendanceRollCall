@@ -1,6 +1,82 @@
 {
-  "currentVersion": "0.13.6",
+  "currentVersion": "0.14.0",
   "releases": [
+    {
+      "version": "0.14.0",
+      "date": "2026-12-13",
+      "title": "安全修復：移除姓名比對綁定、QR 單次使用、密鑰與來源驗證強化",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "fixed",
+          "text": "移除姓名比對自動綁定：點名只接受管理員預先綁定的 Google Email 或 userId；未綁定的學生請管理員預填 Email，已綁錯的由管理員在學生編輯頁解綁。"
+        },
+        {
+          "tag": "fixed",
+          "text": "QR Code token 改為單次使用：首次驗證的帳號認領該 token，其他帳號再用同一連結會被拒絕；同 IP 分享限制預設改為啟用（3 位），QR 有效秒數上限收緊為 60 秒、寬限上限 120 秒。"
+        },
+        {
+          "tag": "fixed",
+          "text": "密鑰佔位值不再可用：.env.example 的佔位值改為明顯不可用的格式，QR_SECRET 拒絕佔位值，NEXTAUTH_SECRET 在啟動時驗證存在、長度與非佔位值，否則拒絕啟動。"
+        },
+        {
+          "tag": "fixed",
+          "text": "Session 明確有效期 7 天（每 1 天刷新），管理員可撤銷某帳號的全部 Session。"
+        },
+        {
+          "tag": "fixed",
+          "text": "Cookie 驗證請求要求 Origin 或 Sec-Fetch-Site 至少其一且可信，無來源標頭的請求不再放行；正式環境未設 NEXTAUTH_URL／AUTH_URL 時拒絕以 Host 推導 QR 連結與 Origin。"
+        },
+        {
+          "tag": "fixed",
+          "text": "事件暫存檔加入總量上限（500 檔／100 MB），超額事件丟棄不再改走即時寫入；隔離檔保留 30 天後清理。"
+        },
+        {
+          "tag": "fixed",
+          "text": "Ragic worker token 未達 32 字元時端點回 503 停用；排程腳本對 worker 網址做 HTTPS／帳密／查詢驗證。遠端資料庫強制 sslmode=require。"
+        },
+        {
+          "tag": "fixed",
+          "text": "除點名與學生搜尋外，其餘登入 API 與未登入點名查詢端點加入速率限制。檔案日誌加入脫敏（遮蔽 Email、IP、token），稽核檔保留期統一為 2 年。"
+        },
+        {
+          "tag": "warning",
+          "text": "已知限制見 docs/security-known-limitations.md：OAuth token 與 session token 仍明文存 DB（列入 v0.15 待辦）、CSP 仍含 Next.js 所需的 unsafe-inline、單機記憶體限流在多副本下會放大。舊場次若 QR 有效秒數超過 60 秒或寬限超過 120 秒，舊 token 會失效，請管理員調整設定。正式環境未設定 Turnstile 時登入將被拒絕，請先設定金鑰。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：點名查詢限流 key 只用來源網路，假 sessionId 洪水不再塞滿限流表波及合法來源；QR token 認領移到選課／既有紀錄／IP 上限檢查之後並與點名紀錄寫入同一交易，交易失敗時認領一併回滾。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：正式環境未設 Turnstile 時，Auth.js signIn callback 與 /api/auth/signin、/api/auth/callback 路由皆拒絕登入（fail-closed），不再只擋 /login 表單；Ragic worker 與 log-retention 密鑰改用 validateSecret 驗證，.env.example 佔位值不再可用，兩支 cron 腳本同步拒絕佔位值並比對 NEXTAUTH_URL 主機。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：資料庫 TLS 例外擴及 Docker 內部主機（db 等單標籤主機、.internal 等內網域）與 RFC 1918 私有網段，compose 與 smoke test 不再被強制 sslmode=require 擋下；遠端 DB 仍強制 TLS。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：.env.example 補 POSTGRES_PASSWORD，README 快速上手同步，密碼改建議 openssl rand -hex 24（base64 含 / 會破壞 DATABASE_URL 解析）；啟動密鑰檢查改由 instrumentation register() 明確執行（NEXTAUTH_SECRET 與 QR_SECRET），不再依賴 NEXT_PHASE；日誌脫敏覆蓋所有字串欄位（含 Error、spool 原始行）與 ip_address、clientIp 等鍵名，非生產 Console 也走脫敏格式。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：作廢場次檢查改在交易內重查（手動補登更新／新增、請假皆然）；建課改用交易當下的 restrictedCourseIds 決定是否寫 courseAccess；狀態變更 API 要求 Origin 存在且可信（導覽型 GET 匯出／SSE 不受影響）；GET /api/health 改走共用 json()（no-store）；管理後台使用者頁加「撤銷 Session」按鈕，撤銷 API 只計未過期 session。"
+        },
+        {
+          "tag": "warning",
+          "text": "已知限制見 docs/security-known-limitations.md：新增 M4（spool 滿載丟棄事件，建議對 event_spool_full 告警）、M6（cron 主機白名單限制）、H1（舊姓名綁定管理員清查步驟）。docker/docker-compose.local.yml 的 app image 發版時須同步改為 v0.14.0。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第六輪 Code Review 修復：DATABASE_URL 重複查詢參數（?sslmode=require&sslmode=disable 等）不再只檢查第一個值，host／hostaddr／sslmode 重複出現即拒絕連線，pg 取最後一個值造成的 TLS 繞過已堵住；鍵值格式空值不再覆寫已有的非空值（與 libpq 語義一致）；低熵檢查改為任意偏移處的重複單元（前綴字元不再能繞過）；點名、手動補登與請假的交易內選課重查改以 FOR SHARE 鎖選課列；Ragic status 唯讀端點改走交易內重查角色；Auth.js 原生登出也會作廢未用的 Turnstile 單次驗證紀錄；排程腳本把目標路徑釘在預期內部端點，log-retention 輸出 Turnstile 清理筆數且清理失敗時以非零結束碼收尾；日誌脫敏補裸參數 session= 與長於 code 本身的 access_code 等形式。"
+        },
+        {
+          "tag": "warning",
+          "text": "已知限制見 docs/security-known-limitations.md：新增 A L4（其餘管理員／工作人員唯讀 GET 仍只有路由層快照，v0.15 一致性待辦）；M6 更新為路徑已釘選；A-B1 補充說明登出作廢範圍與 /login 驗證後放棄登入的 5 分鐘窗口。"
+        }
+      ]
+    },
     {
       "version": "0.13.6",
       "date": "2026-12-08",

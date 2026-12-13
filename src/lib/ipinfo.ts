@@ -106,6 +106,8 @@ export async function lookupIpinfo(
   try {
     const response = await fetch(`https://api.ipinfo.io/lite/${encodeURIComponent(ipAddress)}`, {
       headers: { Authorization: `Bearer ${token}` },
+      // 帶 token 的請求不得跟隨重新導向（B Low-3）。
+      redirect: "error",
       cache: "no-store",
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS)
     })

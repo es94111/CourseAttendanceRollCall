@@ -15,7 +15,7 @@ import { visibleStudentWhere } from "@/lib/student-scope"
 import { studentSchema } from "@/lib/validation"
 
 export async function GET() {
-  const guard = await requireStaff()
+  const guard = await requireStaff("GET")
   if ("response" in guard) return guard.response
   try {
     // 受限使用者只會拿到自己可存取課程的學生；跨課程加人改用課程底下的搜尋端點。
@@ -38,7 +38,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const guard = await requirePermission("student_create")
+  const guard = await requirePermission("student_create", "POST")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response

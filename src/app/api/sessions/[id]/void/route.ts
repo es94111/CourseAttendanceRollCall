@@ -10,13 +10,13 @@ import {
   sessionAccessError
 } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
-import { lockCourse } from "@/lib/course-lifecycle"
+import { lockAttendanceSession, lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("session_delete")
+  const guard = await requirePermission("session_delete", "POST")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(
     request,
@@ -41,12 +41,11 @@ export async function POST(request: Request, props: any) {
         })
         const course = await lockCourse(tx, existing.courseId, "manage")
         if (!course) throw new ApiRouteError("點名 Session 不存在", 404)
-        const session = await tx.attendanceSession.findUnique({
-          where: { id: params.id },
-          select: { status: true }
-        })
-        if (!session) throw new ApiRouteError("點名 Session 不存在", 404)
-        if (session.status === "active")
+        // 先鎖場次列再讀狀態（E-B1）：見 close 路由註解。鎖順序固定為
+        // 課程→場次，與 checkin／reopen 一致。
+        const locked = await lockAttendanceSession(tx, params.id)
+        if (!locked) throw new ApiRouteError("點名 Session 不存在", 404)
+        if (locked.status === "active")
           throw new ApiRouteError("進行中的 Session 需先關閉後才能作廢", 400)
         await tx.attendanceSession.update({
           where: { id: params.id },

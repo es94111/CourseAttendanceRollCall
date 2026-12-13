@@ -9,6 +9,38 @@ import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
+import { isTurnstileEnabledSafe, isTurnstileRequired } from "@/lib/turnstile"
+import {
+  consumeTurnstileVerification,
+  revokeTurnstileVerification,
+  TURNSTILE_VERIFICATION_COOKIE,
+  type TurnstileVerificationClient
+} from "@/lib/turnstile-verification"
+
+// Auth.js signIn callback 階段沒有 Turnstile token 可驗，唯一能讀到的
+// 是瀏覽器帶來的 cookie：讀取簽名驗證 cookie 並以 DB 紀錄原子作廢。
+// next/headers 在 callback 執行期（route handler 內）可用；測試或
+// 非請求情境讀不到時視為無驗證紀錄，fail-closed。
+async function readTurnstileVerificationCookie(): Promise<string | null> {
+  try {
+    const { cookies } = await import("next/headers")
+    const store = await cookies()
+    return store.get(TURNSTILE_VERIFICATION_COOKIE)?.value ?? null
+  } catch {
+    return null
+  }
+}
+
+// NEXTAUTH_SECRET／QR_SECRET 的啟動檢查不在此處：見 src/instrumentation.ts
+// 的 register()，在伺服器啟動時明確呼叫 assertStartupSecrets()。不要在
+// import 時順帶驗證——import 時序不保證在健康檢查之前，且過去用
+// NEXT_PHASE 判斷建置期的方式可被環境變數覆寫，等於留一個可關掉的開關。
+
+// trustHost 只在已設定對外網址（NEXTAUTH_URL / AUTH_URL）或非正式環境時啟用：
+// 正式環境未設網址時拒絕以 Host 標頭推導來源（見 L1），Auth.js 會因
+// UntrustedHost 拒絕登入而非靜默信任攻擊者提供的 Host。
+const configuredAuthUrl = process.env.NEXTAUTH_URL?.trim() || process.env.AUTH_URL?.trim()
+const trustHost = Boolean(configuredAuthUrl) || process.env.NODE_ENV !== "production"
 
 async function loadAllowedEmailDomains(): Promise<string[]> {
   const rows = await prisma.allowedEmailDomain.findMany({ select: { domain: true } })
@@ -17,8 +49,11 @@ async function loadAllowedEmailDomains(): Promise<string[]> {
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(prisma),
-  trustHost: true,
-  session: { strategy: "database" },
+  trustHost,
+  // Database session 明確有效期：最長 7 天、每 1 天刷新一次過期時間。
+  // 之前未設 maxAge/updateAge，session 依 Auth.js 預設行為可能長期有效，
+  // 且管理員無撤銷手段；撤銷見 DELETE /api/users/[id]/sessions。
+  session: { strategy: "database", maxAge: 7 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
   cookies: {
     sessionToken: {
       name: SESSION_TOKEN_COOKIE_NAME,
@@ -48,6 +83,47 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const userEmail = normalizeEmail(user.email)
       const profileEmail = normalizeEmail(typeof profile?.email === "string" ? profile.email : null)
       if (!userEmail) return false
+      // Turnstile 未設定時的 fail-closed 檢查必須在 Auth.js 層做（A-2）：
+      // 只擋 /login 表單不夠，學生主流程 /checkin 直接 signIn("google")、
+      // 以及直接打 /api/auth/signin/google 都會繞過表單檢查。正式環境
+      // 未設 Turnstile 時，任何登入都在這裡拒絕，導回登入頁說明原因。
+      // Token 本身的驗證在 /login 的 loginAction（表單）與
+      // /api/auth/turnstile-verify（/checkin widget）做，驗證通過後
+      // 簽發一筆短效、單次使用的伺服器端紀錄（見 turnstile-verification）。
+      // 這裡檢查該筆紀錄：Turnstile 已設定時，沒有有效紀錄的登入
+      // （直接打 /api/auth/signin/google、/checkin 未經 widget 直接
+      // signIn）一律拒絕；紀錄驗證後立即作廢，不可重用。
+      // 半設定時 isTurnstileEnabled() 會拋錯（A Low-3）：安全版回 false，
+      // 後面的 isTurnstileRequired() 會把半設定視為必須設定而拒絕登入，
+      // 導回 turnstile-not-configured，不讓例外冒泡成 500。
+      if (isTurnstileEnabledSafe()) {
+        const verified = await consumeTurnstileVerification(
+          await readTurnstileVerificationCookie(),
+          prisma as unknown as TurnstileVerificationClient
+        ).catch(() => false)
+        if (!verified) {
+          await recordErrorEvent({
+            code: "TURNSTILE_FAILED",
+            httpStatus: 400,
+            message: "機器人驗證未通過，請重新完成驗證後再登入",
+            path: "/login",
+            method: "POST",
+            userEmail
+          })
+          return "/login?error=turnstile-failed"
+        }
+      }
+      if (isTurnstileRequired()) {
+        await recordErrorEvent({
+          code: "TURNSTILE_FAILED",
+          httpStatus: 503,
+          message: "登入驗證尚未設定，請聯絡課程管理員",
+          path: "/login",
+          method: "POST",
+          userEmail
+        })
+        return "/login?error=turnstile-not-configured"
+      }
       // 帳號是以 Email 對應既有使用者（allowDangerousEmailAccountLinking），因此 Email 必須
       // 是 Google 已驗證過的；未驗證的 Email 不可拿來繼承既有帳號的角色與學生綁定。
       if (account?.provider === "google" && !hasVerifiedGoogleEmail(profile)) {
@@ -155,6 +231,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       })
     },
     async signOut(message) {
+      // 原生登出路徑（C Low-1）：之前只有 POST /api/auth/secure-signout
+      // 會作廢未用的 Turnstile 單次驗證紀錄；直接走 Auth.js /api/auth/signout
+      // 登出時紀錄與 cookie 會留下來，同一瀏覽器的下一位使用者在 5 分鐘內
+      // 仍可用它登入。signOut 事件在兩條登出路徑都會觸發，在此順手作廢
+      //（best-effort，失敗不影響登出本身）；secure-signout 呼叫 signOut
+      // 時會再作廢一次，第二次回傳 false，無副作用。
+      await revokeTurnstileVerification(
+        await readTurnstileVerificationCookie(),
+        prisma as unknown as TurnstileVerificationClient
+      ).catch(() => undefined)
       const session = "session" in message ? message.session : null
       const userId =
         session && typeof session === "object" && "userId" in session

@@ -1,5 +1,6 @@
 import path from "node:path"
 import { defineConfig } from "prisma/config"
+import { enforceDatabaseTls } from "./src/lib/db-url"
 
 try {
   await import("dotenv/config")
@@ -14,6 +15,6 @@ export default defineConfig({
     path: path.join("prisma", "migrations")
   },
   datasource: {
-    url: process.env.DATABASE_URL ?? ""
+    url: enforceDatabaseTls(process.env.DATABASE_URL ?? "")
   }
 })

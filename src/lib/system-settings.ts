@@ -3,6 +3,10 @@ import { prisma } from "@/lib/prisma"
 
 export const IP_SHARE_LIMIT_KEY = "max_attendance_per_ip_per_session"
 export const IP_SHARE_LIMIT_MAX = 1000
+/** 未設定時的預設同 IP 分享上限：3。0 = 明確關閉（僅管理員在 DB 明確設 0
+ *  或環境變數明確設 0 時才關閉），避免教室 Wi-Fi NAT 誤殺與無限制分享
+ *  之間的取捨預設倒向「啟用」。 */
+export const DEFAULT_IP_SHARE_LIMIT = 3
 
 function clamp(value: number) {
   if (!Number.isFinite(value)) return 0
@@ -10,8 +14,11 @@ function clamp(value: number) {
 }
 
 function envFallback(): number {
-  const env = Number(process.env.MAX_ATTENDANCE_PER_IP_PER_SESSION)
-  return Number.isFinite(env) && env > 0 ? clamp(env) : 0
+  const raw = process.env.MAX_ATTENDANCE_PER_IP_PER_SESSION
+  // 未設定環境變數時預設啟用（3）；明確設 0 才是管理員刻意關閉。
+  if (raw === undefined || raw.trim() === "") return DEFAULT_IP_SHARE_LIMIT
+  const env = Number(raw)
+  return Number.isFinite(env) ? clamp(env) : DEFAULT_IP_SHARE_LIMIT
 }
 
 export async function getIpShareLimit(client: AuditDbClient = prisma): Promise<number> {

@@ -19,7 +19,9 @@ const prismaMock = vi.hoisted(() => ({
 }))
 const loggerMock = vi.hoisted(() => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-  auditLogger: { error: vi.fn(), info: vi.fn() }
+  auditLogger: { error: vi.fn(), info: vi.fn() },
+  // 測試用 mock 不走真實脫敏格式：原樣回傳即可，脫敏本身由 logger 測試覆蓋。
+  redactFreeText: (value: string) => value
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
@@ -424,9 +426,9 @@ describe("event spool", () => {
     const emoji = String.fromCodePoint(0x1f600)
     const row = {
       ...errorEvent(1),
-      sessionId: "abc" + nul + "def",
-      message: "bad" + loneSurrogate + "text " + emoji,
-      context: { ["key" + nul]: ["x" + nul], when: "kept" }
+      sessionId: `abc${nul}def`,
+      message: `bad${loneSurrogate}text ${emoji}`,
+      context: { [`key${nul}`]: [`x${nul}`], when: "kept" }
     }
     enqueueSpooledEvent("error-event", row)
 
@@ -436,10 +438,10 @@ describe("event spool", () => {
       Record<string, unknown>
     >
     expect(data[0]).toMatchObject({
-      sessionId: "abc" + replacement + "def",
+      sessionId: `abc${replacement}def`,
       // 成對的 surrogate（表情符號）保持原樣。
-      message: "bad" + replacement + "text " + emoji,
-      context: { ["key" + replacement]: ["x" + replacement], when: "kept" }
+      message: `bad${replacement}text ${emoji}`,
+      context: { [`key${replacement}`]: [`x${replacement}`], when: "kept" }
     })
     expect(sanitizeForDatabase({ at: new Date(0), n: 1, ok: null })).toEqual({
       at: new Date(0),

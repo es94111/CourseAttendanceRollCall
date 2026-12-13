@@ -2,11 +2,12 @@ import type { AttendanceSession } from "@prisma/client"
 import { ApiRouteError, error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
-import { lockCourse } from "@/lib/course-lifecycle"
+import { lockCourse, lockEnrollment } from "@/lib/course-lifecycle"
 import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
 import { prisma } from "@/lib/prisma"
+import { claimQrToken } from "@/lib/qr-token-use"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
@@ -44,7 +45,7 @@ function assertCheckinToken(
 }
 
 export async function POST(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireUser("POST")
   if ("response" in guard) return guard.response
   // 解析請求內容前就已知的錯誤情境：格式錯誤與被限流的請求也要歸屬到登入帳號。
   const accountMeta = {
@@ -145,37 +146,17 @@ export async function POST(request: Request) {
         ipAddress: clientIp.ipAddress,
         ipCountry
       })
-    let matchedByName = false
-    // Resolve by the current Google email first. A userId can remain attached
-    // to an older roster entry, and an unordered OR query may return that row
-    // even when the email points to the student's current roster entry.
+    // 只接受管理員預先綁定的身分：Google Email 或 userId。姓名比對已移除
+    //（H1）：同名、同音或顯示名稱可偽造，過去「唯一候選姓名即自動綁定」
+    // 會讓攻擊者用同名 Google 帳號冒名綁定並點名。未綁定的學生請管理員
+    // 在學生資料預填 googleEmail（或綁定 userId）；已綁錯的由管理員在
+    // 學生編輯頁清空 Email／解綁（PATCH /api/students/[id]，會寫
+    // student_email_unbind 稽核），不要讓受害者永久卡住。
     student = await prisma.student.findFirst({
       where: { googleEmail: { equals: userEmail, mode: "insensitive" } }
     })
     if (!student) {
       student = await prisma.student.findFirst({ where: { userId: guard.user.id } })
-    }
-    if (!student) {
-      // Deliberate design: admins may not preset googleEmail, so allow binding
-      // by matching the Google account's display name against unbound roster
-      // entries in this course — but only when the match is unambiguous
-      // (exactly one candidate). Guarded below: binding is claim-based with
-      // audit tagging, and only reaches entries no other account holds.
-      const displayName = guard.user.name?.trim()
-      if (displayName) {
-        const nameCandidates = await prisma.student.findMany({
-          where: {
-            userId: null,
-            googleEmail: null,
-            name: { equals: displayName, mode: "insensitive" },
-            enrollments: { some: { courseId: session.courseId } }
-          }
-        })
-        if (nameCandidates.length === 1) {
-          student = nameCandidates[0]
-          matchedByName = true
-        }
-      }
     }
     if (!student) {
       return error("Google 帳號尚未綁定學生資料，請聯絡課程管理員", 404, {
@@ -196,6 +177,8 @@ export async function POST(request: Request) {
       })
     }
 
+    // 選課檢查在認領之前：未選課的已綁定帳號若先認領，會燒掉合法學生的
+    // token（A-3／E-L1）。認領改在交易內、點名紀錄寫入前才做，見下。
     const enrollment = await prisma.courseEnrollment.findUnique({
       where: { studentId_courseId: { studentId: student.id, courseId: session.courseId } }
     })
@@ -263,6 +246,19 @@ export async function POST(request: Request) {
         }
         assertCheckinToken(parsed.data.token, session.id, currentSession, attendedAt.getTime())
 
+        // 選課交易內重查（E L2／Low-2）：交易外的選課檢查與交易提交之間，
+        // 學生可能被退選；只憑交易外的快照會讓已退選的學生完成點名。
+        // 放在認領之前：退選的失敗嘗試不得燒掉 token。重查以 FOR SHARE
+        // 鎖選課列（見 lockEnrollment），退選交易在寫入前無法插隊。
+        const enrolledInTransaction = await lockEnrollment(tx, attendee.id, session.courseId)
+        if (!enrolledInTransaction) {
+          throw new ApiRouteError("學生未選修此課程", 404, {
+            code: "NOT_ENROLLED",
+            courseId: session.courseId,
+            studentId: attendee.id
+          })
+        }
+
         if (limitedIpAddress) {
           const recentSameIp = await tx.attendanceRecord.count({
             where: {
@@ -283,8 +279,24 @@ export async function POST(request: Request) {
           }
         }
 
+        // QR token 單次使用（H2）：認領必須在選課檢查、既有紀錄檢查、
+        // 場次狀態重查與同 IP 上限檢查之後，且與點名紀錄寫入同一交易。
+        // 放在交易外時，未選課／已有關閉場次／IP 超限的失敗嘗試都會先
+        // 燒掉合法學生的 token；放在交易內時，交易失敗（重複提交、
+        // IP 超限、綁定衝突…）認領一併回滾，token 可再用。同一 token
+        // 已被其他帳號認領時拋錯拒絕；同一帳號重送（網路重試）放行，
+        // 由既有去重邏輯回傳 duplicate。
+        const claim = await claimQrToken(parsed.data.token, session.id, guard.user.id, tx as never)
+        if (!claim.ok) {
+          throw new ApiRouteError("此點名連結已被其他帳號使用，請重新掃描最新的 QR Code", 409, {
+            code: "TOKEN_INVALID",
+            courseId: session.courseId,
+            studentId: attendee.id
+          })
+        }
+
         if (!attendee.userId || attendee.googleEmail !== userEmail) {
-          const bindMethod = matchedByName ? "name_match" : "email"
+          const bindMethod = "email"
           const claimed = await tx.student.updateMany({
             where: {
               id: attendee.id,

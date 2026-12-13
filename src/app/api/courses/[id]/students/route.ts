@@ -30,7 +30,7 @@ const addStudentSchema = z.object({
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireStaff()
+  const guard = await requireStaff("GET")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError
@@ -56,7 +56,7 @@ export async function GET(_request: Request, props: any) {
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("student_create")
+  const guard = await requirePermission("student_create", "POST")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError

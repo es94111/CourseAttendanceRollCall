@@ -199,6 +199,39 @@ describe("GET /api/courses/[id]/students/search", () => {
     expect(body.hasMore).toBe(true)
   })
 
+  it("escapes LIKE wildcards at the route layer: % and _ match literally", async () => {
+    signIn({ restrictedTo: ["course-1"] })
+    mocks.prisma.student.findMany.mockResolvedValue([])
+
+    const response = await search("course-1", "%")
+    expect(response.status).toBe(200)
+    // 單字採完整比對（equals）：不走 LIKE，不要套 LIKE 跳脫（B Low-6）——
+    // equals 收到跳脫後的字串會查不到原本就叫 "%" 的姓名／學號。
+    expect(mocks.prisma.student.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { name: { equals: "%", mode: "insensitive" } },
+            { studentCode: { equals: "%", mode: "insensitive" } }
+          ]
+        })
+      })
+    )
+
+    mocks.prisma.student.findMany.mockClear()
+    await search("course-1", "100%")
+    expect(mocks.prisma.student.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { name: { contains: String.raw`100\%`, mode: "insensitive" } },
+            { studentCode: { contains: String.raw`100\%`, mode: "insensitive" } }
+          ]
+        })
+      })
+    )
+  })
+
   it("treats % and _ in the query as literal characters", async () => {
     signIn({ restrictedTo: ["course-1"] })
     await search("course-1", "%_")
