@@ -181,7 +181,7 @@
 ## 發版注意事項 — docker-compose.local.yml 版本
 
 - `docker/docker-compose.local.yml` 的 app image 目前仍是
-  `es94111/courseattendancerollcall:v0.13.6`。發 v0.14.0 版時，必須同步
-  改為 `v0.14.0`（與 `docker-compose.yml` 的建置版本一致），否則本地
+  `es94111/courseattendancerollcall:v0.14.0`。發 v0.14.1 版時，必須同步
+  改為 `v0.14.1`（與 `docker-compose.yml` 的建置版本一致），否則本地
   compose 會繼續跑舊版映像。本輪修復未改此處——改版本號是發版動作，
   不屬於程式修復。

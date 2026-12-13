@@ -25,6 +25,11 @@ function advancedSettingsStorageKey(courseId: string) {
   return `rollcall:advancedSettings:${courseId}`
 }
 
+// 寬限預設值遷移旗標（v0.14.1 第二輪修復）：只遷移一次的依據。
+function graceDefaultMigrationKey(courseId: string) {
+  return `rollcall:graceDefaultMigrated:${courseId}`
+}
+
 function loadSavedAdvancedSettings(courseId: string): AdvancedSettings | null {
   try {
     const raw = window.localStorage.getItem(advancedSettingsStorageKey(courseId))
@@ -42,9 +47,29 @@ function loadSavedAdvancedSettings(courseId: string): AdvancedSettings | null {
     }
     // v0.14.1：寬限預設值由 60 秒改為 5 秒。舊版以預設值送出過的課程，
     // localStorage 會存著 60——那幾乎都是「沒改過、直接用預設值」的
-    // 舊預設，不是管理員刻意選的 60，載入時一併換成新預設 5 秒；
-    // 管理員若刻意在表單改成其他數值（例如 30），仍以儲存值為準。
-    const savedGrace = gracePeriodSeconds === 60 ? 5 : gracePeriodSeconds
+    // 舊預設，不是管理員刻意選的 60。只遷移一次：旗標未設時把存著的
+    // 60 換成 5，並把遷移後的設定寫回、設旗標；旗標已設時，存著的 60
+    // 就是管理員刻意選的，此後留存，不再動它。
+    let savedGrace = gracePeriodSeconds
+    if (gracePeriodSeconds === 60) {
+      const migrated = window.localStorage.getItem(graceDefaultMigrationKey(courseId)) === "1"
+      if (!migrated) {
+        savedGrace = 5
+        try {
+          window.localStorage.setItem(
+            advancedSettingsStorageKey(courseId),
+            JSON.stringify({
+              autoExpireMinutes,
+              qrCodeValiditySeconds,
+              gracePeriodSeconds: 5
+            })
+          )
+          window.localStorage.setItem(graceDefaultMigrationKey(courseId), "1")
+        } catch {
+          // 寫回失敗時不視為已遷移，下次載入再試一次。
+        }
+      }
+    }
     return { autoExpireMinutes, qrCodeValiditySeconds, gracePeriodSeconds: savedGrace }
   } catch {
     return null
@@ -121,6 +146,12 @@ export function OpenSessionForm({
     }
     if (!Number.isFinite(gracePeriodSeconds) || gracePeriodSeconds <= 0) {
       setError(t("QR 寬限秒數必須大於 0", "QR grace seconds must be greater than 0"))
+      return
+    }
+    // 與伺服器端 zod max(120) 一致：手動輸入超過上限時在前端先擋下，
+    // 不必等伺服器回 400。
+    if (gracePeriodSeconds > 120) {
+      setError(t("QR 寬限秒數不可超過 120 秒", "QR grace seconds must not exceed 120 seconds"))
       return
     }
     const payload = {

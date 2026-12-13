@@ -60,6 +60,43 @@ describe("attendanceMatrixToCsv", () => {
     expect(new Set(headers).size).toBe(headers.length)
   })
 
+  it("disambiguates two sessions created in the same minute on the same day", () => {
+    const csv = attendanceMatrixToCsv(
+      [student1],
+      [
+        { id: "session-1", createdAt: new Date("2026-05-18T16:00:10.000Z") },
+        { id: "session-2", createdAt: new Date("2026-05-18T16:00:45.000Z") }
+      ],
+      records([])
+    )
+    const lines = csv.trimEnd().split("\n")
+
+    // 同一天、同一分鐘：標題升級為秒數區分。
+    expect(lines[0]).toBe("學生姓名,學號,2026-05-19 00:00:10,2026-05-19 00:00:45")
+    const headers = lines[0].split(",")
+    expect(new Set(headers).size).toBe(headers.length)
+  })
+
+  it("disambiguates sessions created in the same second with a sequence suffix", () => {
+    const csv = attendanceMatrixToCsv(
+      [student1],
+      [
+        { id: "session-1", createdAt: new Date("2026-05-18T16:00:10.000Z") },
+        { id: "session-2", createdAt: new Date("2026-05-18T16:00:10.000Z") },
+        { id: "session-3", createdAt: new Date("2026-05-18T16:00:10.000Z") }
+      ],
+      records([])
+    )
+    const lines = csv.trimEnd().split("\n")
+
+    // 秒數也相同：第二、三個場次加序號後綴。
+    expect(lines[0]).toBe(
+      "學生姓名,學號,2026-05-19 00:00:10,2026-05-19 00:00:10 #2,2026-05-19 00:00:10 #3"
+    )
+    const headers = lines[0].split(",")
+    expect(new Set(headers).size).toBe(headers.length)
+  })
+
   it("escapes cells starting with formula-trigger characters to defuse CSV injection", () => {
     const csv = attendanceMatrixToCsv(
       [{ id: "student-1", name: "@evil", studentCode: "+B11234567" }],
