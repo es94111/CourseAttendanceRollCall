@@ -3,7 +3,7 @@
 services:
   app:
     # 不用 :latest（L13）：改用固定版本，部署版本明確可追蹤；發新版時更新此處。
-    image: es94111/courseattendancerollcall:v0.13.6
+    image: es94111/courseattendancerollcall:v0.14.0
     platform: linux/amd64
     build: !reset null
     environment:
