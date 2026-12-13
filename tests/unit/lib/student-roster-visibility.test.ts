@@ -205,13 +205,14 @@ describe("GET /api/courses/[id]/students/search", () => {
 
     const response = await search("course-1", "%")
     expect(response.status).toBe(200)
-    // 單字採完整比對：% 被跳脫為 \%，不會變成「符合全部學生」的萬用字元。
+    // 單字採完整比對（equals）：不走 LIKE，不要套 LIKE 跳脫（B Low-6）——
+    // equals 收到跳脫後的字串會查不到原本就叫 "%" 的姓名／學號。
     expect(mocks.prisma.student.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           OR: [
-            { name: { equals: String.raw`\%`, mode: "insensitive" } },
-            { studentCode: { equals: String.raw`\%`, mode: "insensitive" } }
+            { name: { equals: "%", mode: "insensitive" } },
+            { studentCode: { equals: "%", mode: "insensitive" } }
           ]
         })
       })

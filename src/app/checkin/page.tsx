@@ -2,8 +2,9 @@
 
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
+import Script from "next/script"
 import { getSession, signIn } from "next-auth/react"
-import { Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
 import { PreferenceControls } from "@/components/shared/PreferenceControls"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
@@ -14,6 +15,30 @@ import { localizeApiError, localizeServerMessage } from "@/lib/api-error-message
 import { formatDateTimeForLocale, type Locale, type LocalizedText, localized } from "@/lib/i18n"
 import { attendanceStatusLabel, isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { parseTokenSlot } from "@/lib/token-slot"
+
+type TurnstileRenderOptions = {
+  sitekey: string
+  callback?: (token: string) => void
+  "error-callback"?: () => void
+  "expired-callback"?: () => void
+  "timeout-callback"?: () => void
+  theme?: "light" | "dark" | "auto"
+  action?: string
+  appearance?: "always" | "execute" | "interaction-only"
+  retry?: "auto" | "never"
+  "retry-interval"?: number
+}
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (container: HTMLElement, options: TurnstileRenderOptions) => string
+      reset: (widgetId?: string) => void
+      remove: (widgetId?: string) => void
+      getResponse: (widgetId?: string) => string | undefined
+    }
+  }
+}
 
 type CheckinInfo = {
   courseName: string
@@ -36,7 +61,107 @@ function CheckinContent() {
   // 「已過期」，學生一打開頁面就看到誤導性的過期畫面。
   const [remaining, setRemaining] = useState<number | null>(null)
   const [acceptedRemaining, setAcceptedRemaining] = useState<number | null>(null)
-  const { locale, t } = usePreferences()
+  const { locale, theme, t } = usePreferences()
+  // Turnstile（A-B1）：已設定時，登入前必須先在伺服器端驗證 widget token
+  // 並取得單次驗證紀錄，否則 Auth.js signIn callback 會拒絕登入。
+  // 未設定時維持 fail-closed：正式環境由伺服器端擋下，開發環境放行。
+  const [turnstileEnabled, setTurnstileEnabled] = useState(false)
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null)
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
+  const [turnstileVerified, setTurnstileVerified] = useState(false)
+  const turnstileContainerRef = useRef<HTMLDivElement>(null)
+  const turnstileWidgetIdRef = useRef<string | null>(null)
+  const turnstileTheme = theme === "system" ? "auto" : theme
+
+  const resetTurnstileWidget = useCallback(() => {
+    setTurnstileToken(null)
+    setTurnstileVerified(false)
+    if (turnstileWidgetIdRef.current && window.turnstile) {
+      try {
+        window.turnstile.reset(turnstileWidgetIdRef.current)
+      } catch {
+        // Cloudflare widget may already be torn down; safe to ignore.
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetch("/api/auth/turnstile-verify")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { enabled?: boolean; siteKey?: string | null } | null) => {
+        if (cancelled || !data) return
+        setTurnstileEnabled(Boolean(data.enabled))
+        setTurnstileSiteKey(data.enabled ? (data.siteKey ?? null) : null)
+      })
+      .catch(() => {
+        // 設定讀不到時不在前端擋登入：伺服器端的 signIn callback
+        // 仍會 fail-closed，安全底線不在這裡。
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!turnstileSiteKey) return
+    let cancelled = false
+    const renderWidget = () => {
+      if (
+        cancelled ||
+        turnstileWidgetIdRef.current ||
+        !turnstileContainerRef.current ||
+        !window.turnstile
+      )
+        return
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+        sitekey: turnstileSiteKey,
+        callback: (token: string) => {
+          setTurnstileToken(token)
+          setTurnstileVerified(false)
+        },
+        "error-callback": resetTurnstileWidget,
+        "expired-callback": resetTurnstileWidget,
+        action: "checkin",
+        appearance: "always",
+        retry: "auto",
+        theme: turnstileTheme
+      })
+    }
+    if (window.turnstile) {
+      renderWidget()
+    } else {
+      const interval = window.setInterval(() => {
+        if (window.turnstile) {
+          window.clearInterval(interval)
+          renderWidget()
+        }
+      }, 100)
+      return () => {
+        cancelled = true
+        window.clearInterval(interval)
+        if (turnstileWidgetIdRef.current && window.turnstile) {
+          try {
+            window.turnstile.remove(turnstileWidgetIdRef.current)
+          } catch {
+            // ignore
+          }
+          turnstileWidgetIdRef.current = null
+        }
+      }
+    }
+    return () => {
+      cancelled = true
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.remove(turnstileWidgetIdRef.current)
+        } catch {
+          // ignore
+        }
+        turnstileWidgetIdRef.current = null
+      }
+    }
+  }, [turnstileSiteKey, resetTurnstileWidget, turnstileTheme])
   // 結果同時保存中英文，切換語言時畫面會立即跟著更新。
   const [result, setResult] = useState<{
     // "notice"：已有一筆出席紀錄但狀態不是簽到出席（請假／缺席等），
@@ -160,7 +285,7 @@ function CheckinContent() {
           },
           code: body.code
         })
-        login()
+        void login()
         return
       }
       if (response.ok && !isCheckedInAttendanceStatus(body.status)) {
@@ -234,7 +359,58 @@ function CheckinContent() {
     }
   }, [autoSubmitted, completedAttendance, hasCheckinParams, sessionId, token])
 
-  function login() {
+  async function login() {
+    // Turnstile 已設定時：先把 widget token 送到伺服器端驗證並簽發
+    // 單次驗證紀錄，通過後才 signIn。未驗證就直接 signIn 會被
+    // Auth.js signIn callback 拒絕（A-B1），所以這裡先擋下並提示
+    // 完成驗證，而不是放任使用者跳去 Google 又被導回來。
+    if (turnstileEnabled) {
+      if (turnstileVerified) {
+        void signIn("google", { callbackUrl: window.location.href })
+        return
+      }
+      if (!turnstileToken) {
+        setResult({
+          kind: "info",
+          title: { zh: "請先完成機器人驗證", en: "Complete the human verification first" },
+          detail: {
+            zh: "請完成下方的 Cloudflare 驗證後，再使用 Google 登入。",
+            en: "Please complete the Cloudflare verification below before signing in with Google."
+          }
+        })
+        return
+      }
+      try {
+        const response = await fetch("/api/auth/turnstile-verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: turnstileToken })
+        })
+        if (!response.ok) {
+          resetTurnstileWidget()
+          setResult({
+            kind: "error",
+            title: { zh: "機器人驗證未通過", en: "Human verification failed" },
+            detail: {
+              zh: "請重新完成 Cloudflare 驗證後再試一次。",
+              en: "Please complete the Cloudflare verification again and retry."
+            }
+          })
+          return
+        }
+        setTurnstileVerified(true)
+      } catch {
+        setResult({
+          kind: "error",
+          title: { zh: "網路異常", en: "Network error" },
+          detail: {
+            zh: "驗證請求失敗，請重新再試。",
+            en: "The verification request failed. Please retry."
+          }
+        })
+        return
+      }
+    }
     void signIn("google", { callbackUrl: window.location.href })
   }
 
@@ -452,6 +628,29 @@ function CheckinContent() {
             )}
             {result?.kind !== "success" && result?.kind !== "notice" && (
               <>
+                {turnstileEnabled && turnstileSiteKey && (
+                  <div>
+                    <Script
+                      src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+                      strategy="afterInteractive"
+                    />
+                    <div
+                      ref={turnstileContainerRef}
+                      style={{ display: "flex", justifyContent: "center", marginBottom: 8 }}
+                    />
+                    <p
+                      className="text-muted"
+                      style={{ margin: "0 0 8px", textAlign: "center", fontSize: "0.875rem" }}
+                    >
+                      {turnstileVerified
+                        ? t("機器人驗證已通過，可以登入。", "Verification passed. You can sign in.")
+                        : t(
+                            "登入前請先完成機器人驗證。",
+                            "Complete the verification below before signing in."
+                          )}
+                    </p>
+                  </div>
+                )}
                 <button
                   className={shouldOfferRescan ? "btn secondary" : "btn accent"}
                   type="button"

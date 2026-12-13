@@ -143,6 +143,9 @@ export const API_MESSAGES_EN: Record<string, string> = {
     "Log cleanup failed. Check the database and scheduler status",
   "登入驗證尚未設定，請聯絡課程管理員":
     "Sign-in verification is not configured. Please contact the course administrator",
+  機器人驗證未通過: "Human verification failed",
+  "機器人驗證未通過，請重新完成驗證後再登入":
+    "Human verification failed. Please complete the verification again and sign in",
 
   // Ragic
   "Ragic 尚未啟用": "Ragic is not enabled",

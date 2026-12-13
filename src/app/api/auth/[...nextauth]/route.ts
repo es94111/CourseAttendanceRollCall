@@ -40,6 +40,17 @@ async function enforceAuthAccess(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  // GET 回呼（Google 導回 /api/auth/callback/google）也要擋（A L1）：
+  // 只有 POST 檢查時，直接以 GET 打回呼路徑可繞過「未設定就不得登入」。
+  // turnstileNotConfigured 只命中 signin／callback 路徑，session 查詢
+  // 與登出不受影響。
+  if (turnstileNotConfigured(request)) {
+    return error("登入驗證尚未設定，請聯絡課程管理員", 503, {
+      code: "TURNSTILE_FAILED",
+      path: new URL(request.url).pathname,
+      method: "GET"
+    })
+  }
   const blocked = await enforceAuthAccess(request)
   if (blocked) return blocked
   return handlers.GET(request)

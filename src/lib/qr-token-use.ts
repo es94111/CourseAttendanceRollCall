@@ -30,6 +30,10 @@ export async function claimQrToken(
   userId: string,
   client: QrTokenUseClient = prisma as unknown as QrTokenUseClient
 ): Promise<QrTokenClaim> {
+  // 寫入路徑的獨立清理（A L4）：不要只依賴每日 log-retention 排程——
+  // 排程停擺時指紋表會無限成長。每小時最多順手清一次（best-effort，
+  // 不阻塞點名、不影響認領結果），每日排程仍是主要的清理途徑。
+  maybePurgeQrTokenUses(client)
   const tokenHash = qrTokenFingerprint(token)
   try {
     await client.qrTokenUse.create({ data: { tokenHash, sessionId, userId } })
@@ -47,14 +51,45 @@ export async function claimQrToken(
   }
 }
 
+/** 指紋表總量上限（A L4）：超過此列數時 purge 刪掉最舊的超額列。 */
+export const MAX_QR_TOKEN_USES = 100_000
+
+const QR_TOKEN_PURGE_INTERVAL_MS = 60 * 60 * 1000
+let lastQrTokenPurgeAt = 0
+
+/** 僅供測試重置寫入路徑的清理節流，正式流程不應呼叫。 */
+export function resetQrTokenPurgeThrottleForTests(): void {
+  lastQrTokenPurgeAt = 0
+}
+
+function maybePurgeQrTokenUses(client: QrTokenUseClient): void {
+  const now = Date.now()
+  if (now - lastQrTokenPurgeAt < QR_TOKEN_PURGE_INTERVAL_MS) return
+  lastQrTokenPurgeAt = now
+  void purgeExpiredQrTokenUses(24 * 60 * 60 * 1000, client as never).catch(() => undefined)
+}
+
 /** 清理超過保留期的 token 認領紀錄（token 本身的有效期只有數十秒，保留 1 天已足夠去重）。 */
 export async function purgeExpiredQrTokenUses(
   olderThanMs = 24 * 60 * 60 * 1000,
   client: {
     qrTokenUse: { deleteMany: (args: { where: { usedAt: { lt: Date } } }) => Promise<unknown> }
+    $queryRaw?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>
   } = prisma as never
 ): Promise<void> {
   await client.qrTokenUse.deleteMany({
     where: { usedAt: { lt: new Date(Date.now() - olderThanMs) } }
   })
+  // 總量上限（A L4）：只清過期列不夠——排程停擺時表仍會無限成長。
+  // 刪掉最舊的超額列；沒有 $queryRaw 的呼叫端（單元測試假用戶端）跳過此步。
+  if (typeof client.$queryRaw === "function") {
+    await client.$queryRaw`
+      DELETE FROM "qr_token_uses"
+      WHERE "tokenHash" IN (
+        SELECT "tokenHash" FROM "qr_token_uses"
+        ORDER BY "usedAt" ASC
+        LIMIT GREATEST(0, (SELECT COUNT(*) FROM "qr_token_uses") - ${MAX_QR_TOKEN_USES})
+      )
+    `
+  }
 }

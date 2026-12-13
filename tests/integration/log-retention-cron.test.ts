@@ -7,9 +7,28 @@ const token = "test-only-retention-token-at-least-thirty-two-characters"
 let server: Server | undefined
 
 function run(url: string, secret = token, extraEnv: Record<string, string> = {}) {
+  // 白名單比對 origin（協定＋主機＋埠號）：本機測試伺服器用隨機埠，
+  // NEXTAUTH_URL 預設與目標網址同來源，否則白名單會因埠號不同而擋下；
+  // 測試若明確傳了 NEXTAUTH_URL／AUTH_URL 則以測試值為準。
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    ...extraEnv,
+    LOG_RETENTION_URL: url,
+    LOG_RETENTION_TOKEN: secret
+  }
+  if (!("NEXTAUTH_URL" in extraEnv) && !("AUTH_URL" in extraEnv)) {
+    try {
+      const target = new URL(url)
+      if (["localhost", "127.0.0.1", "::1"].includes(target.hostname)) {
+        env.NEXTAUTH_URL = target.origin
+      }
+    } catch {
+      // 無效網址由腳本本身拒絕，這裡不改環境變數。
+    }
+  }
   return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const child = spawn(process.execPath, ["scripts/log-retention-cron.mjs"], {
-      env: { ...process.env, ...extraEnv, LOG_RETENTION_URL: url, LOG_RETENTION_TOKEN: secret },
+      env: env as NodeJS.ProcessEnv,
       stdio: ["ignore", "pipe", "pipe"]
     })
     let output = ""

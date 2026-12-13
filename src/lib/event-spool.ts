@@ -98,7 +98,7 @@ export const MAX_SPOOL_FILES = 500
 export const MAX_SPOOL_BYTES = 100 * 1024 * 1024
 /** 隔離檔（.rejected.jsonl）保留期限：資料庫拒收的事件保留 30 天供管理員檢查，逾期清理。 */
 export const REJECTED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
-const SPOOL_CAP_CHECK_INTERVAL_MS = 5_000
+const SPOOL_CAP_CHECK_INTERVAL_MS = 1_000
 
 const OPEN_SUFFIX = ".open.jsonl"
 const READY_SUFFIX = ".ready.jsonl"
@@ -175,7 +175,7 @@ export function spoolUsage(): { files: number; bytes: number } {
   return { files, bytes }
 }
 
-/** 總量是否超標（5 秒快取，避免洪水期間每次寫入都掃描目錄）。 */
+/** 總量是否超標（1 秒快取，避免洪水期間每次寫入都掃描目錄）。 */
 export function isSpoolFull(now = Date.now()): boolean {
   const current = state()
   if (now - current.capCheckAt < SPOOL_CAP_CHECK_INTERVAL_MS) return current.capFull
@@ -369,6 +369,13 @@ export function enqueueSpooledEventWithStatus<Q extends SpoolQueue>(
       throw new Error(`incomplete spool write (${written}/${line.byteLength} bytes)`)
     }
     opened.rows += 1
+    // 單檔超標時即時重查（B Low-4）：快取還沒到期前，單一檔案可能已
+    // 寫入超大事件而超過總位元組上限；下次寫入前先失效快取，立刻重掃。
+    try {
+      if (fs.fstatSync(opened.fd).size >= MAX_SPOOL_BYTES) state().capCheckAt = 0
+    } catch {
+      // 檔案狀態讀不到時不影響本次寫入，下次仍依快取判斷。
+    }
     if (opened.rows >= BATCH_ROWS) sealOpenFile(queue)
   } catch (cause) {
     if (noticeDue("write_failed")) {

@@ -9,7 +9,26 @@ import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
-import { isTurnstileRequired } from "@/lib/turnstile"
+import { isTurnstileEnabled, isTurnstileRequired } from "@/lib/turnstile"
+import {
+  consumeTurnstileVerification,
+  TURNSTILE_VERIFICATION_COOKIE,
+  type TurnstileVerificationClient
+} from "@/lib/turnstile-verification"
+
+// Auth.js signIn callback 階段沒有 Turnstile token 可驗，唯一能讀到的
+// 是瀏覽器帶來的 cookie：讀取簽名驗證 cookie 並以 DB 紀錄原子作廢。
+// next/headers 在 callback 執行期（route handler 內）可用；測試或
+// 非請求情境讀不到時視為無驗證紀錄，fail-closed。
+async function readTurnstileVerificationCookie(): Promise<string | null> {
+  try {
+    const { cookies } = await import("next/headers")
+    const store = await cookies()
+    return store.get(TURNSTILE_VERIFICATION_COOKIE)?.value ?? null
+  } catch {
+    return null
+  }
+}
 
 // NEXTAUTH_SECRET／QR_SECRET 的啟動檢查不在此處：見 src/instrumentation.ts
 // 的 register()，在伺服器啟動時明確呼叫 assertStartupSecrets()。不要在
@@ -67,8 +86,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // 只擋 /login 表單不夠，學生主流程 /checkin 直接 signIn("google")、
       // 以及直接打 /api/auth/signin/google 都會繞過表單檢查。正式環境
       // 未設 Turnstile 時，任何登入都在這裡拒絕，導回登入頁說明原因。
-      // Token 本身的驗證仍在 /login 的 loginAction 做（callback 階段已
-      // 沒有 Turnstile token 可驗）；這裡只守「未設定就不得登入」這條線。
+      // Token 本身的驗證在 /login 的 loginAction（表單）與
+      // /api/auth/turnstile-verify（/checkin widget）做，驗證通過後
+      // 簽發一筆短效、單次使用的伺服器端紀錄（見 turnstile-verification）。
+      // 這裡檢查該筆紀錄：Turnstile 已設定時，沒有有效紀錄的登入
+      // （直接打 /api/auth/signin/google、/checkin 未經 widget 直接
+      // signIn）一律拒絕；紀錄驗證後立即作廢，不可重用。
+      if (isTurnstileEnabled()) {
+        const verified = await consumeTurnstileVerification(
+          await readTurnstileVerificationCookie(),
+          prisma as unknown as TurnstileVerificationClient
+        ).catch(() => false)
+        if (!verified) {
+          await recordErrorEvent({
+            code: "TURNSTILE_FAILED",
+            httpStatus: 400,
+            message: "機器人驗證未通過，請重新完成驗證後再登入",
+            path: "/login",
+            method: "POST",
+            userEmail
+          })
+          return "/login?error=turnstile-failed"
+        }
+      }
       if (isTurnstileRequired()) {
         await recordErrorEvent({
           code: "TURNSTILE_FAILED",

@@ -1,0 +1,104 @@
+// 排程腳本共用設定（scripts/ragic-sync-cron.mjs、scripts/log-retention-cron.mjs
+// 共用）：佔位密鑰特徵、本機回環判定、主機白名單。
+//
+// 佔位值特徵是單一來源（A L3）：與 src/lib/secrets.ts 的
+// PLACEHOLDER_SECRET_PATTERNS 同步，tests/unit/lib/placeholder-patterns-sync.test.ts
+// 鎖定兩邊一致；不要在各腳本手動複製一份清單，否則改一處漏一處。
+// 腳本是獨立的 .mjs（由 node 直接執行，不經 Next／tsc），所以這份共用
+// 模組也是純 .mjs，兩腳本以相對路徑 import；Docker web 映像複製腳本時
+// 要一併複製本檔（見 docker/Dockerfile）。
+
+// 與 src/lib/secrets.ts 的 PLACEHOLDER_SECRET_PATTERNS 同步。
+export const PLACEHOLDER_TOKEN_PATTERNS = [
+  "replace-with",
+  "replace_with",
+  "change-me",
+  "change_me",
+  "changeme",
+  "invalid_placeholder",
+  "your-secret",
+  "your_secret",
+  "placeholder",
+  "example-secret",
+  "password",
+  "secret123"
+]
+
+export function isPlaceholderToken(value) {
+  const lowered = value.toLowerCase()
+  return PLACEHOLDER_TOKEN_PATTERNS.some((pattern) => lowered.includes(pattern))
+}
+
+// 低熵檢查（與 src/lib/secrets.ts 的 isLowEntropySecret 同規則）：
+// 不同字元少於 8 種、由長度 ≤ 8 的短單元重複組成、或每字元 Shannon 熵
+// 低於 3 位元，都算低熵。"a".repeat(48) 長度夠，但熵只有一個字元。
+export function isLowEntropyToken(value) {
+  if (new Set(value).size < 8) return true
+  for (let unitLength = 1; unitLength <= 8; unitLength += 1) {
+    const unit = value.slice(0, unitLength)
+    if (unit.repeat(Math.ceil(value.length / unitLength)).slice(0, value.length) === value) {
+      return true
+    }
+  }
+  const counts = new Map()
+  for (const character of value) counts.set(character, (counts.get(character) ?? 0) + 1)
+  let entropy = 0
+  for (const count of counts.values()) {
+    const probability = count / value.length
+    entropy -= probability * Math.log2(probability)
+  }
+  return entropy < 3
+}
+
+/** 排程 token 檢查：至少 32 字元、不得是佔位值、不得是低熵值。 */
+export function isValidCronToken(value) {
+  if (Buffer.byteLength(value) < 32) return false
+  return !isPlaceholderToken(value) && !isLowEntropyToken(value)
+}
+
+// URL hostname 不含括號：http://[::1]:3000 的 hostname 是 "::1"。
+export const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"]
+
+export function isLoopbackHost(hostname) {
+  return LOOPBACK_HOSTS.includes(hostname.toLowerCase())
+}
+
+function effectivePort(url) {
+  if (url.port) return url.port
+  if (url.protocol === "https:") return "443"
+  if (url.protocol === "http:") return "80"
+  return ""
+}
+
+// 主機白名單（B Low-2）：比對 origin（協定＋主機＋埠號），不只 hostname。
+// 同一主機不同埠號（例如攻擊者在本機另起服務）不得放行。本機回環之間
+//（localhost 與 127.0.0.1／::1）視為同一主機，但協定與埠號仍須一致。
+export function isAllowedCronHost(url) {
+  const expectedRaw = (process.env.NEXTAUTH_URL ?? process.env.AUTH_URL ?? "").trim()
+  if (!expectedRaw) return true
+  let expected
+  try {
+    expected = new URL(expectedRaw)
+  } catch {
+    // NEXTAUTH_URL 已設定但無效時 fail-closed（B Low-1）：不要當作未設定而放行。
+    return false
+  }
+  if (
+    url.protocol === expected.protocol &&
+    url.hostname === expected.hostname &&
+    effectivePort(url) === effectivePort(expected)
+  ) {
+    return true
+  }
+  return (
+    isLoopbackHost(url.hostname) &&
+    isLoopbackHost(expected.hostname) &&
+    url.protocol === expected.protocol &&
+    effectivePort(url) === effectivePort(expected)
+  )
+}
+
+/** 只有本機回環才允許 HTTP（B Low-5：URL hostname 的 ::1 不含括號）。 */
+export function isLocalHttpUrl(url) {
+  return url.protocol === "http:" && isLoopbackHost(url.hostname)
+}

@@ -1,0 +1,71 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { PLACEHOLDER_SECRET_PATTERNS } from "@/lib/secrets"
+
+import {
+  isAllowedCronHost,
+  isLocalHttpUrl,
+  isValidCronToken,
+  PLACEHOLDER_TOKEN_PATTERNS
+} from "../../../scripts/cron-config.mjs"
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe("placeholder patterns stay in sync (A L3)", () => {
+  it("uses the same pattern list in src/lib/secrets.ts and scripts/cron-config.mjs", () => {
+    expect([...PLACEHOLDER_TOKEN_PATTERNS]).toEqual([...PLACEHOLDER_SECRET_PATTERNS])
+  })
+
+  it("does not keep a second hand-copied list in either cron script", () => {
+    for (const script of ["ragic-sync-cron.mjs", "log-retention-cron.mjs"]) {
+      const content = readFileSync(join(process.cwd(), "scripts", script), "utf8")
+      expect(content).not.toContain("PLACEHOLDER_TOKEN_PATTERNS = [")
+      expect(content).toContain('from "./cron-config.mjs"')
+    }
+  })
+})
+
+describe("cron host allow-list (B Low-1 / Low-2 / Low-5)", () => {
+  it("compares origin (protocol + host + port), not just hostname", () => {
+    vi.stubEnv("NEXTAUTH_URL", "https://example.test")
+    expect(isAllowedCronHost(new URL("https://example.test/api/internal/log-retention"))).toBe(true)
+    // 同主機不同埠號：不得放行。
+    expect(isAllowedCronHost(new URL("https://example.test:8443/api"))).toBe(false)
+    // 同主機不同協定：不得放行。
+    expect(isAllowedCronHost(new URL("http://example.test/api"))).toBe(false)
+    expect(isAllowedCronHost(new URL("https://evil.example.test/api"))).toBe(false)
+  })
+
+  it("treats loopback hosts as the same host only with the same protocol and port", () => {
+    vi.stubEnv("NEXTAUTH_URL", "http://localhost:3000")
+    expect(isAllowedCronHost(new URL("http://127.0.0.1:3000/api"))).toBe(true)
+    expect(isAllowedCronHost(new URL("http://[::1]:3000/api"))).toBe(true)
+    expect(isAllowedCronHost(new URL("http://127.0.0.1:4000/api"))).toBe(false)
+    expect(isAllowedCronHost(new URL("https://127.0.0.1:3000/api"))).toBe(false)
+  })
+
+  it("fails closed when NEXTAUTH_URL is set but invalid (B Low-1)", () => {
+    vi.stubEnv("NEXTAUTH_URL", "not a url :::")
+    expect(isAllowedCronHost(new URL("https://example.test/api"))).toBe(false)
+  })
+
+  it("allows plain HTTP only on loopback, including bare ::1 (B Low-5)", () => {
+    expect(isLocalHttpUrl(new URL("http://[::1]:3000/api"))).toBe(true)
+    expect(isLocalHttpUrl(new URL("http://localhost:3000/api"))).toBe(true)
+    expect(isLocalHttpUrl(new URL("http://127.0.0.1:3000/api"))).toBe(true)
+    expect(isLocalHttpUrl(new URL("https://localhost:3000/api"))).toBe(false)
+    expect(isLocalHttpUrl(new URL("http://example.test/api"))).toBe(false)
+  })
+})
+
+describe("cron token validation", () => {
+  it("rejects placeholder and low-entropy tokens", () => {
+    expect(isValidCronToken("replace-with-random-log-retention-token")).toBe(false)
+    expect(isValidCronToken("a".repeat(48))).toBe(false)
+    expect(isValidCronToken("short")).toBe(false)
+    expect(isValidCronToken("k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2")).toBe(true)
+  })
+})

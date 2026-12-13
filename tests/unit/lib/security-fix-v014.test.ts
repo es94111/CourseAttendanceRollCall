@@ -45,7 +45,16 @@ describe("secrets (H3)", () => {
   it("rejects short secrets and accepts a real random secret", () => {
     expect(() => validateSecret("QR_SECRET", "too-short")).toThrow(/at least 32 bytes/)
     expect(() => validateSecret("QR_SECRET", "")).toThrow(/required/)
-    expect(validateSecret("QR_SECRET", "a".repeat(48))).toBe("a".repeat(48))
+    expect(validateSecret("QR_SECRET", "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2")).toBe(
+      "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2"
+    )
+  })
+
+  it("rejects low-entropy secrets (A L2)", () => {
+    expect(() => validateSecret("QR_SECRET", "a".repeat(48))).toThrow(/low-entropy/)
+    expect(() => validateSecret("QR_SECRET", "ab".repeat(24))).toThrow(/low-entropy/)
+    expect(() => validateSecret("QR_SECRET", "abcd".repeat(12))).toThrow(/low-entropy/)
+    expect(() => validateSecret("QR_SECRET", "abcdefgh".repeat(6))).toThrow(/low-entropy/)
   })
 })
 
@@ -111,6 +120,21 @@ describe("QR token single use (H2)", () => {
     expect(deleteMany).toHaveBeenCalledTimes(1)
     const where = (captured as { where: { usedAt: { lt: Date } } }).where
     expect(where.usedAt.lt).toBeInstanceOf(Date)
+  })
+
+  it("enforces a total cap on the fingerprint table (A L4)", async () => {
+    const deleteMany = vi.fn(async () => ({}))
+    const queryRaw = vi.fn(async (..._args: unknown[]) => [])
+    await purgeExpiredQrTokenUses(1000, {
+      qrTokenUse: { deleteMany },
+      $queryRaw: queryRaw
+    } as never)
+    expect(deleteMany).toHaveBeenCalledTimes(1)
+    expect(queryRaw).toHaveBeenCalledTimes(1)
+    const template = String(queryRaw.mock.calls[0]?.[0])
+    expect(template).toContain("qr_token_uses")
+    expect(template).toContain("LIMIT")
+    expect(queryRaw.mock.calls[0]?.slice(1)).toContain(100_000)
   })
 })
 

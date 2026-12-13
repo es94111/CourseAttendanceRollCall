@@ -1,4 +1,4 @@
-import { headers } from "next/headers"
+import { cookies, headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { LoginForm } from "@/components/auth/LoginForm"
 import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
@@ -14,6 +14,12 @@ import {
   isTurnstileRequired,
   verifyTurnstileToken
 } from "@/lib/turnstile"
+import {
+  issueTurnstileVerification,
+  TURNSTILE_VERIFICATION_COOKIE,
+  TURNSTILE_VERIFICATION_TTL_MS,
+  type TurnstileVerificationClient
+} from "@/lib/turnstile-verification"
 import type { ErrorEventCode } from "@/types"
 
 // 將 /login?error= 的查詢字串對應回穩定的錯誤代碼，供畫面顯示給學生／管理員。
@@ -71,6 +77,33 @@ export default async function LoginPage({
           code: "TURNSTILE_FAILED",
           httpStatus: 400,
           message: "機器人驗證未通過",
+          path: "/login",
+          method: "POST",
+          ipAddress,
+          ipCountry
+        })
+        redirect("/login?error=turnstile-failed")
+      }
+      // 驗證通過後簽發單次驗證紀錄（A-B1）：Auth.js signIn callback
+      // 在 Google 回呼時檢查並作廢它，沒有紀錄的登入會被擋下。
+      // 簽發失敗（例如 DB 不可用）時不得放行登入。
+      try {
+        const issued = await issueTurnstileVerification(
+          prisma as unknown as TurnstileVerificationClient
+        )
+        const store = await cookies()
+        store.set(TURNSTILE_VERIFICATION_COOKIE, issued.cookieValue, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/api/auth",
+          maxAge: Math.floor(TURNSTILE_VERIFICATION_TTL_MS / 1000)
+        })
+      } catch {
+        await recordErrorEvent({
+          code: "TURNSTILE_FAILED",
+          httpStatus: 503,
+          message: "登入驗證尚未設定，請聯絡課程管理員",
           path: "/login",
           method: "POST",
           ipAddress,

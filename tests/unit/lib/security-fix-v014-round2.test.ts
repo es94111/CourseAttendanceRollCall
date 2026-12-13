@@ -60,9 +60,22 @@ describe("database TLS internal hosts (D-1 / M7)", () => {
     ["172.15 is public, not 172.16/12", "postgresql://u:p@172.15.0.2:5432/rollcall"],
     ["172.32 is public, not 172.16/12", "postgresql://u:p@172.32.0.2:5432/rollcall"],
     ["public DNS name", "postgresql://u:p@db.example.edu:5432/rollcall"],
-    ["dotted container-ish name", "postgresql://u:p@db.example.internal.evil.test:5432/rollcall"]
+    ["dotted container-ish name", "postgresql://u:p@db.example.internal.evil.test:5432/rollcall"],
+    ["hex public IP 0x08080808", "postgresql://u:p@0x08080808:5432/rollcall"],
+    ["decimal public IP 134744072", "postgresql://u:p@134744072:5432/rollcall"],
+    ["pure numeric host 12345 (0.0.48.57, public)", "postgresql://u:p@12345:5432/rollcall"]
   ])("forces sslmode=require for %s", (_label, url) => {
     expect(enforceDatabaseTls(url)).toContain("sslmode=require")
+  })
+
+  it.each([
+    ["hex loopback 0x7f000001", "postgresql://u:p@0x7f000001:5432/rollcall"],
+    ["decimal loopback 2130706433", "postgresql://u:p@2130706433:5432/rollcall"],
+    ["octal loopback 017700000001", "postgresql://u:p@017700000001:5432/rollcall"],
+    ["decimal private 3232235521 (192.168.0.1)", "postgresql://u:p@3232235521:5432/rollcall"],
+    ["dotted hex loopback 0x7f.0.0.1", "postgresql://u:p@0x7f.0.0.1:5432/rollcall"]
+  ])("leaves numeric-form internal IPs alone (D #3): %s", (_label, url) => {
+    expect(enforceDatabaseTls(url)).not.toContain("sslmode")
   })
 
   it("isInternalDatabaseHost distinguishes the boundary cases", () => {
@@ -83,21 +96,41 @@ describe("startup secrets (D H3)", () => {
   })
 
   it("validates NEXTAUTH_SECRET and QR_SECRET at startup", () => {
-    vi.stubEnv("NEXTAUTH_SECRET", "a".repeat(48))
-    vi.stubEnv("QR_SECRET", "b".repeat(48))
+    vi.stubEnv("NEXTAUTH_SECRET", "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2")
+    vi.stubEnv("QR_SECRET", "m3Xv8qZtY6wK2pL9nB4rT7hJ1dF5sA0cE8gU")
     expect(() => assertStartupSecrets()).not.toThrow()
   })
 
   it("refuses a placeholder QR secret at startup", () => {
-    vi.stubEnv("NEXTAUTH_SECRET", "a".repeat(48))
+    vi.stubEnv("NEXTAUTH_SECRET", "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2")
     vi.stubEnv("QR_SECRET", "replace-with-random-hmac-secret-at-least-32-chars")
     expect(() => assertStartupSecrets()).toThrow(/placeholder/)
   })
 
   it("refuses a missing NEXTAUTH_SECRET at startup", () => {
     vi.stubEnv("NEXTAUTH_SECRET", "")
-    vi.stubEnv("QR_SECRET", "b".repeat(48))
+    vi.stubEnv("QR_SECRET", "m3Xv8qZtY6wK2pL9nB4rT7hJ1dF5sA0cE8gU")
     expect(() => assertStartupSecrets()).toThrow(/required/)
+  })
+
+  it("refuses a placeholder or literal-password database credential at startup (D #2)", () => {
+    vi.stubEnv("NEXTAUTH_SECRET", "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2")
+    vi.stubEnv("QR_SECRET", "m3Xv8qZtY6wK2pL9nB4rT7hJ1dF5sA0cE8gU")
+    vi.stubEnv("POSTGRES_PASSWORD", "password")
+    expect(() => assertStartupSecrets()).toThrow(/POSTGRES_PASSWORD/)
+    vi.stubEnv("POSTGRES_PASSWORD", "replace-with-a-strong-db-password")
+    expect(() => assertStartupSecrets()).toThrow(/POSTGRES_PASSWORD/)
+    vi.stubEnv("POSTGRES_PASSWORD", "9f3ac21e7b6d48aa01c5e2f84b7d6a9c0")
+    vi.stubEnv(
+      "DATABASE_URL",
+      "postgresql://postgres:replace-with-a-strong-db-password@db:5432/rollcall"
+    )
+    expect(() => assertStartupSecrets()).toThrow(/DATABASE_URL/)
+    vi.stubEnv(
+      "DATABASE_URL",
+      "postgresql://postgres:9f3ac21e7b6d48aa01c5e2f84b7d6a9c0@db:5432/rollcall"
+    )
+    expect(() => assertStartupSecrets()).not.toThrow()
   })
 
   it("skips validation during next build, even with placeholder secrets", () => {
@@ -119,10 +152,14 @@ describe("startup secrets (D H3)", () => {
     expect(
       tryValidateSecret("LOG_RETENTION_TOKEN", "replace-with-random-log-retention-token")
     ).toBeNull()
-    expect(tryValidateSecret("RAGIC_WORKER_TOKEN", "a".repeat(48))).toBe("a".repeat(48))
+    expect(tryValidateSecret("RAGIC_WORKER_TOKEN", "a".repeat(48))).toBeNull()
+    expect(tryValidateSecret("RAGIC_WORKER_TOKEN", "ab".repeat(24))).toBeNull()
+    expect(tryValidateSecret("RAGIC_WORKER_TOKEN", "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2")).toBe(
+      "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2"
+    )
     expect(tryValidateSecret("RAGIC_WORKER_TOKEN", "short")).toBeNull()
     expect(isPlaceholderSecret("replace-with-random-ragic-worker-token")).toBe(true)
-    expect(() => validateSecret("QR_SECRET", "a".repeat(48))).not.toThrow()
+    expect(() => validateSecret("QR_SECRET", "a".repeat(48))).toThrow(/low-entropy/)
   })
 })
 
@@ -222,6 +259,36 @@ describe("log redaction (D L14)", () => {
     expect(redacted.line).not.toContain("203.0.113.42")
     expect(redacted.line).not.toContain("Bearer xyz")
     expect(redacted.line).toContain("m***@school.edu")
+  })
+
+  it("does not mask keys that merely contain the substring ip (D #4)", () => {
+    expect(
+      redactValue({
+        description: "session description text",
+        recipient: "ming@school.edu",
+        principal: "teacher-1"
+      })
+    ).toEqual({
+      description: "session description text",
+      recipient: "m***@school.edu",
+      principal: "teacher-1"
+    })
+  })
+
+  it("redacts Basic auth, query-string secrets, credential and standalone session keys (D #5)", () => {
+    expect(redactFreeText("Authorization: Basic dXNlcjpwYXNzd29yZA==")).toBe(
+      "Authorization: Basic [redacted]"
+    )
+    expect(redactFreeText("callback failed: https://example.test/cb?token=abc123&next=/home")).toBe(
+      "callback failed: https://example.test/cb?token=[redacted]&next=/home"
+    )
+    expect(redactFreeText("callback failed: https://example.test/cb?sessionToken=abc123")).toBe(
+      "callback failed: https://example.test/cb?sessionToken=[redacted]"
+    )
+    expect(redactValue({ credential: "secret-value", session: "session-token-value" })).toEqual({
+      credential: "[redacted]",
+      session: "[redacted]"
+    })
   })
 
   it("redacts nested strings and keeps ordinary text intact", () => {

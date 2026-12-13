@@ -24,6 +24,10 @@ COPY docker/prisma-cli/package.json docker/prisma-cli/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-fund --no-audit
 COPY prisma.config.ts ./
 COPY prisma ./prisma
+# prisma.config.ts import ./src/lib/db-url（TLS 強制）：prisma-cli 階段
+# 也要帶上它，否則 migrator／runner 的 prisma migrate deploy 會在載入
+# config 時 Cannot find module './src/lib/db-url' 而失敗（D-#1 回歸）。
+COPY src/lib/db-url.ts ./src/lib/db-url.ts
 
 FROM build-base AS runtime-files
 # Install signed runtime libraries into a clean root. Keep the APK database for vulnerability scans.
@@ -58,7 +62,7 @@ ENV SKIP_STARTUP_MIGRATE=true
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
-COPY scripts/ragic-sync-cron.mjs scripts/log-retention-cron.mjs ./scripts/
+COPY scripts/ragic-sync-cron.mjs scripts/log-retention-cron.mjs scripts/cron-config.mjs ./scripts/
 EXPOSE 3000
 STOPSIGNAL SIGTERM
 CMD ["node", "server.js"]

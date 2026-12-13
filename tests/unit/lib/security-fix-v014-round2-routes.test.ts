@@ -11,7 +11,13 @@ const mocks = vi.hoisted(() => ({
     id: "course-new",
     ...args.data
   })),
-  attendanceSessionFindUnique: vi.fn(),
+  // 按 where.id 區分回傳（E-B1）：session-1 是場次，rec-1 是出席紀錄 ID，
+  // 拿紀錄 ID 查場次必須回 null——順序型 mockResolvedValueOnce 會把
+  // 錯 ID 的查詢也餵成正確結果，掩蓋此類回歸。
+  attendanceSessionFindUnique: vi.fn(async (args: { where: { id: string } }) => {
+    if (args?.where?.id === "session-1") return { status: "active", courseId: "course-1" }
+    return null
+  }),
   attendanceRecordUpdate: vi.fn(async (args: unknown) => args),
   attendanceRecordCreate: vi.fn(async () => ({})),
   attendanceRecordUpsert: vi.fn(async () => ({ id: "rec-1" })),
@@ -19,6 +25,18 @@ const mocks = vi.hoisted(() => ({
   safelyEnqueueRagicSync: vi.fn(async () => undefined),
   recordErrorEvent: vi.fn(async () => undefined)
 }))
+
+// 交易內鎖定讀取的回傳狀態：預設 active，作廢案例改為 voided。
+// $queryRaw 以模板值帶入 sessionId，按 id 區分：非場次 ID（例如誤傳的
+// 紀錄 ID rec-1）回空陣列，路由必須視為場次不存在而 404。
+const lockState = vi.hoisted(() => ({ status: "active" }))
+const txQueryRaw = vi.hoisted(() =>
+  vi.fn(async (_strings: unknown, ...values: unknown[]) => {
+    const id = values.find((value) => typeof value === "string")
+    if (id !== "session-1") return []
+    return [{ status: lockState.status }]
+  })
+)
 
 vi.mock("@/lib/actor-scope", () => ({ assertActorScope: mocks.assertActorScope }))
 vi.mock("@/lib/auth", () => ({
@@ -62,7 +80,8 @@ vi.mock("@/lib/audit", () => ({
           upsert: mocks.attendanceRecordUpsert
         },
         leaveRecord: { create: mocks.leaveRecordCreate },
-        courseEnrollment: { findUnique: vi.fn(async () => ({ id: "enroll-1" })) }
+        courseEnrollment: { findUnique: vi.fn(async () => ({ id: "enroll-1" })) },
+        $queryRaw: txQueryRaw
       },
       async () => ({})
     )
@@ -111,6 +130,7 @@ function jsonRequest(url: string, method: string, body: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  lockState.status = "active"
   signInAs(STAFF)
   mocks.assertActorScope.mockResolvedValue({
     role: "user",
@@ -164,10 +184,43 @@ describe("POST /api/courses — transaction-time scope (E L-3 / L8)", () => {
 })
 
 describe("PUT /api/attendance/[id] — voided re-check inside the transaction (E L-2)", () => {
+  it("updates the record when the session is active (E-B1: wrong-id regression guard)", async () => {
+    // 交易內重查若誤用 params.id（rec-1）查場次，id-aware mock 會回 null
+    // 且鎖定讀取回空陣列，路由必須 404；正確用 existing.sessionId
+    //（session-1）時才能更新成功。
+    const { prisma } = await import("@/lib/prisma")
+    vi.mocked(prisma.attendanceRecord.findUnique).mockResolvedValue({
+      id: "rec-1",
+      sessionId: "session-1",
+      studentId: "student-1",
+      attendedAt: new Date(),
+      status: "on_time"
+    } as never)
+
+    const response = asResponse(
+      await updateAttendance(
+        jsonRequest("http://localhost:3000/api/attendance/rec-1", "PUT", {
+          status: "late",
+          reason: "補登"
+        }),
+        { params: Promise.resolve({ id: "rec-1" }) }
+      )
+    )
+
+    expect(response.status).toBe(200)
+    expect(mocks.attendanceRecordUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "rec-1" } })
+    )
+    expect(txQueryRaw).toHaveBeenCalled()
+    const lockValues = txQueryRaw.mock.calls.flatMap((call) =>
+      call.slice(1).filter((value) => typeof value === "string")
+    )
+    expect(lockValues).toContain("session-1")
+    expect(lockValues).not.toContain("rec-1")
+  })
+
   it("refuses to update a record when the session was voided after the outer check", async () => {
-    mocks.attendanceSessionFindUnique
-      .mockResolvedValueOnce({ status: "active", courseId: "course-1" })
-      .mockResolvedValueOnce({ status: "voided" })
+    lockState.status = "voided"
     // 更新路徑：既有紀錄存在，否則路由會走新增補登分支。
     const { prisma } = await import("@/lib/prisma")
     vi.mocked(prisma.attendanceRecord.findUnique).mockResolvedValue({
@@ -195,9 +248,7 @@ describe("PUT /api/attendance/[id] — voided re-check inside the transaction (E
 
 describe("POST /api/leave — voided re-check inside the transaction (E L-2)", () => {
   it("refuses to add leave when the session was voided after the outer check", async () => {
-    mocks.attendanceSessionFindUnique
-      .mockResolvedValueOnce({ status: "active", courseId: "course-1" })
-      .mockResolvedValueOnce({ status: "voided" })
+    lockState.status = "voided"
 
     const response = asResponse(
       await addLeave(

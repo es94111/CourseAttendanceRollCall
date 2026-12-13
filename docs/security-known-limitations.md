@@ -44,14 +44,35 @@
 
 - 現況：`scripts/ragic-sync-cron.mjs` 與 `scripts/log-retention-cron.mjs`
   在呼叫內部端點前驗證網址（只允 HTTPS，本機回環才允 HTTP；拒絕帳密／
-  查詢／hash；token 至少 32 字元且不得是佔位值），並比對主機白名單：
-  已設定 `NEXTAUTH_URL`／`AUTH_URL` 時，網址主機必須與對外網址相同
-  （本機回環之間視為同一主機，例如 localhost 與 127.0.0.1）；未設定時
-  不檢查主機。
+  查詢／hash；token 至少 32 字元且不得是佔位值或低熵值），並比對來源白名單：
+  已設定 `NEXTAUTH_URL`／`AUTH_URL` 時，網址來源（協定＋主機＋埠號）
+  必須與對外網址一致（本機回環之間視為同一主機，例如 localhost 與
+  127.0.0.1，但協定與埠號仍須一致）；未設定時不檢查來源，
+  但已設定卻無效時 fail-closed 拒絕。佔位值特徵、本機判定與白名單
+  邏輯集中在 `scripts/cron-config.mjs`（與 `src/lib/secrets.ts` 同步，
+  有測試鎖定一致），不要在各腳本手動複製清單。
 - 限制：白名單只擋「主機不同」的竄改；若攻擊者能竄改環境變數為同一主機
   的其他路徑（例如指向另一個會回 200 的端點），仍需靠 token 本身與
   端點的 Bearer 驗證把關。排程服務的環境變數存取權限應與 Web 服務分開管理。
 - 待辦：排程服務改走 mTLS 或以專用網路直連內部端點時，可移除對公開網址的依賴。
+
+## A-B1 補充 — Turnstile 單次驗證紀錄
+
+- 現況：Turnstile 已設定時，登入必須先有伺服器端驗證紀錄。/login 表單
+  與 /checkin widget 的 token 都由伺服器端向 Cloudflare 驗證，通過後
+  簽發一筆短效（5 分鐘）、單次使用的紀錄，存在 Auth.js 本來就有的
+  `VerificationToken` 表（只存 nonce 的 SHA-256，不存原文），並以
+  HttpOnly 簽名 cookie 交給瀏覽器；Auth.js `signIn` callback 在 Google
+  回呼時驗證簽名、檢查效期，並以 `deleteMany` 原子作廢該筆紀錄。
+  沒有紀錄的登入（直接打 `/api/auth/signin/google`、/checkin 未經
+  widget 直接 `signIn`）一律拒絕。正式環境未設定 Turnstile 時，任何
+  登入仍在 `signIn` callback 與 `/api/auth/[...nextauth]` 的 GET／POST
+  回呼路徑被擋下（fail-closed）。
+- 已知限制：過期未用的紀錄會留在 `verification_tokens` 表中，驗證時
+  以 `expires > now` 過濾所以無效，但需靠簽發時順手清理與每日排程
+  清除；多副本部署時紀錄存在 DB，可跨副本共用（不像記憶體節流）。
+  `VerificationToken` 表同時是 Auth.js 的表，本專案只用 Google OAuth，
+  不與 email 驗證流程共用 identifier（固定為 `turnstile-verification`）。
 
 ## H1 — 舊姓名綁定遺留（管理員清查步驟）
 
@@ -65,7 +86,11 @@
      `SELECT id, name, "studentCode" FROM students WHERE "googleEmail" IS NULL AND "userId" IS NULL;`
      列出未綁定學生。
   2. 逐一向學生本人確認正確的 Google Email（以學校／課程名冊為準，
-     不可只憑同名推斷），在學生編輯頁填入 `googleEmail`（或綁定 userId）。
+     不可只憑同名推斷），在學生編輯頁填入 `googleEmail`。填入正確
+     Email 後，下次點名時系統會自動重綁：點名路由以該 Email 對上登入
+     帳號後，會把該學生的 `userId` 綁定為登入帳號（見 POST /api/attendance
+     的自動綁定），不需手動綁定 userId；若 Email 填錯，點名時會因
+     Email 不符而拒絕，不會綁到錯誤的帳號。
   3. 若發現同一姓名曾被錯誤綁定到他人帳號，在學生編輯頁清空 Email／解綁
      （PATCH /api/students/[id]，會寫 `student_email_unbind` 稽核），
      再重新綁定正確帳號。

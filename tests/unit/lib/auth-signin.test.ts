@@ -6,15 +6,21 @@ const captured = vi.hoisted(() => ({ config: null as any }))
 const prismaMock = vi.hoisted(() => ({
   allowedEmailDomain: { findMany: vi.fn() },
   account: { deleteMany: vi.fn() },
-  user: { findUnique: vi.fn(), update: vi.fn() }
+  user: { findUnique: vi.fn(), update: vi.fn() },
+  verificationToken: { create: vi.fn(async () => ({})), deleteMany: vi.fn() }
 }))
 const errorEventsMock = vi.hoisted(() => ({ recordErrorEvent: vi.fn(async () => undefined) }))
+const cookiesMock = vi.hoisted(() => ({ get: vi.fn() }))
 
 vi.mock("next-auth", () => ({
   default: (config: unknown) => {
     captured.config = config
     return { handlers: {}, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }
   }
+}))
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => cookiesMock),
+  headers: vi.fn(async () => new Headers())
 }))
 vi.mock("next-auth/providers/google", () => ({ default: (options: unknown) => options }))
 vi.mock("@auth/prisma-adapter", () => ({ PrismaAdapter: () => ({}) }))
@@ -24,6 +30,7 @@ vi.mock("@/lib/error-events", () => errorEventsMock)
 
 import "@/lib/auth"
 import { hasVerifiedGoogleEmail } from "@/lib/auth-email-verified"
+import { buildTurnstileVerificationProof } from "@/lib/turnstile-verification"
 
 const googleAccount = { provider: "google", providerAccountId: "google-sub-1" }
 const user = { id: "user-1", email: "student@example.test" }
@@ -32,8 +39,25 @@ function signIn(profile: Record<string, unknown> | undefined) {
   return captured.config.callbacks.signIn({ user, account: googleAccount, profile })
 }
 
+// 以有效的單次驗證紀錄登入：cookie 帶簽名 proof，DB deleteMany 回傳
+// count 1（原子作廢成功）。
+function withValidTurnstileProof() {
+  const proof = buildTurnstileVerificationProof("proof-nonce", Date.now() + 60_000)
+  cookiesMock.get.mockImplementation((name: string) =>
+    name === "turnstile-verified" ? { value: proof } : undefined
+  )
+  prismaMock.verificationToken.deleteMany.mockResolvedValue({ count: 1 })
+}
+
+function withoutTurnstileProof() {
+  cookiesMock.get.mockImplementation(() => undefined)
+  prismaMock.verificationToken.deleteMany.mockResolvedValue({ count: 0 })
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.unstubAllEnvs()
+  withoutTurnstileProof()
   prismaMock.allowedEmailDomain.findMany.mockResolvedValue([])
   prismaMock.user.findUnique.mockResolvedValue({ id: "user-1", role: "student" })
 })
@@ -73,12 +97,54 @@ describe("signIn callback", () => {
     expect(prismaMock.user.findUnique).not.toHaveBeenCalled()
   })
 
-  it("lets sign-in proceed in production once Turnstile is configured", async () => {
+  it("lets sign-in proceed in production once Turnstile is configured and verified (A-B1)", async () => {
     vi.stubEnv("NODE_ENV", "production")
     vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
     vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key")
+    withValidTurnstileProof()
     await expect(signIn({ email: "student@example.test", email_verified: true })).resolves.toBe(
       true
+    )
+    // 單次驗證紀錄在登入時被原子作廢。
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ identifier: "turnstile-verification" })
+      })
+    )
+  })
+
+  it("refuses sign-in in production when Turnstile is configured but there is no verification record (A-B1)", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key")
+    withoutTurnstileProof()
+    await expect(signIn({ email: "student@example.test", email_verified: true })).resolves.toBe(
+      "/login?error=turnstile-failed"
+    )
+    expect(errorEventsMock.recordErrorEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "TURNSTILE_FAILED", userEmail: "student@example.test" })
+    )
+    expect(prismaMock.allowedEmailDomain.findMany).not.toHaveBeenCalled()
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("refuses sign-in when the verification record was already consumed (A-B1 single-use)", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key")
+    const proof = buildTurnstileVerificationProof("used-nonce", Date.now() + 60_000)
+    cookiesMock.get.mockImplementation((name: string) =>
+      name === "turnstile-verified" ? { value: proof } : undefined
+    )
+    // 第一次作廢成功、第二次紀錄已不在。
+    prismaMock.verificationToken.deleteMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 })
+    await expect(signIn({ email: "student@example.test", email_verified: true })).resolves.toBe(
+      true
+    )
+    await expect(signIn({ email: "student@example.test", email_verified: true })).resolves.toBe(
+      "/login?error=turnstile-failed"
     )
   })
 

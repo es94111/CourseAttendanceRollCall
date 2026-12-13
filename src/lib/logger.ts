@@ -9,12 +9,20 @@ import DailyRotateFile from "winston-daily-rotate-file"
 // 脫敏必須覆蓋「所有」字串欄位（含巢狀物件、陣列、Error 的 message／stack、
 // 自由文字裡的 Bearer／Email／IP），不能只掃 message：錯誤物件與 spool 的
 // 原始行（line）同樣可能帶入 Authorization 標頭或完整個資。
-const SENSITIVE_KEY = /token|secret|password|passwd|api[-_]?key|authorization|sessiontoken|refresh/i
+const SENSITIVE_KEY =
+  /token|secret|password|passwd|api[-_]?key|authorization|sessiontoken|refresh|credential/i
 const EMAIL_KEY = /email/i
 // IP 類鍵名：ip、ipAddress、ip_address、clientIp、client_ip、sourceIp、remoteIp…
 // 但 ipCountry／ipCountryName 是國家代碼，不是 IP，不遮蔽。
-const IP_KEY = /ip/i
+// 必須錨定在「單詞」上（D #4）：/ip/i 會誤傷 description、recipient、
+// principal 等只是含有 ip 子字串的鍵。把鍵名按 camelCase／底線／
+// 連字號切成單詞，只有某個單詞正好是 ip 或 ipaddress 時才算 IP 鍵。
 const BEARER_PATTERN = /(Bearer\s+)[^\s"']+/gi
+// Basic 認證與網址查詢參數裡的密鑰（D #5）：自由文字可能帶著
+// "Authorization: Basic <base64>" 或 "?token=...&sessionToken=..."。
+const BASIC_PATTERN = /(Basic\s+)[^\s"']+/gi
+const QUERY_SECRET_PATTERN =
+  /([?&](?:token|sessiontoken|session_token|access_token|api[-_]?key|secret|password)=)[^&\s"']+/gi
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 const IPV4_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g
 // IPv6：完整寫法至少 4 組（3 個冒號以上），壓縮寫法含 "::"。時間字串
@@ -35,22 +43,36 @@ export function maskIp(value: string): string {
   return "***"
 }
 
-/** 自由文字脫敏：遮蔽 Bearer token、Email 與 IP（供 message、Error、spool 原始行使用）。 */
+/** 自由文字脫敏：遮蔽 Bearer／Basic token、查詢參數密鑰、Email 與 IP
+ *（供 message、Error、spool 原始行使用）。 */
 export function redactFreeText(value: string): string {
   return value
     .replace(BEARER_PATTERN, "$1[redacted]")
+    .replace(BASIC_PATTERN, "$1[redacted]")
+    .replace(QUERY_SECRET_PATTERN, "$1[redacted]")
     .replace(EMAIL_PATTERN, (match) => maskEmail(match))
     .replace(IPV6_PATTERN, (match) => maskIp(match))
     .replace(IPV4_PATTERN, (match) => maskIp(match))
 }
 
 function isIpKey(key: string): boolean {
-  return IP_KEY.test(key) && !/country/i.test(key)
+  if (/country/i.test(key)) return false
+  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_-]+/)
+  return words.some((word) => {
+    const lowered = word.toLowerCase()
+    return lowered === "ip" || lowered === "ipaddress"
+  })
+}
+
+function isSensitiveKey(key: string): boolean {
+  // 獨立的 session 鍵（D #5）：鍵名正好是 "session" 時，值通常是
+  // session token 字串；sessionId、sessionToken 則已由 token 規則覆蓋。
+  return SENSITIVE_KEY.test(key) || key.toLowerCase() === "session"
 }
 
 export function redactValue(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
-    if (key && SENSITIVE_KEY.test(key)) return "[redacted]"
+    if (key && isSensitiveKey(key)) return "[redacted]"
     if (key && EMAIL_KEY.test(key)) return maskEmail(value)
     if (key && isIpKey(key)) return maskIp(value)
     if (key === "userAgent") return value.slice(0, 120)

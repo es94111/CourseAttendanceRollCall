@@ -23,3 +23,21 @@ export async function lockCourse(
   `
   return course
 }
+
+/**
+ * 鎖定場次列再讀狀態（E L-1）：交易內重查若只用 findUnique，作廢交易
+ * 仍可在重查與寫入之間提交，讀到的「active」在寫入時已過期。FOR UPDATE
+ * 讓作廢的 update 在此交易結束前阻塞，兩筆交易按取得鎖的先後序列化：
+ * 先取得鎖者先寫入，後者重查時看到已作廢的狀態。回傳 undefined 表示
+ * 場次不存在，呼叫端一律視為 404。
+ */
+export async function lockAttendanceSession(
+  tx: Prisma.TransactionClient,
+  sessionId: string
+): Promise<{ status: string } | undefined> {
+  const [session] = await tx.$queryRaw<{ status: string }[]>`
+    SELECT "status"::text AS "status" FROM "attendance_sessions"
+    WHERE "id" = ${sessionId} FOR UPDATE
+  `
+  return session
+}

@@ -347,6 +347,9 @@ async function requestRagic<T>(
         ...(method === "GET" ? {} : { "Content-Type": "application/json" })
       },
       body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+      // 帶 Authorization 的請求不得跟隨重新導向（B Low-3）：跟隨會把
+      // API key 送到重新導向目標，改以錯誤失敗，由呼叫端處理。
+      redirect: "error",
       signal: controller.signal
     })
     const text = await response.text()

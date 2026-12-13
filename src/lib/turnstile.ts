@@ -68,6 +68,8 @@ export async function verifyTurnstileToken(
       method: "POST",
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      // 驗證請求帶密鑰，不得跟隨重新導向（B Low-3）。
+      redirect: "error",
       cache: "no-store"
     })
     if (!response.ok) {

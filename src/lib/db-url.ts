@@ -64,10 +64,62 @@ export function isInternalDatabaseHost(hostname: string): boolean {
   if (!host) return false
   if (LOCAL_HOSTS.has(host)) return true
   if (isInternalIp(host)) return true
+  // 數字形式 IP（D #3）：inet_aton 風格的寫法——十六進位（0x7f000001）、
+  // 十進位（2130706433）、八進位（017700000001）與每段混用進位
+  // （0x7f.0.0.1）——在 isIP() 看來都不是 IP，會掉進下面的單標籤例外
+  // 被當成內部主機。先還原成四段十進位再判斷；還原後是公有 IP 時
+  // 必須強制 TLS。純數字主機不適用單標籤例外：還原失敗時 fail-closed
+  // 回傳 false，不要當成 Docker 服務名放行。
+  if (NUMERIC_HOST_PATTERN.test(host)) {
+    const octets = parseNumericIpv4(host)
+    return octets !== null && isPrivateIpv4(octets)
+  }
   // 單標籤主機（沒有點）：Docker compose 服務名、容器名、Kubernetes 短名等，
   // 一律由內部 DNS 解析，不會是公開網際網路主機。
   if (!host.includes(".")) return true
   return INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))
+}
+
+// 全部由數字（十進位／八進位／十六進位）組成的單標籤或點分主機。
+const NUMERIC_HOST_PATTERN = /^(?:0[xX][0-9a-fA-F]+|\d+)(?:\.(?:0[xX][0-9a-fA-F]+|\d+))*$/
+
+function parseNumericPart(part: string): number | null {
+  let value: number
+  if (/^0[xX][0-9a-fA-F]+$/.test(part)) {
+    value = Number.parseInt(part, 16)
+  } else if (/^0[0-7]+$/.test(part) && part.length > 1) {
+    value = Number.parseInt(part.slice(1), 8)
+  } else if (/^\d+$/.test(part)) {
+    value = Number(part)
+  } else {
+    return null
+  }
+  return Number.isSafeInteger(value) && value >= 0 && value <= 255 ? value : null
+}
+
+/** 把數字形式 IP 還原成四段十進位；不是合法數字 IP 時回傳 null。 */
+export function parseNumericIpv4(host: string): number[] | null {
+  const parts = host.split(".")
+  if (parts.length === 1) {
+    const part = parts[0] ?? ""
+    let value: number
+    if (/^0[xX][0-9a-fA-F]+$/.test(part)) {
+      value = Number.parseInt(part, 16)
+    } else if (/^0[0-7]+$/.test(part) && part.length > 1) {
+      value = Number.parseInt(part.slice(1), 8)
+    } else if (/^\d+$/.test(part)) {
+      value = Number(part)
+    } else {
+      return null
+    }
+    if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) return null
+    return [(value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]
+  }
+  if (parts.length === 4) {
+    const octets = parts.map(parseNumericPart)
+    return octets.every((octet) => octet !== null) ? (octets as number[]) : null
+  }
+  return null
 }
 
 export function enforceDatabaseTls(connectionString: string): string {

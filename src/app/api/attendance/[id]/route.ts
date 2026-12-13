@@ -10,6 +10,7 @@ import {
 } from "@/lib/api"
 import { resolveManualAttendedAt } from "@/lib/attendance-time"
 import { withAuditTransaction } from "@/lib/audit"
+import { lockAttendanceSession } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { manualAttendanceSchema } from "@/lib/validation"
@@ -48,11 +49,11 @@ export async function PUT(request: Request, props: any) {
           courseNotFoundMessage: "點名 Session 不存在"
         })
         // 交易內重查場次狀態（E L-2）：交易外的檢查與寫入之間，場次可能
-        // 被作廢；只靠交易外檢查，作廢後仍可改紀錄。
-        const currentSession = await tx.attendanceSession.findUnique({
-          where: { id: params.id },
-          select: { status: true }
-        })
+        // 被作廢；只靠交易外檢查，作廢後仍可改紀錄。重查必須用既有紀錄的
+        // sessionId（E-B1 回歸）：params.id 是出席紀錄 ID，拿它查場次
+        // 永遠是 null，會讓所有更新都 404。先鎖列再讀（E L-1），作廢
+        // 交易在寫入前無法插隊。
+        const currentSession = await lockAttendanceSession(tx, existing.sessionId)
         if (!currentSession || currentSession.status === "voided") {
           throw new ApiRouteError("點名 Session 不存在或已作廢", 404, {
             code: "NOT_FOUND"
@@ -109,10 +110,8 @@ export async function PUT(request: Request, props: any) {
         courseNotFoundMessage: "點名 Session 不存在"
       })
       // 交易內重查場次狀態（E L-2）：交易外的檢查與寫入之間場次可能被作廢。
-      const currentSession = await tx.attendanceSession.findUnique({
-        where: { id: sessionId },
-        select: { status: true }
-      })
+      // 先鎖列再讀（E L-1），作廢交易在寫入前無法插隊。
+      const currentSession = await lockAttendanceSession(tx, sessionId)
       if (!currentSession || currentSession.status === "voided") {
         throw new ApiRouteError("點名 Session 不存在或已作廢", 404, {
           code: "NOT_FOUND"

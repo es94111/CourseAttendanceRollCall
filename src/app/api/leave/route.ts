@@ -9,6 +9,7 @@ import {
   sessionAccessError
 } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
+import { lockAttendanceSession } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { leaveSchema } from "@/lib/validation"
@@ -52,11 +53,9 @@ export async function POST(request: Request) {
         courseNotFoundMessage: "點名 Session 不存在"
       })
       // 交易內重查場次狀態（E L-2）：交易外的檢查與寫入之間，場次可能
-      // 被作廢；只靠交易外檢查，作廢後仍可新增請假與出席紀錄。
-      const currentSession = await tx.attendanceSession.findUnique({
-        where: { id: parsed.data.sessionId },
-        select: { status: true }
-      })
+      // 被作廢；只靠交易外檢查，作廢後仍可新增請假與出席紀錄。先鎖列
+      // 再讀（E L-1），作廢交易在寫入前無法插隊。
+      const currentSession = await lockAttendanceSession(tx, parsed.data.sessionId)
       if (!currentSession || currentSession.status === "voided") {
         throw new ApiRouteError("點名 Session 不存在或已作廢", 404, {
           code: "NOT_FOUND"
