@@ -279,21 +279,14 @@ export async function POST(request: Request) {
           }
         }
 
-        // QR token 單次使用（H2）：認領必須在選課檢查、既有紀錄檢查、
-        // 場次狀態重查與同 IP 上限檢查之後，且與點名紀錄寫入同一交易。
-        // 放在交易外時，未選課／已有關閉場次／IP 超限的失敗嘗試都會先
-        // 燒掉合法學生的 token；放在交易內時，交易失敗（重複提交、
-        // IP 超限、綁定衝突…）認領一併回滾，token 可再用。同一 token
-        // 已被其他帳號認領時拋錯拒絕；同一帳號重送（網路重試）放行，
-        // 由既有去重邏輯回傳 duplicate。
-        const claim = await claimQrToken(parsed.data.token, session.id, guard.user.id, tx as never)
-        if (!claim.ok) {
-          throw new ApiRouteError("此點名連結已被其他帳號使用，請重新掃描最新的 QR Code", 409, {
-            code: "TOKEN_INVALID",
-            courseId: session.courseId,
-            studentId: attendee.id
-          })
-        }
+        // QR token 每人單次使用（H2，v0.14.1 改為複合主鍵）：認領必須在
+        // 選課檢查、既有紀錄檢查、場次狀態重查與同 IP 上限檢查之後，且與
+        // 點名紀錄寫入同一交易。放在交易外時，未選課／已有關閉場次／IP
+        // 超限的失敗嘗試都會先燒掉合法學生的認領；放在交易內時，交易失敗
+        // （重複提交、IP 超限、綁定衝突…）認領一併回滾，token 可再用。
+        // 同一帳號重送（網路重試）視為重複，由既有去重邏輯回傳 duplicate；
+        // 不同帳號用同一串 token 各自認領都成功（大班共用 QR）。
+        await claimQrToken(parsed.data.token, session.id, guard.user.id, tx as never)
 
         if (!attendee.userId || attendee.googleEmail !== userEmail) {
           const bindMethod = "email"

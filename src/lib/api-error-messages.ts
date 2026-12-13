@@ -58,8 +58,6 @@ export const API_MESSAGES_EN: Record<string, string> = {
   已完成點名: "Check-in complete",
   "點名請求過於頻繁，請稍候再試":
     "Check-in requests are too frequent. Please wait a moment and try again",
-  "此點名連結已被其他帳號使用，請重新掃描最新的 QR Code":
-    "This check-in link has already been used by another account. Please scan the latest QR code",
   "請求過於頻繁，請稍候再試": "Requests are too frequent. Please wait a moment and try again",
 
   // 點名 Session 管理
@@ -109,8 +107,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
 
   // 匯出與統計
   "需確認 PII 匯出警告": "Please confirm the PII export warning",
-  "匯出筆數超過 30,000，請縮小日期範圍":
-    "The export exceeds 30,000 records. Please narrow the date range",
+  "匯出格數超過 30,000，請縮小日期範圍":
+    "The export exceeds 30,000 cells. Please narrow the date range",
   請提供開始日期與結束日期: "Please provide a start date and an end date",
   日期格式錯誤: "Invalid date format",
 

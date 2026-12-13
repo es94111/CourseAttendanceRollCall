@@ -156,6 +156,21 @@
 - v0.14.0 起 `qrCodeValiditySeconds` 上限 60 秒、`gracePeriodSeconds` 上限 120 秒。
   舊場次若存有超過上限的設定，簽發時收斂到上限，舊 token（payload 帶超大值）
   直接拒絕；管理員需將場次設定改回上限內。
+- v0.14.1 起 `gracePeriodSeconds` 預設值由 60 秒改為 5 秒（上限 120 秒不變，
+  管理員仍可在開場表單調整，1–120 秒）：token 實際可用時間改為有效秒數
+  （預設 15 秒）＋寬限 5 秒，約 20 秒。只改預設值，既有場次已存的值不變；
+  舊版以預設值送出過的課程，瀏覽器 localStorage 存著 60，載入時一併換成
+  新預設 5 秒（管理員刻意改過的其他數值不受影響）。
+- v0.14.1 起 QR token 認領改為每人單次使用：主鍵為 `(tokenHash, userId)`，
+  不同帳號用同一串 token 各自第一次提交都成功，同一帳號重送才算重複。
+  v0.14.0 的全域單次認領（`tokenHash` 主鍵）會讓大班共用 QR 每輪只放行
+  1 人，是修復引入的功能回歸，已改回。
+- 殘留風險（誠實記載）：共用 QR 先天無法分辨「現場同學」與「拿轉發連結、
+  用自己帳號替自己簽到的不在場同學」——後者用的是自己的帳號、自己的
+  Email，認領機制擋不住，只能靠短有效期（15 秒＋寬限預設 5 秒，約 20 秒）、
+  同 IP 人數上限（預設 3 位）、Turnstile 來壓。真正「替別人簽到」（冒充
+  他人身分）已由移除姓名綁定（只認管理員預綁的 Google Email）擋下，
+  不靠單次認領；要徹底杜絕遠端代簽，需改為每人專屬 QR 連結（不在本版範圍）。
 
 ## L14 補充 — 日誌保留期
 
@@ -165,8 +180,7 @@
 
 ## 發版注意事項 — docker-compose.local.yml 版本
 
-- `docker/docker-compose.local.yml` 的 app image 目前仍是
-  `es94111/courseattendancerollcall:v0.13.6`。發 v0.14.0 版時，必須同步
-  改為 `v0.14.0`（與 `docker-compose.yml` 的建置版本一致），否則本地
-  compose 會繼續跑舊版映像。本輪修復未改此處——改版本號是發版動作，
-  不屬於程式修復。
+- `docker/docker-compose.local.yml` 的 app image 目前已是
+  `es94111/courseattendancerollcall:v0.14.1`（v0.14.1 發版時同步改版）。
+  下次發版時，記得同步把此處改為新版號，否則本地 compose 會繼續跑
+  舊版映像。

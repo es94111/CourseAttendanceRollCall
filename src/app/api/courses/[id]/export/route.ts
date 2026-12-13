@@ -1,8 +1,7 @@
 import { courseAccessError, error, handleRouteError, requirePermission } from "@/lib/api"
 import { writeAuditLog } from "@/lib/audit"
-import { attendanceRowsToCsv } from "@/lib/csv"
+import { attendanceMatrixToCsv } from "@/lib/csv"
 import { prisma } from "@/lib/prisma"
-import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 export async function GET(request: Request, props: any) {
@@ -45,35 +44,31 @@ export async function GET(request: Request, props: any) {
 
     const enrolledStudents = enrollments.map(({ student }) => student)
     const enrolledStudentIds = new Set(enrolledStudents.map((student) => student.id))
-    const rows = sessions.flatMap((session) => {
-      const recordsByStudent = new Map(session.records.map((record) => [record.studentId, record]))
-      const students = [...enrolledStudents]
-
-      // Keep historical records for students who were removed from the
-      // course after attending, even though they are no longer in the roster.
+    // 矩陣格式（v0.14.1）：直列是學生、橫列是日期。學生清單先放選課順序，
+    // 再補已退選但有歷史紀錄的學生（按紀錄首次出現順序），缺席格子由
+    // attendanceMatrixToCsv 以無紀錄即 absent 補齊。
+    const students = [...enrolledStudents]
+    const recordsByStudentSession = new Map<
+      string,
+      { status: string | null; attendedAt: Date | null }
+    >()
+    for (const session of sessions) {
       for (const record of session.records) {
-        if (!enrolledStudentIds.has(record.studentId)) students.push(record.student)
-      }
-
-      return students.map((student) => {
-        const record = recordsByStudent.get(student.id)
-        return {
-          student,
-          session,
-          status: record?.status ?? "absent",
-          attendedAt: isCheckedInAttendanceStatus(record?.status)
-            ? (record?.attendedAt ?? null)
-            : null,
-          ipAddress: record?.ipAddress ?? null,
-          ipCountry: record?.ipCountry ?? null,
-          ipCountryName: record?.ipCountryName ?? null,
-          userAgent: record?.userAgent ?? null
+        recordsByStudentSession.set(`${record.studentId}:${session.id}`, {
+          status: record.status,
+          attendedAt: record.attendedAt
+        })
+        if (!enrolledStudentIds.has(record.studentId)) {
+          enrolledStudentIds.add(record.studentId)
+          students.push(record.student)
         }
-      })
-    })
+      }
+    }
 
-    const total = rows.length
-    if (total > 30_000) return error("匯出筆數超過 30,000，請縮小日期範圍", 400)
+    // 上限改以格子總數（學生數 × 場次數）計：矩陣改列為學生後列數會變少，
+    // 原本的列數上限語意不再適用；超過 30,000 格同樣回 400 請縮小日期範圍。
+    const total = students.length * sessions.length
+    if (total > 30_000) return error("匯出格數超過 30,000，請縮小日期範圍", 400)
     await writeAuditLog({
       eventType: "export_attendance",
       actorId: guard.user.id,
@@ -85,7 +80,7 @@ export async function GET(request: Request, props: any) {
         total
       }
     })
-    return new Response(attendanceRowsToCsv(rows), {
+    return new Response(attendanceMatrixToCsv(students, sessions, recordsByStudentSession), {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
         "Cache-Control": "no-store",

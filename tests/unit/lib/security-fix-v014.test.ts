@@ -76,35 +76,33 @@ describe("database TLS (M7)", () => {
   })
 })
 
-describe("QR token single use (H2)", () => {
-  it("claims a token for the first user, allows same-user retry, rejects another user", async () => {
+describe("QR token per-user single use (H2, v0.14.1)", () => {
+  it("claims a token once per user: 50 different users on the same token all succeed, same-user retry is a duplicate", async () => {
+    // 以記憶體 Map 模擬 (tokenHash, userId) 複合主鍵：同一 pair 第二次
+    // create 即 P2002；不同 userId 是不同主鍵，互不衝突。
+    const claimed = new Set<string>()
     const fakeClient = {
       qrTokenUse: {
-        create: vi.fn(async () => ({})),
-        findUnique: vi.fn(async (): Promise<{ userId: string } | null> => null)
+        create: vi.fn(async ({ data }: { data: { tokenHash: string; userId: string } }) => {
+          const key = `${data.tokenHash}:${data.userId}`
+          if (claimed.has(key)) {
+            throw Object.assign(new Error("unique"), { code: "P2002" })
+          }
+          claimed.add(key)
+          return {}
+        })
       }
     }
-    expect(await claimQrToken("token-1", "s-1", "user-1", fakeClient)).toEqual({
-      ok: true,
-      duplicate: false
-    })
-    // 唯一約束衝突 + 同一使用者 → 放行（重送）
-    fakeClient.qrTokenUse.create.mockRejectedValueOnce(
-      Object.assign(new Error("unique"), { code: "P2002" })
-    )
-    fakeClient.qrTokenUse.findUnique.mockResolvedValueOnce({ userId: "user-1" })
-    expect(await claimQrToken("token-1", "s-1", "user-1", fakeClient)).toEqual({
+    for (let i = 0; i < 50; i++) {
+      expect(await claimQrToken("token-1", "s-1", `user-${i}`, fakeClient)).toEqual({
+        ok: true,
+        duplicate: false
+      })
+    }
+    // 同一帳號重送同一 token → 重複（去重由點名路由處理）
+    expect(await claimQrToken("token-1", "s-1", "user-0", fakeClient)).toEqual({
       ok: true,
       duplicate: true
-    })
-    // 唯一約束衝突 + 不同使用者 → 拒絕
-    fakeClient.qrTokenUse.create.mockRejectedValueOnce(
-      Object.assign(new Error("unique"), { code: "P2002" })
-    )
-    fakeClient.qrTokenUse.findUnique.mockResolvedValueOnce({ userId: "user-2" })
-    expect(await claimQrToken("token-1", "s-1", "user-1", fakeClient)).toEqual({
-      ok: false,
-      reason: "already_claimed_by_other_user"
     })
     expect(qrTokenFingerprint("token-1")).toBe(qrTokenFingerprint("token-1"))
     expect(qrTokenFingerprint("token-1")).not.toBe(qrTokenFingerprint("token-2"))

@@ -211,14 +211,18 @@ model Session {
   @@map("sessions")
 }
 
-// QR token 單次使用認領紀錄：只存 token 的 SHA-256 指紋，不存 token 原文。
-// 同一指紋第二次由不同帳號提交即拒絕；同一帳號重送放行（去重由點名路由處理）。
+// QR token 認領紀錄：只存 token 的 SHA-256 指紋，不存 token 原文。
+// 每人對同一 token 單次使用：主鍵為 (tokenHash, userId)，不同帳號用同一
+// 串 token 各自第一次提交都成功（大班共用 QR 才能正常點名）；同一帳號
+// 重送同一 token 即為重複，由點名路由的去重邏輯回傳 duplicate。
 // 指紋保留 1 天後由清理排程刪除（見 purgeExpiredQrTokenUses）。
 model QrTokenUse {
-  tokenHash String   @id
+  tokenHash String
   sessionId String
   userId    String
   usedAt    DateTime @default(now())
+
+  @@id([tokenHash, userId])
 
   @@index([sessionId])
   @@index([usedAt])
@@ -290,7 +294,7 @@ model AttendanceSession {
   officialStartTime  DateTime
   autoExpireMinutes  Int?
   qrCodeValiditySeconds Int       @default(15)
-  gracePeriodSeconds Int           @default(60)
+  gracePeriodSeconds Int           @default(5)
   status             SessionStatus @default(active)
   voidReason         String?
   createdBy          String?

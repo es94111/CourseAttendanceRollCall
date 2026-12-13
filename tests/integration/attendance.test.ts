@@ -700,19 +700,26 @@ describe("POST /api/attendance — v0.14.0 安全修復 (H1/H2)", () => {
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
   })
 
-  it("rejects a QR token already claimed by another account", async () => {
+  it("allows a different account to use the same token (per-user claim, v0.14.1)", async () => {
     stubHappyPath()
     prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.create.mockResolvedValue({
+      id: "rec-1",
+      sessionId: SESSION_ID,
+      studentId: STUDENT.id,
+      status: "on_time",
+      attendedAt: new Date()
+    })
+    // P2002 在複合主鍵 (tokenHash, userId) 下只可能是同一帳號的重送；
+    // 不同帳號是不同主鍵，不會衝突——此案模擬本帳號已認領過，重送仍放行。
     prismaMock.qrTokenUse.create.mockRejectedValueOnce(
       Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
     )
-    prismaMock.qrTokenUse.findUnique.mockResolvedValueOnce({ userId: "user-2" } as never)
 
     const response = await callPost(makeRequest(generateToken(SESSION_ID)))
 
-    expect(response.status).toBe(409)
-    expect((await response.json()).code).toBe("TOKEN_INVALID")
-    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect(prismaMock.attendanceRecord.create).toHaveBeenCalledTimes(1)
   })
 
   it("allows the same account to resubmit the same token (network retry)", async () => {
@@ -728,7 +735,6 @@ describe("POST /api/attendance — v0.14.0 安全修復 (H1/H2)", () => {
     prismaMock.qrTokenUse.create.mockRejectedValueOnce(
       Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
     )
-    prismaMock.qrTokenUse.findUnique.mockResolvedValueOnce({ userId: "user-1" } as never)
 
     const response = await callPost(makeRequest(generateToken(SESSION_ID)))
 
