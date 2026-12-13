@@ -15,7 +15,7 @@ import { getClientIpMetadata } from "@/lib/request-ip"
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("session_close")
+  const guard = await requirePermission("session_close", "POST")
   if ("response" in guard) return guard.response
   try {
     const existing = await prisma.attendanceSession.findUnique({

@@ -141,6 +141,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
   紀錄清理尚未設定: "Log cleanup is not configured",
   "紀錄清理失敗，請檢查資料庫與排程狀態":
     "Log cleanup failed. Check the database and scheduler status",
+  "登入驗證尚未設定，請聯絡課程管理員":
+    "Sign-in verification is not configured. Please contact the course administrator",
 
   // Ragic
   "Ragic 尚未啟用": "Ragic is not enabled",

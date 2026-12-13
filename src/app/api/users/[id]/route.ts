@@ -3,7 +3,7 @@ import { ApiRouteError, error, handleRouteError, json, requireAdmin } from "@/li
 
 export async function DELETE(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("DELETE")
   if ("response" in guard) return guard.response
   if (guard.user.id === params.id) return error("不可刪除自己", 400)
   try {

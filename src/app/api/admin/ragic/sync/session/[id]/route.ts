@@ -9,7 +9,7 @@ import {
 
 export async function POST(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("POST")
   if ("response" in guard) return guard.response
   if (!isRagicEnabled()) return error("Ragic 尚未啟用", 409)
 

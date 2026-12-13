@@ -6,10 +6,10 @@ import { afterEach, describe, expect, it } from "vitest"
 const token = "test-only-retention-token-at-least-thirty-two-characters"
 let server: Server | undefined
 
-function run(url: string, secret = token) {
+function run(url: string, secret = token, extraEnv: Record<string, string> = {}) {
   return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const child = spawn(process.execPath, ["scripts/log-retention-cron.mjs"], {
-      env: { ...process.env, LOG_RETENTION_URL: url, LOG_RETENTION_TOKEN: secret },
+      env: { ...process.env, ...extraEnv, LOG_RETENTION_URL: url, LOG_RETENTION_TOKEN: secret },
       stdio: ["ignore", "pipe", "pipe"]
     })
     let output = ""
@@ -54,6 +54,41 @@ describe("retention scheduler CLI", () => {
 
   it("rejects an unset dedicated token before contacting the endpoint", async () => {
     expect((await run("https://example.test/api/internal/log-retention", "")).code).toBe(1)
+  })
+
+  it("rejects the .env.example placeholder token without contacting the endpoint", async () => {
+    let calls = 0
+    const url = await listen((_request, response) => {
+      calls += 1
+      response.end(
+        JSON.stringify({ skipped: true, auditDeleted: 0, errorDeleted: 0, batchSize: 1000 })
+      )
+    })
+    const result = await run(url, "replace-with-random-log-retention-token")
+    expect(result.code).toBe(1)
+    expect(result.output).not.toContain("replace-with-random-log-retention-token")
+    expect(calls).toBe(0)
+  })
+
+  it("rejects a cleanup URL whose host differs from NEXTAUTH_URL (M6)", async () => {
+    const result = await run("https://evil.example.test/api/internal/log-retention", token, {
+      NEXTAUTH_URL: "https://example.test"
+    })
+    expect(result.code).toBe(1)
+  })
+
+  it("accepts a cleanup URL whose host matches NEXTAUTH_URL", async () => {
+    let calls = 0
+    const url = await listen((_request, response) => {
+      calls += 1
+      response.end(
+        JSON.stringify({ skipped: true, auditDeleted: 0, errorDeleted: 0, batchSize: 1000 })
+      )
+    })
+    const host = new URL(url).host
+    const result = await run(url, token, { NEXTAUTH_URL: `http://${host}` })
+    expect(result.code).toBe(0)
+    expect(calls).toBe(1)
   })
 
   it("authenticates each batch and stops after both tables return partial batches", async () => {

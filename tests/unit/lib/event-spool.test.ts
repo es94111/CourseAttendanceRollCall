@@ -19,7 +19,9 @@ const prismaMock = vi.hoisted(() => ({
 }))
 const loggerMock = vi.hoisted(() => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-  auditLogger: { error: vi.fn(), info: vi.fn() }
+  auditLogger: { error: vi.fn(), info: vi.fn() },
+  // 測試用 mock 不走真實脫敏格式：原樣回傳即可，脫敏本身由 logger 測試覆蓋。
+  redactFreeText: (value: string) => value
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))

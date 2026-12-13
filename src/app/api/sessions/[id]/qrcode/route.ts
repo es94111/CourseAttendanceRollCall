@@ -5,7 +5,7 @@ import { expireSessionIfNeeded } from "@/lib/session-expiry"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("session_open")
+  const guard = await requirePermission("session_open", "GET")
   if ("response" in guard) return guard.response
   try {
     const session = await expireSessionIfNeeded(params.id)

@@ -26,7 +26,52 @@
   （`https://lh3.googleusercontent.com`）；新增 `worker-src 'none'`、`media-src 'none'`。
 - 待辦：待 Next.js 提供穩定的 CSP nonce 支援後再移除 `unsafe-inline`。
 
-## M9 — 單機記憶體限流在多副本下的限制
+## M4 — 事件暫存檔滿載時丟棄稽核事件（設計取捨）
+
+- 現況：事件暫存檔總量上限為 500 檔／100 MB（`src/lib/event-spool.ts`），
+  超額事件直接丟棄（`enqueueSpooledEventWithStatus` 回傳 `"full"`），呼叫端
+  不得改走即時寫入，否則上限形同虛設。這是磁碟的最後防線，不是節流手段。
+- 取捨：持續洪水下，滿載後的新事件（錯誤事件與連線封鎖稽核）會遺失，
+  管理後台看不到被丟棄的那段流量；但若不設上限，暫存檔會無限成長拖垮磁碟，
+  整個服務連同已保存的事件一起受影響。
+- 補償：滿載時每分鐘留一行 `event_spool_full` 檔案日誌；流量本身的節流
+  仍應放在應用程式之前（例如 Cloudflare 的速率限制）。
+- 待辦／建議：對 `event_spool_full` 設告警（日誌監控關鍵字告警或定期
+  檢查 `logs/`），滿載即代表正在遭受洪水或節流設定不足，應盡快處理，
+  而不是只等暫存檔自然消化。
+
+## M6 — 排程腳本的主機白名單（已部分實作）
+
+- 現況：`scripts/ragic-sync-cron.mjs` 與 `scripts/log-retention-cron.mjs`
+  在呼叫內部端點前驗證網址（只允 HTTPS，本機回環才允 HTTP；拒絕帳密／
+  查詢／hash；token 至少 32 字元且不得是佔位值），並比對主機白名單：
+  已設定 `NEXTAUTH_URL`／`AUTH_URL` 時，網址主機必須與對外網址相同
+  （本機回環之間視為同一主機，例如 localhost 與 127.0.0.1）；未設定時
+  不檢查主機。
+- 限制：白名單只擋「主機不同」的竄改；若攻擊者能竄改環境變數為同一主機
+  的其他路徑（例如指向另一個會回 200 的端點），仍需靠 token 本身與
+  端點的 Bearer 驗證把關。排程服務的環境變數存取權限應與 Web 服務分開管理。
+- 待辦：排程服務改走 mTLS 或以專用網路直連內部端點時，可移除對公開網址的依賴。
+
+## H1 — 舊姓名綁定遺留（管理員清查步驟）
+
+- 現況：v0.14.0 起點名只接受管理員預先綁定的 Google Email 或 userId，
+  「唯一候選姓名即自動綁定」已移除。但 2026-06-05 之前的 migration
+  （`20260605000000_allow_name_only_students`）允許只填姓名建學生，
+  舊資料可能仍有未綁定 Email／userId 的學生（`googleEmail` 與 `userId`
+  皆為空），這些學生無法自行點名，也不會被自動綁定。
+- 清查步驟（管理員執行，不可由程式自動猜測 Email）：
+  1. 在資料庫執行
+     `SELECT id, name, "studentCode" FROM students WHERE "googleEmail" IS NULL AND "userId" IS NULL;`
+     列出未綁定學生。
+  2. 逐一向學生本人確認正確的 Google Email（以學校／課程名冊為準，
+     不可只憑同名推斷），在學生編輯頁填入 `googleEmail`（或綁定 userId）。
+  3. 若發現同一姓名曾被錯誤綁定到他人帳號，在學生編輯頁清空 Email／解綁
+     （PATCH /api/students/[id]，會寫 `student_email_unbind` 稽核），
+     再重新綁定正確帳號。
+  4. 清查完成前，未綁定學生請假／補登仍可由管理員手動處理（不走 QR 點名）。
+- 待辦：無自動 migration——Email 是身分識別，程式無法安全推斷，
+  只能由管理員逐筆確認。
 
 - 現況：所有速率限制（點名、API、checkin、錯誤事件節流）計數都在單一 Node
   程序記憶體中，多副本部署時各副本獨立計算，上限隨副本數放大。
@@ -40,7 +85,9 @@
 - 原因：點名頁在登入前就必須顯示課程名稱、場次狀態與官方開始時間（遲到判斷
   基準），收緊會讓未登入的點名頁無法渲染。
 - 補償：除此三者外不回傳其他欄位；自己的出席紀錄只在已登入且身分對應時回傳；
-  該端點另有每來源每場次每分鐘 120 次的速率限制。
+  該端點另有每來源網路每分鐘 120 次的速率限制（key 只用來源網路，不含
+  sessionId：假 sessionId 再多也只耗用同一來源的額度，不會塞滿限流表
+  波及合法來源）。
 
 ## H2 補充 — 舊長效 QR 設定
 
@@ -53,3 +100,11 @@
 - 應用程式日誌檔保留 90 天（與 DB 錯誤事件保留期一致）；稽核檔案保留 730 天
   （2 年，與 DB 稽核紀錄保留期一致）。DB 錯誤事件 90 天、稽核 2 年，由
   `scripts/log-retention-cron.mjs` 每日清理。
+
+## 發版注意事項 — docker-compose.local.yml 版本
+
+- `docker/docker-compose.local.yml` 的 app image 目前仍是
+  `es94111/courseattendancerollcall:v0.13.6`。發 v0.14.0 版時，必須同步
+  改為 `v0.14.0`（與 `docker-compose.yml` 的建置版本一致），否則本地
+  compose 會繼續跑舊版映像。本輪修復未改此處——改版本號是發版動作，
+  不屬於程式修復。

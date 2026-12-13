@@ -10,9 +10,18 @@ import { expireSessionIfNeeded } from "@/lib/session-expiry"
 import { isCheckedInAttendanceStatus } from "@/lib/status-label"
 import { toTaipeiIso } from "@/lib/time"
 
-// 未登入端點速率限制（M9）：每來源網路每場次每分鐘 120 次。點名頁載入與
+// 未登入端點速率限制（M9）：每來源網路每分鐘 120 次。點名頁載入與
 // 輪詢會呼叫此端點，正常流量遠低於上限；未登入即可觸發，不可無上限。
+// key 刻意只用來源網路、不含 sessionId：sessionId 由用戶端任意指定，
+// 若併入 key，單一來源送大量假 sessionId 就能塞滿限流表（10k 上限），
+// 之後合法的新來源一律 429（E-B1 武器化）。來源網路的 key 空間有界，
+// 假 sessionId 再多也只耗用同一個來源的額度，不會波及他人。
 const checkinSessionLimiter = createRateLimiter()
+
+// 僅供測試重置狀態，正式流程不應呼叫。
+export function resetCheckinSessionRateLimitForTests() {
+  checkinSessionLimiter.reset()
+}
 
 // L9 設計取捨（已評估，刻意保留）：此端點未登入即可呼叫，回傳 courseName、
 // sessionStatus 與 officialStartTime。點名頁在登入前就必須顯示課程名稱、
@@ -63,7 +72,7 @@ export async function GET(_request: Request, props: any) {
   if (!validId) {
     return error("點名 Session 不存在", 404, { ...requestMeta, code: "SESSION_NOT_FOUND" })
   }
-  const rateKey = `${sourceNetworkKey(access.identity.ipAddress ?? "")}|${params.id}`
+  const rateKey = sourceNetworkKey(access.identity.ipAddress ?? "")
   const rate = checkinSessionLimiter.check(rateKey, { limit: 120, windowMs: 60 * 1000 })
   if (!rate.allowed) {
     const response = error("請求過於頻繁，請稍候再試", 429, {

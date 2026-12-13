@@ -21,7 +21,7 @@ import { studentSchema } from "@/lib/validation"
 
 export async function PATCH(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("student_update")
+  const guard = await requirePermission("student_update", "PATCH")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, studentSchema)
   if ("response" in parsed) return parsed.response
@@ -117,7 +117,7 @@ export async function PATCH(request: Request, props: any) {
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("student_delete")
+  const guard = await requirePermission("student_delete", "DELETE")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)

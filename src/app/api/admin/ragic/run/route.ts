@@ -9,7 +9,7 @@ import { readRagicWorkerBatchSize } from "@/lib/ragic-worker"
  * 瀏覽器端因此不需要、也不會拿到 RAGIC_WORKER_TOKEN。
  */
 export async function POST() {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("POST")
   if ("response" in guard) return guard.response
   if (!isRagicEnabled()) return error("Ragic 尚未啟用", 409)
 

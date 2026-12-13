@@ -2,6 +2,24 @@ import type { NextRequest } from "next/server"
 import { error } from "@/lib/api"
 import { handlers } from "@/lib/auth"
 import { checkConnectionAccess } from "@/lib/connection-access"
+import { isTurnstileRequired } from "@/lib/turnstile"
+
+/**
+ * 登入發起／回呼路徑（/api/auth/signin/*、/api/auth/callback/*）在交給
+ * Auth.js 之前，先確認正式環境已設定 Turnstile（A-2 第二層防線）：
+ * signIn callback 的檢查在 Google 回呼後才生效，直接打 signin 端點的
+ * 繞路在這裡就被擋下。登出（/signout）與 session 查詢不在此限，
+ * 不可把已登入的使用者鎖在登出流程之外。
+ */
+function turnstileNotConfigured(request: NextRequest): boolean {
+  const path = new URL(request.url).pathname
+  if (!/\/api\/auth\/(signin|callback)(\/|$)/.test(path)) return false
+  try {
+    return isTurnstileRequired()
+  } catch {
+    return process.env.NODE_ENV === "production"
+  }
+}
 
 async function enforceAuthAccess(request: NextRequest) {
   const path = new URL(request.url).pathname
@@ -28,6 +46,13 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (turnstileNotConfigured(request)) {
+    return error("登入驗證尚未設定，請聯絡課程管理員", 503, {
+      code: "TURNSTILE_FAILED",
+      path: new URL(request.url).pathname,
+      method: "POST"
+    })
+  }
   const blocked = await enforceAuthAccess(request)
   if (blocked) return blocked
   return handlers.POST(request)

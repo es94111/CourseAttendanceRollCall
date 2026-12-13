@@ -6,9 +6,21 @@ import DailyRotateFile from "winston-daily-rotate-file"
 // - Email 只留網域（a***@school.edu）；IP 只留前段（203.0.113.xxx / IPv6 前 4 組）
 // - User-Agent 截斷到 120 字元
 // DB 內的稽核／錯誤紀錄仍保存完整值供管理員調查（需 DB 存取權），檔案副本才脫敏。
+// 脫敏必須覆蓋「所有」字串欄位（含巢狀物件、陣列、Error 的 message／stack、
+// 自由文字裡的 Bearer／Email／IP），不能只掃 message：錯誤物件與 spool 的
+// 原始行（line）同樣可能帶入 Authorization 標頭或完整個資。
 const SENSITIVE_KEY = /token|secret|password|passwd|api[-_]?key|authorization|sessiontoken|refresh/i
 const EMAIL_KEY = /email/i
-const IP_KEY = /^ip(address)?$/i
+// IP 類鍵名：ip、ipAddress、ip_address、clientIp、client_ip、sourceIp、remoteIp…
+// 但 ipCountry／ipCountryName 是國家代碼，不是 IP，不遮蔽。
+const IP_KEY = /ip/i
+const BEARER_PATTERN = /(Bearer\s+)[^\s"']+/gi
+const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
+const IPV4_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g
+// IPv6：完整寫法至少 4 組（3 個冒號以上），壓縮寫法含 "::"。時間字串
+//（08:00:00 只有 2 個冒號）不得誤判為 IPv6。
+const IPV6_PATTERN =
+  /\b(?:[0-9a-fA-F]{1,4}:){3,}[0-9a-fA-F]{1,4}\b|\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4})*::[0-9a-fA-F:]*\b/g
 
 export function maskEmail(value: string): string {
   const at = value.indexOf("@")
@@ -23,13 +35,35 @@ export function maskIp(value: string): string {
   return "***"
 }
 
+/** 自由文字脫敏：遮蔽 Bearer token、Email 與 IP（供 message、Error、spool 原始行使用）。 */
+export function redactFreeText(value: string): string {
+  return value
+    .replace(BEARER_PATTERN, "$1[redacted]")
+    .replace(EMAIL_PATTERN, (match) => maskEmail(match))
+    .replace(IPV6_PATTERN, (match) => maskIp(match))
+    .replace(IPV4_PATTERN, (match) => maskIp(match))
+}
+
+function isIpKey(key: string): boolean {
+  return IP_KEY.test(key) && !/country/i.test(key)
+}
+
 export function redactValue(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
     if (key && SENSITIVE_KEY.test(key)) return "[redacted]"
     if (key && EMAIL_KEY.test(key)) return maskEmail(value)
-    if (key && IP_KEY.test(key)) return maskIp(value)
+    if (key && isIpKey(key)) return maskIp(value)
     if (key === "userAgent") return value.slice(0, 120)
-    return value
+    // 無鍵名的自由文字也要掃 Bearer／Email／IP：error、line 等欄位的值
+    // 就是整段文字，不是結構化欄位。
+    return redactFreeText(value)
+  }
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: redactFreeText(value.message),
+      ...(value.stack ? { stack: redactFreeText(value.stack) } : {})
+    }
   }
   if (Array.isArray(value)) return value.map((entry) => redactValue(entry, key))
   if (value !== null && typeof value === "object") {
@@ -45,12 +79,8 @@ export function redactValue(value: unknown, key?: string): unknown {
 
 const redactFormat = winston.format((info) => {
   for (const key of Object.keys(info)) {
-    if (key === "level" || key === "message" || key === "timestamp") continue
-    info[key] = redactValue(info[key], key)
-  }
-  // message 本身若含 token（例如錯誤訊息帶入 Authorization 標頭）也遮蔽常見格式。
-  if (typeof info.message === "string") {
-    info.message = info.message.replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+    if (key === "level" || key === "timestamp") continue
+    info[key] = redactValue(info[key], key === "message" ? undefined : key)
   }
   return info
 })
@@ -84,8 +114,12 @@ export const auditLogger = winston.createLogger({
 })
 
 if (process.env.NODE_ENV !== "production") {
-  logger.add(new winston.transports.Console({ format: winston.format.simple() }))
-  auditLogger.add(new winston.transports.Console({ format: winston.format.simple() }))
+  // Console transport 也要走同一套脫敏格式：transport 自訂 format 會取代
+  // logger 層級的 format，只用 simple() 會讓開發／測試的 console 輸出
+  // 原樣印出 token 與完整個資。
+  const consoleFormat = winston.format.combine(redactFormat(), winston.format.simple())
+  logger.add(new winston.transports.Console({ format: consoleFormat }))
+  auditLogger.add(new winston.transports.Console({ format: consoleFormat }))
 }
 
 // 檔案 transport 失敗（例如目錄不可寫、磁碟已滿）時，winston 會發出 error 事件；

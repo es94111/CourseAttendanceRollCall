@@ -5,7 +5,7 @@ import { getClientIpMetadata } from "@/lib/request-ip"
 
 export async function DELETE(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("student_update")
+  const guard = await requirePermission("student_update", "DELETE")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError

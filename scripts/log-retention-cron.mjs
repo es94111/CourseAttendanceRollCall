@@ -1,4 +1,47 @@
 const token = (process.env.LOG_RETENTION_TOKEN ?? "").trim()
+
+// 與 src/lib/secrets.ts 的佔位值特徵同步：公開範本字串不得當作正式密鑰。
+const PLACEHOLDER_TOKEN_PATTERNS = [
+  "replace-with",
+  "replace_with",
+  "change-me",
+  "change_me",
+  "changeme",
+  "invalid_placeholder",
+  "your-secret",
+  "your_secret",
+  "placeholder",
+  "example-secret",
+  "password",
+  "secret123"
+]
+
+function isValidRetentionToken(value) {
+  if (Buffer.byteLength(value) < 32) return false
+  const lowered = value.toLowerCase()
+  return !PLACEHOLDER_TOKEN_PATTERNS.some((pattern) => lowered.includes(pattern))
+}
+
+function isLoopbackHost(hostname) {
+  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname.toLowerCase())
+}
+
+// M6 主機白名單：已設定 NEXTAUTH_URL／AUTH_URL 時，清理網址的主機必須與
+// 對外網址相同（本機回環之間視為同一主機），防止環境變數被竄改時把
+// token 送到攻擊者的同網域外站。未設定時不檢查。
+function isAllowedCronHost(url) {
+  const expectedRaw = (process.env.NEXTAUTH_URL ?? process.env.AUTH_URL ?? "").trim()
+  if (!expectedRaw) return true
+  let expected
+  try {
+    expected = new URL(expectedRaw)
+  } catch {
+    return true
+  }
+  if (url.hostname === expected.hostname) return true
+  return isLoopbackHost(url.hostname) && isLoopbackHost(expected.hostname)
+}
+
 let url
 try {
   url = new URL(process.env.LOG_RETENTION_URL ?? "")
@@ -10,13 +53,14 @@ try {
     url.password ||
     url.search ||
     url.hash ||
-    Buffer.byteLength(token) < 32
+    !isValidRetentionToken(token) ||
+    !isAllowedCronHost(url)
   ) {
     throw new Error("Invalid configuration")
   }
 } catch {
   console.error(
-    "[log-retention] 請設定有效 HTTPS 清理網址及至少 32 字元的專用密鑰；僅本機允許 HTTP"
+    "[log-retention] 請設定有效 HTTPS 清理網址及至少 32 字元的專用密鑰（不得使用佔位值）；僅本機允許 HTTP，網址主機須與 NEXTAUTH_URL 一致"
   )
   process.exit(1)
 }

@@ -17,11 +17,18 @@ function getTurnstileConfig() {
 }
 
 /**
- * 正式環境是否必須設定 Turnstile：未設定時登入流程必須拒絕（見 login page），
- * 不能靜默跳過機器人驗證。
+ * 正式環境是否必須設定 Turnstile：未設定時登入流程必須拒絕（見 login page
+ * 與 auth.ts 的 signIn callback），不能靜默跳過機器人驗證。
+ * 金鑰只配一半時 getTurnstileConfig() 會拋錯——那同樣是「未正確設定」，
+ * fail-closed 回傳 true，不要讓例外變成繞過檢查的缺口。
  */
 export function isTurnstileRequired(): boolean {
-  return process.env.NODE_ENV === "production" && !isTurnstileEnabled()
+  if (process.env.NODE_ENV !== "production") return false
+  try {
+    return !isTurnstileEnabled()
+  } catch {
+    return true
+  }
 }
 
 export function isTurnstileEnabled(): boolean {

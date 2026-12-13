@@ -17,7 +17,7 @@ function clampInt(value: string | null, fallback: number, min: number, max: numb
 }
 
 export async function GET(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(request.url)

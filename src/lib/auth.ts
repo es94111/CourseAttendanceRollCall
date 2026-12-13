@@ -9,15 +9,12 @@ import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
-import { assertNextAuthSecret } from "@/lib/secrets"
+import { isTurnstileRequired } from "@/lib/turnstile"
 
-// 啟動時驗證 NEXTAUTH_SECRET：缺失、過短或佔位值直接拒絕啟動（拋錯），
-// 不讓服務帶著公開／可猜的簽章密鑰上線。`next build` 階段跳過驗證：
-// Docker 映像建置時本來就沒有密鑰（密鑰只在執行期注入），建置期拋錯
-// 會讓映像建不出來；`next start` 與第一次請求時仍會驗證。
-if (process.env.NEXT_PHASE !== "phase-production-build") {
-  assertNextAuthSecret()
-}
+// NEXTAUTH_SECRET／QR_SECRET 的啟動檢查不在此處：見 src/instrumentation.ts
+// 的 register()，在伺服器啟動時明確呼叫 assertStartupSecrets()。不要在
+// import 時順帶驗證——import 時序不保證在健康檢查之前，且過去用
+// NEXT_PHASE 判斷建置期的方式可被環境變數覆寫，等於留一個可關掉的開關。
 
 // trustHost 只在已設定對外網址（NEXTAUTH_URL / AUTH_URL）或非正式環境時啟用：
 // 正式環境未設網址時拒絕以 Host 標頭推導來源（見 L1），Auth.js 會因
@@ -66,6 +63,23 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const userEmail = normalizeEmail(user.email)
       const profileEmail = normalizeEmail(typeof profile?.email === "string" ? profile.email : null)
       if (!userEmail) return false
+      // Turnstile 未設定時的 fail-closed 檢查必須在 Auth.js 層做（A-2）：
+      // 只擋 /login 表單不夠，學生主流程 /checkin 直接 signIn("google")、
+      // 以及直接打 /api/auth/signin/google 都會繞過表單檢查。正式環境
+      // 未設 Turnstile 時，任何登入都在這裡拒絕，導回登入頁說明原因。
+      // Token 本身的驗證仍在 /login 的 loginAction 做（callback 階段已
+      // 沒有 Turnstile token 可驗）；這裡只守「未設定就不得登入」這條線。
+      if (isTurnstileRequired()) {
+        await recordErrorEvent({
+          code: "TURNSTILE_FAILED",
+          httpStatus: 503,
+          message: "登入驗證尚未設定，請聯絡課程管理員",
+          path: "/login",
+          method: "POST",
+          userEmail
+        })
+        return "/login?error=turnstile-not-configured"
+      }
       // 帳號是以 Email 對應既有使用者（allowDangerousEmailAccountLinking），因此 Email 必須
       // 是 Google 已驗證過的；未驗證的 Email 不可拿來繼承既有帳號的角色與學生綁定。
       if (account?.provider === "google" && !hasVerifiedGoogleEmail(profile)) {

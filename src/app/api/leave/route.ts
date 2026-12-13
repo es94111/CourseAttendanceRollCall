@@ -1,5 +1,6 @@
 import { assertActorScope } from "@/lib/actor-scope"
 import {
+  ApiRouteError,
   error,
   handleRouteError,
   json,
@@ -13,7 +14,7 @@ import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { leaveSchema } from "@/lib/validation"
 
 export async function POST(request: Request) {
-  const guard = await requirePermission("attendance_override")
+  const guard = await requirePermission("attendance_override", "POST")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, leaveSchema)
   if ("response" in parsed) return parsed.response
@@ -50,6 +51,17 @@ export async function POST(request: Request) {
         courseId: session.courseId,
         courseNotFoundMessage: "點名 Session 不存在"
       })
+      // 交易內重查場次狀態（E L-2）：交易外的檢查與寫入之間，場次可能
+      // 被作廢；只靠交易外檢查，作廢後仍可新增請假與出席紀錄。
+      const currentSession = await tx.attendanceSession.findUnique({
+        where: { id: parsed.data.sessionId },
+        select: { status: true }
+      })
+      if (!currentSession || currentSession.status === "voided") {
+        throw new ApiRouteError("點名 Session 不存在或已作廢", 404, {
+          code: "NOT_FOUND"
+        })
+      }
       const leave = await tx.leaveRecord.create({
         data: { ...parsed.data, createdBy: guard.user.id }
       })

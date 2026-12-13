@@ -7,7 +7,9 @@ services:
       POSTGRES_DB: rollcall
       POSTGRES_USER: postgres
       # 不再寫死弱密碼（L11）：啟動前須在環境或 .env 設定 POSTGRES_PASSWORD，
-      # 未設定時 compose 直接報錯拒絕啟動。產生方式：openssl rand -base64 24。
+      # 未設定時 compose 直接報錯拒絕啟動。產生方式：openssl rand -hex 24
+      #（只含 0-9a-f；不要用 base64，約四成含 /、+、=，內插進 DATABASE_URL
+      # 會解析錯誤）。另見 .env.example 的 POSTGRES_PASSWORD 說明。
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       TZ: Asia/Taipei
     ports:

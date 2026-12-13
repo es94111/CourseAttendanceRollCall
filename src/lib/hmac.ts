@@ -98,8 +98,7 @@ export function verifyToken(
     const effectiveValiditySeconds = isIssuedAtPayload
       ? payloadValiditySeconds
       : Math.min(qrCodeValiditySeconds, MAX_QR_CODE_VALIDITY_SECONDS)
-    const expiresAt =
-      issuedAt + slotMs(effectiveValiditySeconds) + gracePeriodSeconds * 1000
+    const expiresAt = issuedAt + slotMs(effectiveValiditySeconds) + gracePeriodSeconds * 1000
     if (now > expiresAt) return { valid: false as const, sessionId }
 
     return {

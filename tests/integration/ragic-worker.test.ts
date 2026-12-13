@@ -37,8 +37,7 @@ beforeEach(() => {
     originalEnvironment.set(name, process.env[name])
   }
   process.env.RAGIC_ENABLED = "true"
-  process.env.RAGIC_WORKER_TOKEN =
-    "test-ragic-worker-token-with-at-least-32-chars"
+  process.env.RAGIC_WORKER_TOKEN = "test-ragic-worker-token-with-at-least-32-chars"
   process.env.RAGIC_WORKER_BATCH_SIZE = "25"
   mocks.isRagicEnabled.mockReturnValue(true)
   mocks.processRagicSyncJobs.mockResolvedValue({
@@ -62,6 +61,19 @@ describe("Ragic worker route", () => {
     const response = await POST(new Request("https://example.test/api/internal/ragic/worker"))
 
     expect(response.status).toBe(401)
+    expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
+  })
+
+  it("returns 503 for the .env.example placeholder token, even with the exact value", async () => {
+    process.env.RAGIC_WORKER_TOKEN = "replace-with-random-ragic-worker-token"
+    const response = await POST(
+      new Request("https://example.test/api/internal/ragic/worker", {
+        method: "POST",
+        headers: { authorization: "Bearer replace-with-random-ragic-worker-token" }
+      })
+    )
+
+    expect(response.status).toBe(503)
     expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
   })
 

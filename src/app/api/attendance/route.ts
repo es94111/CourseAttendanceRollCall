@@ -45,7 +45,7 @@ function assertCheckinToken(
 }
 
 export async function POST(request: Request) {
-  const guard = await requireUser()
+  const guard = await requireUser("POST")
   if ("response" in guard) return guard.response
   // 解析請求內容前就已知的錯誤情境：格式錯誤與被限流的請求也要歸屬到登入帳號。
   const accountMeta = {
@@ -177,20 +177,8 @@ export async function POST(request: Request) {
       })
     }
 
-    // QR token 單次使用（H2）：簽名驗證通過後，先由目前帳號認領此 token。
-    // 同一 token 已被其他帳號認領時拒絕（分享 QR 連結給他人點名無效）；
-    // 同一帳號重送（網路重試）放行，後段既有去重邏輯回傳 duplicate。
-    // 認領放在學生身分確認之後：未綁定帳號的失敗嘗試不會燒掉正確學生的 token。
-    const claim = await claimQrToken(parsed.data.token, session.id, guard.user.id)
-    if (!claim.ok) {
-      return error("此點名連結已被其他帳號使用，請重新掃描最新的 QR Code", 409, {
-        ...requestMeta,
-        code: "TOKEN_INVALID",
-        courseId: session.courseId,
-        studentId: student.id
-      })
-    }
-
+    // 選課檢查在認領之前：未選課的已綁定帳號若先認領，會燒掉合法學生的
+    // token（A-3／E-L1）。認領改在交易內、點名紀錄寫入前才做，見下。
     const enrollment = await prisma.courseEnrollment.findUnique({
       where: { studentId_courseId: { studentId: student.id, courseId: session.courseId } }
     })
@@ -276,6 +264,22 @@ export async function POST(request: Request) {
               detail: { ipShareLimit, recentSameIp }
             })
           }
+        }
+
+        // QR token 單次使用（H2）：認領必須在選課檢查、既有紀錄檢查、
+        // 場次狀態重查與同 IP 上限檢查之後，且與點名紀錄寫入同一交易。
+        // 放在交易外時，未選課／已有關閉場次／IP 超限的失敗嘗試都會先
+        // 燒掉合法學生的 token；放在交易內時，交易失敗（重複提交、
+        // IP 超限、綁定衝突…）認領一併回滾，token 可再用。同一 token
+        // 已被其他帳號認領時拋錯拒絕；同一帳號重送（網路重試）放行，
+        // 由既有去重邏輯回傳 duplicate。
+        const claim = await claimQrToken(parsed.data.token, session.id, guard.user.id, tx as never)
+        if (!claim.ok) {
+          throw new ApiRouteError("此點名連結已被其他帳號使用，請重新掃描最新的 QR Code", 409, {
+            code: "TOKEN_INVALID",
+            courseId: session.courseId,
+            studentId: attendee.id
+          })
         }
 
         if (!attendee.userId || attendee.googleEmail !== userEmail) {

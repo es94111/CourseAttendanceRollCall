@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { connectionAccessRulesSchema } from "@/lib/validation"
 
 export async function GET() {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const rules = await prisma.connectionAccessRule.findMany({
@@ -18,7 +18,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("PUT")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, connectionAccessRulesSchema)
   if ("response" in parsed) return parsed.response

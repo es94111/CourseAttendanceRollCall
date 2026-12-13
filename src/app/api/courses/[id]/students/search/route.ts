@@ -23,7 +23,7 @@ export function resetStudentSearchLimit() {
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("student_create")
+  const guard = await requirePermission("student_create", "GET")
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError

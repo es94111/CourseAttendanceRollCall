@@ -42,6 +42,30 @@
         {
           "tag": "warning",
           "text": "已知限制見 docs/security-known-limitations.md：OAuth token 與 session token 仍明文存 DB（列入 v0.15 待辦）、CSP 仍含 Next.js 所需的 unsafe-inline、單機記憶體限流在多副本下會放大。舊場次若 QR 有效秒數超過 60 秒或寬限超過 120 秒，舊 token 會失效，請管理員調整設定。正式環境未設定 Turnstile 時登入將被拒絕，請先設定金鑰。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：點名查詢限流 key 只用來源網路，假 sessionId 洪水不再塞滿限流表波及合法來源；QR token 認領移到選課／既有紀錄／IP 上限檢查之後並與點名紀錄寫入同一交易，交易失敗時認領一併回滾。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：正式環境未設 Turnstile 時，Auth.js signIn callback 與 /api/auth/signin、/api/auth/callback 路由皆拒絕登入（fail-closed），不再只擋 /login 表單；Ragic worker 與 log-retention 密鑰改用 validateSecret 驗證，.env.example 佔位值不再可用，兩支 cron 腳本同步拒絕佔位值並比對 NEXTAUTH_URL 主機。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：資料庫 TLS 例外擴及 Docker 內部主機（db 等單標籤主機、.internal 等內網域）與 RFC 1918 私有網段，compose 與 smoke test 不再被強制 sslmode=require 擋下；遠端 DB 仍強制 TLS。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：.env.example 補 POSTGRES_PASSWORD，README 快速上手同步，密碼改建議 openssl rand -hex 24（base64 含 / 會破壞 DATABASE_URL 解析）；啟動密鑰檢查改由 instrumentation register() 明確執行（NEXTAUTH_SECRET 與 QR_SECRET），不再依賴 NEXT_PHASE；日誌脫敏覆蓋所有字串欄位（含 Error、spool 原始行）與 ip_address、clientIp 等鍵名，非生產 Console 也走脫敏格式。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第二輪 Code Review 修復：作廢場次檢查改在交易內重查（手動補登更新／新增、請假皆然）；建課改用交易當下的 restrictedCourseIds 決定是否寫 courseAccess；狀態變更 API 要求 Origin 存在且可信（導覽型 GET 匯出／SSE 不受影響）；GET /api/health 改走共用 json()（no-store）；管理後台使用者頁加「撤銷 Session」按鈕，撤銷 API 只計未過期 session。"
+        },
+        {
+          "tag": "warning",
+          "text": "已知限制見 docs/security-known-limitations.md：新增 M4（spool 滿載丟棄事件，建議對 event_spool_full 告警）、M6（cron 主機白名單限制）、H1（舊姓名綁定管理員清查步驟）。docker/docker-compose.local.yml 的 app image 發版時須同步改為 v0.14.0。"
         }
       ]
     },

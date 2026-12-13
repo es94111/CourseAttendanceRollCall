@@ -17,7 +17,7 @@ import { sessionSettingsPatchSchema } from "@/lib/validation"
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireStaff()
+  const guard = await requireStaff("GET")
   if ("response" in guard) return guard.response
   try {
     await expireSessionIfNeeded(params.id)
@@ -42,7 +42,7 @@ export async function GET(_request: Request, props: any) {
 
 export async function PATCH(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("session_update")
+  const guard = await requirePermission("session_update", "PATCH")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, sessionSettingsPatchSchema)
   if ("response" in parsed) return parsed.response

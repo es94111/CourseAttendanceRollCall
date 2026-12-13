@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { Prisma } from "@prisma/client"
-import { auditLogger, logger } from "@/lib/logger"
+import { auditLogger, logger, redactFreeText } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 
 // 事件暫存佇列：錯誤事件與連線封鎖稽核「每一筆都要保存」，但不能讓尖峰流量
@@ -480,7 +480,12 @@ function readRows(file: PendingFile): unknown[] {
       rows.push(JSON.parse(line))
     } catch {
       // 只可能是程序在寫入途中被強制結束留下的半行；把原文留在檔案日誌，不靜默丟棄。
-      logger.error("event_spool_unreadable_line", { queue: file.queue, line: line.slice(0, 2000) })
+      // 原文先脫敏再寫檔：半行 JSON 可能含完整 Email／IP／Bearer token，
+      // 不可原樣寫進長期留存的檔案日誌（D L14）。
+      logger.error("event_spool_unreadable_line", {
+        queue: file.queue,
+        line: redactFreeText(line).slice(0, 2000)
+      })
     }
   }
   return rows

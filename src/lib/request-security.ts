@@ -44,6 +44,8 @@ function requestOriginFromHeaders(headers: Headers) {
   }
 }
 
+const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+
 /**
  * Validates browser request provenance.
  *
@@ -55,17 +57,30 @@ function requestOriginFromHeaders(headers: Headers) {
  * 過去「無 Origin 即放行」讓 CSRF 可用無 Origin 的請求繞過。Server-to-server
  * 呼叫不要走 cookie 驗證，改用專用 Bearer token（Ragic worker、log-retention
  * 內部端點），不要靠放行無 Origin 來容納它們。
+ *
+ * method 區分（C F2）：Sec-Fetch-Site 是瀏覽器誠實標示的，但非瀏覽器呼叫端
+ * 可以任意偽造，單憑它不足以證明狀態變更請求來自本站。狀態變更方法
+ * （POST／PUT／PATCH／DELETE）要求 Origin 標頭存在且可信，僅有
+ * Sec-Fetch-Site 時拒絕；安全方法（GET／HEAD／OPTIONS）與未傳 method 的
+ * 舊呼叫端維持原行為——導覽型 GET（匯出下載、SSE 串流）由瀏覽器以
+ * Sec-Fetch-Site: none 發起，沒有 Origin，不可粗暴拒絕。
+ * 呼叫端知道 method 時應傳入，見 src/lib/api.ts 的 requireUser(method)。
  */
 export function hasTrustedRequestOrigin(
   headers: Headers,
-  options: { requireProvenance?: boolean } = {}
+  options: { requireProvenance?: boolean; method?: string } = {}
 ) {
   const fetchSite = headers.get("sec-fetch-site")?.toLowerCase()
   if (fetchSite === "cross-site") return false
 
   const origin = headers.get("origin")
   if (!origin) {
-    if (options.requireProvenance && !fetchSite) return false
+    if (!options.requireProvenance) return true
+    if (!fetchSite) return false
+    // 狀態變更方法：Sec-Fetch-Site 可被非瀏覽器呼叫端偽造，不足以放行。
+    if (options.method && STATE_CHANGING_METHODS.has(options.method.toUpperCase())) {
+      return false
+    }
     return true
   }
   if (origin === "null") return false

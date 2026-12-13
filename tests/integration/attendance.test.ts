@@ -727,4 +727,34 @@ describe("POST /api/attendance — v0.14.0 安全修復 (H1/H2)", () => {
     expect(response.status).toBe(200)
     expect(prismaMock.attendanceRecord.create).toHaveBeenCalledTimes(1)
   })
+
+  it("does not claim the token when the student is not enrolled (A-3)", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.courseEnrollment.findUnique.mockResolvedValue(null)
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(404)
+    expect((await response.json()).code).toBe("NOT_ENROLLED")
+    // 認領已移到選課檢查與交易之後：未選課的失敗嘗試不得燒掉合法學生的 token。
+    expect(prismaMock.qrTokenUse.create).not.toHaveBeenCalled()
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
+  it("does not claim the token when the IP share limit is exceeded (A-3)", async () => {
+    stubHappyPath()
+    vi.mocked(getClientIpMetadata).mockReturnValueOnce({ ipAddress: "192.0.2.10", ipCountry: null })
+    prismaMock.systemSetting.findUnique.mockResolvedValue({ value: "1" })
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    prismaMock.attendanceRecord.count.mockResolvedValue(1)
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(429)
+    expect((await response.json()).code).toBe("IP_SHARE_LIMIT_EXCEEDED")
+    // IP 超限在交易內拋錯、認領在 IP 檢查之後：token 不會被這次失敗燒掉。
+    expect(prismaMock.qrTokenUse.create).not.toHaveBeenCalled()
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
 })

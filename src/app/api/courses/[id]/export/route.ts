@@ -7,7 +7,7 @@ import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 
 export async function GET(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("attendance_export")
+  const guard = await requirePermission("attendance_export", "GET")
   if ("response" in guard) return guard.response
   // 檔名拼接 params.id：先驗證 id 格式（與 checkin 的 SESSION_ID_PATTERN 同規則），
   // 畸形 id 視為課程不存在，不把未驗證字串放進 Content-Disposition。

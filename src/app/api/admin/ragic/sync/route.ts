@@ -10,7 +10,7 @@ import { endOfTaipeiDay, startOfTaipeiDay } from "@/lib/time"
 import { ragicSyncSchema } from "@/lib/validation"
 
 export async function POST(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("POST")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, ragicSyncSchema)
   if ("response" in parsed) return parsed.response

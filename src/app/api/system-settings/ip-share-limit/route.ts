@@ -13,7 +13,7 @@ const schema = z.object({
 })
 
 export async function GET() {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     return json({ value: await getIpShareLimit() })
@@ -23,7 +23,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("PUT")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(request, schema)
   if ("response" in parsed) return parsed.response

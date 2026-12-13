@@ -61,6 +61,10 @@ export function UserRoleManager({
     role: Role
   } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<UserRow | null>(null)
+  const [pendingRevoke, setPendingRevoke] = useState<{
+    user: UserRow
+    activeSessions: number | null
+  } | null>(null)
   const [editingUser, setEditingUser] = useState<UserRow | null>(null)
   const [draftChoices, setDraftChoices] = useState<Record<string, OverrideChoice>>({})
   const [draftCourseIds, setDraftCourseIds] = useState<string[]>([])
@@ -128,6 +132,46 @@ export function UserRoleManager({
     }
     showToast(t("使用者已刪除", "User deleted"), "success")
     setPendingDelete(null)
+    startTransition(() => router.refresh())
+  }
+
+  // 撤銷某帳號的全部 Session（M1 管理後台入口）：帳號被盜、離職或權限收回時，
+  // 僅改角色不足以踢掉已登入的 session，必須能一次刪除該帳號所有 session。
+  // 先查未過期 session 數再二次確認；撤銷自己的 session 等同登出所有裝置，
+  // 對話框會特別提醒。
+  async function openRevokeDialog(user: UserRow) {
+    setError("")
+    const response = await fetch(`/api/users/${user.id}/sessions`)
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(apiErrorMessage(body, "查詢 Session 失敗", "Failed to load sessions"))
+      return
+    }
+    setPendingRevoke({
+      user,
+      activeSessions: typeof body.activeSessions === "number" ? body.activeSessions : null
+    })
+  }
+
+  async function revokeSessions() {
+    if (!pendingRevoke) return
+    setError("")
+    const response = await fetch(`/api/users/${pendingRevoke.user.id}/sessions`, {
+      method: "DELETE"
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(apiErrorMessage(body, "撤銷 Session 失敗", "Failed to revoke sessions"))
+      return
+    }
+    showToast(
+      t(
+        `已撤銷 ${pendingRevoke.user.email} 的 ${body.revokedSessions ?? 0} 個 Session`,
+        `Revoked ${body.revokedSessions ?? 0} sessions for ${pendingRevoke.user.email}`
+      ),
+      "success"
+    )
+    setPendingRevoke(null)
     startTransition(() => router.refresh())
   }
 
@@ -252,6 +296,14 @@ export function UserRoleManager({
                       <button
                         className="btn secondary"
                         type="button"
+                        disabled={isPending}
+                        onClick={() => void openRevokeDialog(user)}
+                      >
+                        {t("撤銷 Session", "Revoke sessions")}
+                      </button>
+                      <button
+                        className="btn secondary"
+                        type="button"
                         disabled={deleteDisabled}
                         title={deleteTitle}
                         onClick={() => setPendingDelete(user)}
@@ -288,6 +340,31 @@ export function UserRoleManager({
           </button>
           <button className="btn" type="button" disabled={isPending} onClick={updateRole}>
             {t("確認變更", "Change role")}
+          </button>
+        </div>
+      </Dialog>
+      <Dialog
+        title={t("確認撤銷 Session", "Confirm session revocation")}
+        open={pendingRevoke !== null}
+        onClose={() => setPendingRevoke(null)}
+      >
+        <p>
+          {t(
+            `確定要撤銷 ${pendingRevoke?.user.email ?? ""} 的全部 Session 嗎？目前未過期 Session ${pendingRevoke?.activeSessions ?? "?"} 個；撤銷後該帳號在所有裝置上都必須重新登入。${pendingRevoke?.user.id === currentUserId ? "這是你自己的帳號，撤銷後你也會立即被登出。" : ""}`,
+            `Revoke all sessions for ${pendingRevoke?.user.email ?? ""}? There are ${pendingRevoke?.activeSessions ?? "?"} unexpired sessions; the account will need to sign in again on every device.${pendingRevoke?.user.id === currentUserId ? " This is your own account, so you will be signed out immediately." : ""}`
+          )}
+        </p>
+        <div className="toolbar dialog-actions">
+          <button
+            className="btn secondary"
+            type="button"
+            disabled={isPending}
+            onClick={() => setPendingRevoke(null)}
+          >
+            {t("取消", "Cancel")}
+          </button>
+          <button className="btn" type="button" disabled={isPending} onClick={revokeSessions}>
+            {t("確認撤銷", "Revoke sessions")}
           </button>
         </div>
       </Dialog>

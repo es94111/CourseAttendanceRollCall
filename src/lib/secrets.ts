@@ -46,3 +46,43 @@ export function validateSecret(
 export function assertNextAuthSecret(): string {
   return validateSecret("NEXTAUTH_SECRET", process.env.NEXTAUTH_SECRET)
 }
+
+/**
+ * 嘗試驗證一條伺服器端密鑰，失敗時回傳 null 而非拋錯。供內部 Bearer 端點
+ * 使用：未設定／過短／佔位值的密鑰一律視為「尚未設定」，端點回 503 停用，
+ * 而不是 401（短 token 等於弱 token，不該讓呼叫端以為只是授權失敗）。
+ */
+export function tryValidateSecret(
+  name: string,
+  value: string | undefined | null,
+  minBytes = 32
+): string | null {
+  try {
+    return validateSecret(name, value, minBytes)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 是否正在執行 `next build`（以 process.argv 判斷，不依賴 NEXT_PHASE 環境
+ * 變數：該變數可由呼叫端任意覆寫，拿它決定是否跳過啟動檢查等於留一個
+ * 可被關掉的安全開關）。建置期映像內本來就沒有執行期密鑰，啟動檢查
+ * 必須在建置期跳過、執行期（`next start`／standalone server.js）執行。
+ */
+export function isNextBuildProcess(argv: string[] = process.argv): boolean {
+  return argv.length >= 3 && /next(?:\.cjs|\.js)?$/.test(argv[1] ?? "") && argv[2] === "build"
+}
+
+/**
+ * 啟動時驗證全部簽章密鑰（NEXTAUTH_SECRET、QR_SECRET）：缺失、過短或佔位值
+ * 都直接拋錯拒絕啟動。由 src/instrumentation.ts 的 register() 在伺服器
+ * 啟動時明確呼叫，不要只在 auth.ts 被 import 時順帶驗證——import 時序
+ * 不保證在健康檢查之前，服務可能帶著佔位密鑰啟動並通過健康檢查。
+ * 建置期（`next build`）跳過，見 isNextBuildProcess。
+ */
+export function assertStartupSecrets(): void {
+  if (isNextBuildProcess()) return
+  assertNextAuthSecret()
+  validateSecret("QR_SECRET", process.env.QR_SECRET)
+}

@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma"
 // 撤銷自己的 session 也允許（等同登出所有裝置）；刪除帳號本身仍走 DELETE /api/users/[id]。
 export async function DELETE(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("DELETE")
   if ("response" in guard) return guard.response
   try {
     const result = await withAuditTransaction(async (tx, audit) => {
@@ -40,7 +40,7 @@ export async function DELETE(_request: Request, props: any) {
 // 僅供管理後台查詢撤銷前的 session 數量（不回傳 token 本身）。
 export async function GET(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const target = await prisma.user.findUnique({
@@ -48,7 +48,11 @@ export async function GET(_request: Request, props: any) {
       select: { id: true, email: true }
     })
     if (!target) return json({ error: "使用者不存在" }, { status: 404 })
-    const activeSessions = await prisma.session.count({ where: { userId: target.id } })
+    // 只計未過期的 session：已過期的 session 本來就無法再用，計入會讓
+    // 管理員誤以為還有活躍登入待撤銷。
+    const activeSessions = await prisma.session.count({
+      where: { userId: target.id, expires: { gt: new Date() } }
+    })
     return json({ userId: target.id, userEmail: target.email, activeSessions })
   } catch (cause) {
     return handleRouteError(cause)

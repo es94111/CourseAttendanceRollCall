@@ -31,7 +31,7 @@ function parseCsv(text: string) {
 }
 
 export async function POST(request: Request) {
-  const guard = await requirePermission("student_create")
+  const guard = await requirePermission("student_create", "POST")
   if ("response" in guard) return guard.response
   try {
     assertMultipartRequest(request, MAX_UPLOAD_BYTES)

@@ -13,7 +13,7 @@ import { toTaipeiDateTime } from "@/lib/time"
 const FAILURE_LIST_LIMIT = 20
 
 export async function GET(_request: Request) {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("GET")
   if ("response" in guard) return guard.response
   try {
     const url = new URL(_request.url)

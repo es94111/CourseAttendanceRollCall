@@ -8,7 +8,7 @@ import {
 } from "@/lib/ragic"
 
 export async function POST() {
-  const guard = await requireAdmin()
+  const guard = await requireAdmin("POST")
   if ("response" in guard) return guard.response
   try {
     // Validate the server-side configuration before making a network request.

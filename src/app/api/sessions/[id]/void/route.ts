@@ -16,7 +16,7 @@ import { safelyFinalizeSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function POST(request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("session_delete")
+  const guard = await requirePermission("session_delete", "POST")
   if ("response" in guard) return guard.response
   const parsed = await parseJson(
     request,

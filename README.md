@@ -152,8 +152,12 @@ specs/                  # Spec-Driven Development 文件
 `docker/docker-compose.yml` 已含 PostgreSQL 與應用程式服務，最快上手方式：
 
 ```bash
-# 1. 在專案根目錄建立 .env，填入下列至少 4 個密鑰
-#    NEXTAUTH_SECRET、GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、QR_SECRET、ADMIN_EMAILS
+# 1. 在專案根目錄建立 .env，填入下列密鑰（缺一不可，否則 compose 或 app 拒絕啟動）
+#    POSTGRES_PASSWORD、NEXTAUTH_SECRET、GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、
+#    QR_SECRET、ADMIN_EMAILS
+#    資料庫密碼用 openssl rand -hex 24 產生（只含 0-9a-f；不要用 base64，
+#    內插進 DATABASE_URL 會解析錯誤），產生後同步填進 DATABASE_URL 的密碼段。
+#    其他密鑰用 openssl rand -base64 48 產生。
 cp .env.example .env  # 編輯後填入實際值
 
 # 2. 啟動

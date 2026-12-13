@@ -81,8 +81,11 @@ stop_app() {
 }
 
 docker network create --internal "$network" >/dev/null
+# Postgres 映像釘 digest（與 docker-compose.yml 同一版本）：tag 可被重新指向，
+# digest 才是不可變版本。更新版本時請同步更新 digest
+#（docker buildx imagetools inspect postgres:18-alpine）。
 docker run -d --name "$database" --network "$network" --tmpfs /var/lib/postgresql \
-  -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=rollcall_runner postgres:18-alpine >/dev/null
+  -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=rollcall_runner postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58 >/dev/null
 for ((attempt = 0; attempt < 30; attempt++)); do
   if docker exec "$database" pg_isready -h 127.0.0.1 -U postgres -d rollcall_runner >/dev/null; then
     break

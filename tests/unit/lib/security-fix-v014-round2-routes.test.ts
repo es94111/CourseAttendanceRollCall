@@ -1,0 +1,216 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+// 第二輪回歸測試：建課 scope（E L-3／L8）與作廢場次交易內重查（E L-2）。
+// Prisma 與稽核交易以 mock 隔離，路由、守衛與 zod 驗證走真實實作。
+
+const mocks = vi.hoisted(() => ({
+  assertActorScope: vi.fn(),
+  requirePermission: vi.fn(),
+  courseAccessCreate: vi.fn(async () => ({})),
+  courseCreate: vi.fn(async (args: { data: Record<string, unknown> }) => ({
+    id: "course-new",
+    ...args.data
+  })),
+  attendanceSessionFindUnique: vi.fn(),
+  attendanceRecordUpdate: vi.fn(async (args: unknown) => args),
+  attendanceRecordCreate: vi.fn(async () => ({})),
+  attendanceRecordUpsert: vi.fn(async () => ({ id: "rec-1" })),
+  leaveRecordCreate: vi.fn(async () => ({ id: "leave-1" })),
+  safelyEnqueueRagicSync: vi.fn(async () => undefined),
+  recordErrorEvent: vi.fn(async () => undefined)
+}))
+
+vi.mock("@/lib/actor-scope", () => ({ assertActorScope: mocks.assertActorScope }))
+vi.mock("@/lib/auth", () => ({
+  auth: vi.fn(async () => null),
+  signIn: vi.fn(),
+  signOut: vi.fn()
+}))
+vi.mock("@/lib/error-events", () => ({ recordErrorEvent: mocks.recordErrorEvent }))
+vi.mock("@/lib/ragic-sync", () => ({
+  safelyEnqueueRagicSync: mocks.safelyEnqueueRagicSync
+}))
+vi.mock("next/headers", () => ({
+  headers: vi.fn(async () => new Headers({ origin: "http://localhost:3000" }))
+}))
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    course: { create: mocks.courseCreate },
+    courseAccess: { create: mocks.courseAccessCreate },
+    attendanceSession: { findUnique: mocks.attendanceSessionFindUnique },
+    attendanceRecord: {
+      findUnique: vi.fn(async () => null),
+      update: mocks.attendanceRecordUpdate,
+      create: mocks.attendanceRecordCreate,
+      upsert: mocks.attendanceRecordUpsert
+    },
+    leaveRecord: { create: mocks.leaveRecordCreate },
+    courseEnrollment: { findUnique: vi.fn(async () => ({ id: "enroll-1" })) }
+  }
+}))
+vi.mock("@/lib/audit", () => ({
+  withAuditTransaction: async (run: (tx: unknown, audit: unknown) => Promise<unknown>) =>
+    run(
+      {
+        course: { create: mocks.courseCreate },
+        courseAccess: { create: mocks.courseAccessCreate },
+        attendanceSession: { findUnique: mocks.attendanceSessionFindUnique },
+        attendanceRecord: {
+          findUnique: vi.fn(async () => null),
+          update: mocks.attendanceRecordUpdate,
+          create: mocks.attendanceRecordCreate,
+          upsert: mocks.attendanceRecordUpsert
+        },
+        leaveRecord: { create: mocks.leaveRecordCreate },
+        courseEnrollment: { findUnique: vi.fn(async () => ({ id: "enroll-1" })) }
+      },
+      async () => ({})
+    )
+}))
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>()
+  return {
+    ...actual,
+    requirePermission: mocks.requirePermission,
+    requireStaff: async () => mocks.requirePermission(),
+    requireUser: async () => mocks.requirePermission()
+  }
+})
+
+import { PUT as updateAttendance } from "@/app/api/attendance/[id]/route"
+import { POST as createCourse } from "@/app/api/courses/route"
+import { POST as addLeave } from "@/app/api/leave/route"
+
+const STAFF = {
+  id: "staff-1",
+  email: "staff@example.test",
+  name: "Staff",
+  role: "user" as const,
+  permissions: { course_create: true, attendance_override: true } as never,
+  restrictedCourseIds: null as string[] | null
+}
+
+function signInAs(staff: typeof STAFF) {
+  mocks.requirePermission.mockResolvedValue({ user: staff })
+}
+
+// Next.js typed routes widen handlers to `Response | void`; every case here
+// must return a response, so assert at the boundary once.
+function asResponse(response: Response | undefined): Response {
+  expect(response).toBeDefined()
+  return response as Response
+}
+
+function jsonRequest(url: string, method: string, body: unknown) {
+  return new Request(url, {
+    method,
+    headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+    body: JSON.stringify(body)
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  signInAs(STAFF)
+  mocks.assertActorScope.mockResolvedValue({
+    role: "user",
+    permissions: { course_create: true, attendance_override: true },
+    restrictedCourseIds: null
+  })
+})
+
+describe("POST /api/courses — transaction-time scope (E L-3 / L8)", () => {
+  const courseBody = {
+    name: "測試課程",
+    dayOfWeek: 1,
+    startTime: "08:00",
+    endTime: "10:00",
+    lateThresholdMinutes: 10
+  }
+
+  it("grants the new course when the transaction-time scope is restricted, even if the guard snapshot was not", async () => {
+    signInAs({ ...STAFF, restrictedCourseIds: null })
+    mocks.assertActorScope.mockResolvedValue({
+      role: "user",
+      permissions: { course_create: true },
+      restrictedCourseIds: ["course-9"]
+    })
+
+    const response = asResponse(
+      await createCourse(jsonRequest("http://localhost:3000/api/courses", "POST", courseBody))
+    )
+
+    expect(response.status).toBe(201)
+    expect(mocks.courseAccessCreate).toHaveBeenCalledWith({
+      data: { userId: "staff-1", courseId: "course-new" }
+    })
+  })
+
+  it("does not grant the new course when the transaction-time scope is unrestricted", async () => {
+    signInAs({ ...STAFF, restrictedCourseIds: ["old-course"] })
+    mocks.assertActorScope.mockResolvedValue({
+      role: "user",
+      permissions: { course_create: true },
+      restrictedCourseIds: null
+    })
+
+    const response = asResponse(
+      await createCourse(jsonRequest("http://localhost:3000/api/courses", "POST", courseBody))
+    )
+
+    expect(response.status).toBe(201)
+    expect(mocks.courseAccessCreate).not.toHaveBeenCalled()
+  })
+})
+
+describe("PUT /api/attendance/[id] — voided re-check inside the transaction (E L-2)", () => {
+  it("refuses to update a record when the session was voided after the outer check", async () => {
+    mocks.attendanceSessionFindUnique
+      .mockResolvedValueOnce({ status: "active", courseId: "course-1" })
+      .mockResolvedValueOnce({ status: "voided" })
+    // 更新路徑：既有紀錄存在，否則路由會走新增補登分支。
+    const { prisma } = await import("@/lib/prisma")
+    vi.mocked(prisma.attendanceRecord.findUnique).mockResolvedValue({
+      id: "rec-1",
+      sessionId: "session-1",
+      studentId: "student-1",
+      attendedAt: new Date(),
+      status: "on_time"
+    } as never)
+
+    const response = asResponse(
+      await updateAttendance(
+        jsonRequest("http://localhost:3000/api/attendance/rec-1", "PUT", {
+          status: "late",
+          reason: "補登"
+        }),
+        { params: Promise.resolve({ id: "rec-1" }) }
+      )
+    )
+
+    expect(response.status).toBe(404)
+    expect(mocks.attendanceRecordUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /api/leave — voided re-check inside the transaction (E L-2)", () => {
+  it("refuses to add leave when the session was voided after the outer check", async () => {
+    mocks.attendanceSessionFindUnique
+      .mockResolvedValueOnce({ status: "active", courseId: "course-1" })
+      .mockResolvedValueOnce({ status: "voided" })
+
+    const response = asResponse(
+      await addLeave(
+        jsonRequest("http://localhost:3000/api/leave", "POST", {
+          sessionId: "session-1",
+          studentId: "student-1",
+          reason: "病假"
+        })
+      )
+    )
+
+    expect(response.status).toBe(404)
+    expect(mocks.leaveRecordCreate).not.toHaveBeenCalled()
+    expect(mocks.attendanceRecordUpsert).not.toHaveBeenCalled()
+  })
+})

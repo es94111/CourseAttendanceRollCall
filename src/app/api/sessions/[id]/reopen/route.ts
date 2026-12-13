@@ -14,7 +14,7 @@ import { safelyEnqueueExistingSessionRagicSync } from "@/lib/ragic-sync"
 
 export async function POST(_request: Request, props: any) {
   const params = await props.params
-  const guard = await requirePermission("session_open")
+  const guard = await requirePermission("session_open", "POST")
   if ("response" in guard) return guard.response
   try {
     const existing = await prisma.attendanceSession.findUnique({

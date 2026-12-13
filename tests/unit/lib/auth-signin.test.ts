@@ -58,6 +58,30 @@ describe("signIn callback", () => {
     expect(errorEventsMock.recordErrorEvent).not.toHaveBeenCalled()
   })
 
+  it("refuses every sign-in in production when Turnstile is not configured (A-2)", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("TURNSTILE_SITE_KEY", "")
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "")
+    await expect(signIn({ email: "student@example.test", email_verified: true })).resolves.toBe(
+      "/login?error=turnstile-not-configured"
+    )
+    expect(errorEventsMock.recordErrorEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "TURNSTILE_FAILED", userEmail: "student@example.test" })
+    )
+    // 未設 Turnstile 時不可走到帳號對應、角色調整等後續流程。
+    expect(prismaMock.allowedEmailDomain.findMany).not.toHaveBeenCalled()
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("lets sign-in proceed in production once Turnstile is configured", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key")
+    await expect(signIn({ email: "student@example.test", email_verified: true })).resolves.toBe(
+      true
+    )
+  })
+
   it.each([
     ["false", { email: "student@example.test", email_verified: false }],
     ["missing", { email: "student@example.test" }],
