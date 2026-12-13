@@ -3,6 +3,21 @@
 本文件列出 v0.14.0 安全修復後仍存在的已知限制與設計取捨，不假裝已修。
 每一項都有編號、原因、補償措施與後續待辦。
 
+## E-B2 補充 — assertAdminRemains 仍有 TOCTOU 殘留（未修，v0.15 待辦）
+
+- 現況：降權／刪除管理員時，`assertAdminRemains` 在可序列化交易內
+  `count({ role: "admin" }) <= 1` 時拒絕。第五輪驗證：Serializable
+  的 SSI 衝突偵測＋40001 重試（`withAuditTransaction`）可緩解——
+  兩筆並行降權最後一位管理員的交易，讀寫反依賴通常會讓其中一筆
+  以 40001 中止並重試，重試時讀到已降權的計數而拒絕，因此無法
+  直接利用到 0 位管理員。但這是「通常會中止」的緩解，不是鎖：
+  計數檢查本身沒有鎖定管理員列，理論上仍存在檢查與寫入之間的
+  TOCTOU 殘留，本輪**沒有**在沒有真實 DB 並行驗證下宣稱已修好。
+- 待辦（v0.15）：在 `assertAdminRemains` 交易內先鎖定全部管理員列
+  （`SELECT ... FOR UPDATE`）或以 advisory lock 序列化管理員異動，
+  或加 DB trigger（管理員計數不得為 0）作最後防線；並補並行測試
+  （兩筆交易同時降權／刪除僅存的兩位管理員，結束後至少剩 1 位）。
+
 ## M8 — OAuth token 與 session token 明文存 DB（未修，v0.15 待辦）
 
 - 現況：`Account.access_token / refresh_token / id_token` 與 `Session.sessionToken`
@@ -48,7 +63,8 @@
   已設定 `NEXTAUTH_URL`／`AUTH_URL` 時，網址來源（協定＋主機＋埠號）
   必須與對外網址一致（本機回環之間視為同一主機，例如 localhost 與
   127.0.0.1，但協定與埠號仍須一致）；未設定時 fail-closed，只允許
-  本機回環（本機開發），其餘主機一律拒絕；已設定卻無效時 fail-closed 拒絕。佔位值特徵、本機判定與白名單
+  開發預設來源 `http://localhost:3000`（回環主機＋http＋3000 埠），
+  其餘主機一律拒絕；已設定卻無效時 fail-closed 拒絕。佔位值特徵、本機判定與白名單
   邏輯集中在 `scripts/cron-config.mjs`（與 `src/lib/secrets.ts` 同步，
   有測試鎖定一致），不要在各腳本手動複製清單。
 - 限制：白名單只擋「主機不同」的竄改；若攻擊者能竄改環境變數為同一主機
@@ -67,7 +83,9 @@
   沒有紀錄的登入（直接打 `/api/auth/signin/google`、/checkin 未經
   widget 直接 `signIn`）一律拒絕。正式環境未設定 Turnstile 時，任何
   登入仍在 `signIn` callback 與 `/api/auth/[...nextauth]` 的 GET／POST
-  回呼路徑被擋下（fail-closed）。
+  回呼路徑被擋下（fail-closed）。登出時（`POST /api/auth/secure-signout`）
+  會作廢未用的單次驗證紀錄並清除 `turnstile-verified` cookie，驗證完
+  還沒登入就換人用同一台瀏覽器時，舊紀錄不能再被拿去登入。
 - 已知限制：過期未用的紀錄會留在 `verification_tokens` 表中，驗證時
   以 `expires > now` 過濾所以無效，但需靠簽發時順手清理與每日排程
   清除；多副本部署時紀錄存在 DB，可跨副本共用（不像記憶體節流）。

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   createAudit: vi.fn(),
   auditInfo: vi.fn(),
+  loggerWarn: vi.fn(),
   turnstileDeleteMany: vi.fn(async () => ({ count: 0 }))
 }))
 
@@ -15,7 +16,10 @@ vi.mock("@/lib/prisma", () => ({
     verificationToken: { deleteMany: mocks.turnstileDeleteMany }
   }
 }))
-vi.mock("@/lib/logger", () => ({ auditLogger: { info: mocks.auditInfo } }))
+vi.mock("@/lib/logger", () => ({
+  auditLogger: { info: mocks.auditInfo },
+  logger: { warn: mocks.loggerWarn, error: vi.fn(), info: vi.fn() }
+}))
 
 import { purgeExpiredLogs } from "@/lib/log-retention"
 
@@ -28,6 +32,7 @@ beforeEach(() => {
   mocks.query.mockResolvedValue([{ locked: true, auditCutoff, errorCutoff }])
   mocks.execute.mockResolvedValueOnce(3).mockResolvedValueOnce(5)
   mocks.createAudit.mockResolvedValue(audit)
+  mocks.turnstileDeleteMany.mockResolvedValue({ count: 0 })
   mocks.transaction.mockImplementation(async (run) =>
     run({
       $queryRaw: mocks.query,
@@ -45,7 +50,10 @@ describe("purgeExpiredLogs", () => {
       errorDeleted: 5,
       auditCutoff: auditCutoff.toISOString(),
       errorCutoff: errorCutoff.toISOString(),
-      batchSize: 1000
+      batchSize: 1000,
+      // 第五輪 A L2：過期 Turnstile 清理筆數放進摘要。
+      turnstileDeleted: 0,
+      turnstileCleanupFailed: false
     })
     const lockSql = mocks.query.mock.calls[0][0].join("")
     expect(lockSql).toContain("pg_try_advisory_xact_lock")
@@ -142,5 +150,34 @@ describe("purgeExpiredLogs", () => {
     })
     await expect(purgeExpiredLogs()).rejects.toThrow("commit failed")
     expect(mocks.auditInfo).not.toHaveBeenCalled()
+  })
+
+  it("reports a failed Turnstile purge in the summary and logs a warning (A L2)", async () => {
+    mocks.turnstileDeleteMany.mockRejectedValueOnce(new Error("purge failed"))
+
+    const summary = await purgeExpiredLogs()
+
+    expect(summary).toMatchObject({
+      skipped: false,
+      auditDeleted: 3,
+      errorDeleted: 5,
+      turnstileDeleted: 0,
+      turnstileCleanupFailed: true
+    })
+    expect(mocks.loggerWarn).toHaveBeenCalledWith(
+      "turnstile_expired_cleanup_failed",
+      expect.objectContaining({ error: expect.stringContaining("purge failed") })
+    )
+  })
+
+  it("counts purged Turnstile records in the summary", async () => {
+    mocks.turnstileDeleteMany
+      .mockResolvedValueOnce({ count: 2 })
+      .mockResolvedValueOnce({ count: 1 })
+
+    const summary = await purgeExpiredLogs()
+
+    expect(summary).toMatchObject({ turnstileDeleted: 3, turnstileCleanupFailed: false })
+    expect(mocks.loggerWarn).not.toHaveBeenCalled()
   })
 })

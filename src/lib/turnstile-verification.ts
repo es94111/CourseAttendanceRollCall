@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto"
+import { logger } from "@/lib/logger"
 import { validateSecret } from "@/lib/secrets"
 
 // Turnstile 單次驗證紀錄（A-B1）：/login 表單驗證 token 後、/checkin
@@ -94,7 +95,13 @@ export async function issueTurnstileVerification(
   const nonce = randomUUID()
   const expiresAtMs = now + TURNSTILE_VERIFICATION_TTL_MS
   // 過期紀錄已無效（consume 要求 expires > now），順手清掉，best-effort。
-  await purgeExpiredTurnstileVerifications(client, now).catch(() => undefined)
+  // 清理失敗不再靜默吞掉（A L2）：記一筆警告日誌，否則過期紀錄無聲堆積
+  // 沒人會發現；簽發本身不受清理失敗影響。
+  await purgeExpiredTurnstileVerifications(client, now).catch((cause) => {
+    logger.warn("turnstile_expired_cleanup_failed", {
+      error: cause instanceof Error ? cause.message : String(cause)
+    })
+  })
   await client.verificationToken.create({
     data: {
       identifier: TURNSTILE_VERIFICATION_IDENTIFIER,
@@ -108,21 +115,24 @@ export async function issueTurnstileVerification(
 export async function purgeExpiredTurnstileVerifications(
   client: TurnstileVerificationClient,
   now = Date.now()
-): Promise<void> {
+): Promise<{ verificationDeleted: number; widgetTokenDeleted: number }> {
   // 驗證紀錄與 widget token 認領紀錄都要清（A Low-4）：兩者都存在
   // 同一張 VerificationToken 表，過期未用的列不會自己消失。
-  await client.verificationToken.deleteMany({
+  // 回傳清理筆數（A L2）：呼叫端放進摘要／日誌，清理失敗由呼叫端記警告，
+  // 不要在這裡靜默吞掉。
+  const verification = await client.verificationToken.deleteMany({
     where: {
       identifier: TURNSTILE_VERIFICATION_IDENTIFIER,
       expires: { lt: new Date(now) }
     }
   })
-  await client.verificationToken.deleteMany({
+  const widgetToken = await client.verificationToken.deleteMany({
     where: {
       identifier: TURNSTILE_WIDGET_TOKEN_IDENTIFIER,
       expires: { lt: new Date(now) }
     }
   })
+  return { verificationDeleted: verification.count, widgetTokenDeleted: widgetToken.count }
 }
 
 /**
@@ -142,7 +152,12 @@ export async function claimTurnstileWidgetToken(
   now = Date.now()
 ): Promise<boolean> {
   // 過期認領紀錄順手清掉，best-effort（A Low-4 的另一半：每日排程是主力）。
-  await purgeExpiredTurnstileVerifications(client, now).catch(() => undefined)
+  // 清理失敗記警告（A L2），不要靜默吞掉。
+  await purgeExpiredTurnstileVerifications(client, now).catch((cause) => {
+    logger.warn("turnstile_expired_cleanup_failed", {
+      error: cause instanceof Error ? cause.message : String(cause)
+    })
+  })
   const tokenHash = createHash("sha256").update(token).digest("hex")
   try {
     await client.verificationToken.create({
@@ -169,6 +184,30 @@ export async function claimTurnstileWidgetToken(
  * 時紀錄已不在，回傳 false（單次使用）。
  */
 export async function consumeTurnstileVerification(
+  cookieValue: string | null | undefined,
+  client: TurnstileVerificationClient,
+  now = Date.now()
+): Promise<boolean> {
+  const parsed = parseTurnstileVerificationProof(cookieValue, now)
+  if (!parsed) return false
+  const deleted = await client.verificationToken.deleteMany({
+    where: {
+      identifier: TURNSTILE_VERIFICATION_IDENTIFIER,
+      token: nonceHash(parsed.nonce),
+      expires: { gt: new Date(now) }
+    }
+  })
+  return deleted.count > 0
+}
+
+/**
+ * 登出時作廢未用的單次驗證紀錄（C3）：登入後 cookie 通常已被 consume
+ * 作廢，但使用者「驗證完還沒登入就登出／換人用同一台瀏覽器」時，
+ * 紀錄仍在效期內；只清 cookie 不刪紀錄，同一瀏覽器的下一個使用者
+ * 仍可用該筆紀錄登入。簽名不對、已過期或紀錄已不在時回傳 false，
+ * 呼叫端 best-effort 即可，不影響登出本身。
+ */
+export async function revokeTurnstileVerification(
   cookieValue: string | null | undefined,
   client: TurnstileVerificationClient,
   now = Date.now()

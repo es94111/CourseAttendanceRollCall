@@ -36,6 +36,9 @@ describe("low-entropy checks stay in sync (A Low-2 / B Low-2)", () => {
       "ab".repeat(24),
       "abcdefgh".repeat(6),
       "abcdefghijklmnop".repeat(3),
+      // 第五輪 A L1：17 字元以上單元的重複也要攔（兩邊規則一致）。
+      "a1b2c3d4e5f6g7h8i".repeat(3),
+      "k7Qw9x2ZpL4mN8vB3tR6yH1j".repeat(2),
       "1234567890".repeat(5),
       "qwertyuiop".repeat(5),
       "asdfghjkl".repeat(5),
@@ -77,6 +80,13 @@ describe("cron host allow-list (B Low-1 / Low-2 / Low-5)", () => {
     expect(isAllowedCronHost(new URL("https://example.test/api"))).toBe(false)
     expect(isAllowedCronHost(new URL("http://localhost:3000/api"))).toBe(true)
     expect(isAllowedCronHost(new URL("http://127.0.0.1:3000/api"))).toBe(true)
+    // 第五輪 B Low-1：未設定時只允許開發預設來源 http://localhost:3000，
+    // 任意埠號、https 回環、預設埠（80）一律拒絕。
+    expect(isAllowedCronHost(new URL("http://127.0.0.1:4000/api"))).toBe(false)
+    expect(isAllowedCronHost(new URL("https://127.0.0.1:3000/api"))).toBe(false)
+    expect(isAllowedCronHost(new URL("http://localhost/api"))).toBe(false)
+    expect(isAllowedCronHost(new URL("http://[::1]:3000/api"))).toBe(true)
+    expect(isAllowedCronHost(new URL("http://[::1]:8080/api"))).toBe(false)
   })
 
   it("allows plain HTTP only on loopback, including bare ::1 (B Low-5)", () => {

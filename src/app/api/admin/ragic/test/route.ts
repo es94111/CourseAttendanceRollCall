@@ -1,4 +1,5 @@
-import { handleRouteError, json, requireAdmin } from "@/lib/api"
+import { recheckAdminRole } from "@/lib/admin-users"
+import { error, handleRouteError, json, requireAdmin } from "@/lib/api"
 import { recordErrorEvent } from "@/lib/error-events"
 import {
   getRagicConfig,
@@ -11,6 +12,9 @@ export async function POST() {
   const guard = await requireAdmin("POST")
   if ("response" in guard) return guard.response
   try {
+    // 執行前重讀角色（E L3）：testRagicConnection 會對外打 Ragic API，
+    // 不包進交易；至少在執行前一刻確認操作者仍是管理員。
+    if (!(await recheckAdminRole(guard.user.id))) return error("權限不足", 403)
     // Validate the server-side configuration before making a network request.
     getRagicConfig()
     const result = await testRagicConnection()

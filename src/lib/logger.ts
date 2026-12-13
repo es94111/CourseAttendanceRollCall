@@ -26,9 +26,31 @@ const BEARER_PATTERN = /(Bearer\s+)[^\s"']+/gi
 // passwd／code／session／key／credential／auth／refresh 結尾即遮蔽；
 // 要求結尾後緊接 "="，sessionId、tokenized 這類只是「含有」字尾的
 // 參數名不會誤傷。
+// 第五輪（D Low-3）：再補三種寫法——
+// - 括號參數 user[token]=／data[password]=（字尾後可接 "]" 再 "="）；
+// - fragment #token=（網址片段裡的密鑰一樣會進日誌）；
+// - 裸參數 token=（不在 ?／& 後面，例如 Cookie 或自由文字 "token=abc"）；
+// - JSON 形式 "token": "abc"。
+// 裸參數與 JSON 不含 code：自由文字的 code=200、JSON 的 "code": "NOT_ENROLLED"
+// 是錯誤代碼不是密鑰，遮掉會毀掉日誌可讀性；?code= 仍由查詢參數規則遮蔽。
 const BASIC_PATTERN = /(Basic\s+)[^\s"']+/gi
-const QUERY_SECRET_PATTERN =
-  /([?&][A-Za-z0-9_.-]*(?:token|secret|password|passwd|code|session|key|credential|auth|refresh)=)[^&\s"']+/gi
+const SECRET_SUFFIX = "(?:token|secret|password|passwd|code|session|key|credential|auth|refresh)"
+const BARE_SECRET_SUFFIX = "(?:token|secret|password|passwd|key|credential|auth|refresh)"
+const JSON_SECRET_SUFFIX = "(?:token|secret|password|passwd|session|key|credential|auth|refresh)"
+const PARAM_NAME = "[A-Za-z0-9_.\\-\\[\\]]*"
+const QUERY_SECRET_PATTERN = new RegExp(`([?&#]${PARAM_NAME}${SECRET_SUFFIX}\\]?=)[^&\\s"']+`, "gi")
+const BARE_SECRET_PATTERN = new RegExp(
+  `(^|[\\s;,( ])(${PARAM_NAME}${BARE_SECRET_SUFFIX}\\]?=)[^&\\s"'\\],;)]+`,
+  "gi"
+)
+const JSON_SECRET_PATTERN = new RegExp(`("[^"\\\\]*${JSON_SECRET_SUFFIX}"\\s*:\\s*")[^"]+(")`, "gi")
+
+// postcode= 是郵遞區號不是密鑰：參數名正好是 postcode 或以 postcode
+// 結尾（user[postcode]=、"postcode": …）時不脫敏；其他以 code 結尾
+// 的參數（?code=、access_code=）仍遮蔽。
+function isPostcodeParam(name: string): boolean {
+  return name.replace(/\]$/, "").toLowerCase().endsWith("postcode")
+}
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 const IPV4_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g
 // IPv6：完整寫法至少 4 組（3 個冒號以上），壓縮寫法含 "::"。時間字串
@@ -55,7 +77,19 @@ export function redactFreeText(value: string): string {
   return value
     .replace(BEARER_PATTERN, "$1[redacted]")
     .replace(BASIC_PATTERN, "$1[redacted]")
-    .replace(QUERY_SECRET_PATTERN, "$1[redacted]")
+    .replace(JSON_SECRET_PATTERN, (match, prefix: string, suffix: string) => {
+      const key = prefix.match(/"([^"]+)"/)?.[1] ?? ""
+      return isPostcodeParam(key) ? match : `${prefix}[redacted]${suffix}`
+    })
+    .replace(QUERY_SECRET_PATTERN, (match, group: string) => {
+      // group 是 "?name=" 或 "&user[token]="：去掉分隔符與 "=" 得參數名。
+      const name = group.slice(1, -1)
+      return isPostcodeParam(name) ? match : `${group}[redacted]`
+    })
+    .replace(BARE_SECRET_PATTERN, (match, prefix: string, nameEquals: string) => {
+      const name = nameEquals.slice(0, -1)
+      return isPostcodeParam(name) ? match : `${prefix}${nameEquals}[redacted]`
+    })
     .replace(EMAIL_PATTERN, (match) => maskEmail(match))
     .replace(IPV6_PATTERN, (match) => maskIp(match))
     .replace(IPV4_PATTERN, (match) => maskIp(match))

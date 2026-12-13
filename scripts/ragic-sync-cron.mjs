@@ -26,7 +26,7 @@ try {
   }
 } catch {
   console.error(
-    "[ragic-worker] 請設定有效 HTTPS worker 網址及至少 32 字元的專用密鑰（不得使用佔位值或低熵值）；僅本機允許 HTTP，網址來源須與 NEXTAUTH_URL 一致（未設定 NEXTAUTH_URL 時僅允許本機回環）"
+    "[ragic-worker] 請設定有效 HTTPS worker 網址及至少 32 字元的專用密鑰（不得使用佔位值或低熵值）；僅本機允許 HTTP，網址來源須與 NEXTAUTH_URL 一致（未設定 NEXTAUTH_URL 時僅允許 http://localhost:3000）"
   )
   process.exit(1)
 }

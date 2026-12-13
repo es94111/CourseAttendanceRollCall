@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { error, json } from "@/lib/api"
 import { prisma } from "@/lib/prisma"
 import { checkRateLimit } from "@/lib/rate-limit"
-import { getClientIpMetadata } from "@/lib/request-ip"
+import { getClientIpMetadata, sourceNetworkKey } from "@/lib/request-ip"
 import {
   hasTrustedRequestOrigin,
   RequestSecurityError,
@@ -44,9 +44,11 @@ export async function POST(request: Request) {
     return error("請求來源驗證失敗", 403, { code: "ORIGIN_UNTRUSTED" })
   }
   const { ipAddress } = getClientIpMetadata(request.headers)
-  // 每 IP 速率限制（C L1）：widget token 驗證是未登入即可呼叫的端點，
+  // 每來源網路速率限制（C L1）：widget token 驗證是未登入即可呼叫的端點，
   // 單一來源高頻重放不得無限嘗試；並行重放本身由認領去重擋下（A Low-1）。
-  const rate = checkRateLimit(`turnstile-verify:${ipAddress ?? "unknown"}`, {
+  // key 用 sourceNetworkKey（IPv6 以 /64 計），與 checkin-sessions 一致：
+  // 只用單一 IP 時，同一 /64 的攻擊者輪替位址就能繞過上限。
+  const rate = checkRateLimit(`turnstile-verify:${sourceNetworkKey(ipAddress)}`, {
     limit: 10,
     windowMs: 60 * 1000
   })

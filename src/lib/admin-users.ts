@@ -3,6 +3,7 @@ import { type ActorScope, assertActorScope, lockActorUserRow } from "@/lib/actor
 import { ApiRouteError } from "@/lib/api"
 import { type AuditRecorder, withAuditTransaction } from "@/lib/audit"
 import type { PermissionKey } from "@/lib/permissions"
+import { prisma } from "@/lib/prisma"
 
 // 所有可能減少管理員人數的入口都在可序列化交易內重查權限與人數。
 // 與其他異動衝突時，withAuditTransaction 會重新執行整筆已回滾的交易。
@@ -49,6 +50,23 @@ export function withPermissionTransaction<T>(
     },
     { isolationLevel: "Serializable" }
   )
+}
+
+/**
+ * 執行前重讀管理員角色（E L3）：Ragic 管理員路由會呼叫外部 Ragic API
+ * 或長時間處理同步工作，不適合把整段工作包進可序列化交易
+ *（withAdminUserTransaction 會在外部呼叫期間一直持有交易與列鎖）。
+ * 折衷做法是在實際執行前一刻重新讀一次角色：路由層 requireAdmin
+ * 的快照與執行之間的降權仍有一個小窗口，但比只憑開頭快照好得多；
+ * 真正的寫入（finalize／重試佇列）發生在重讀之後的同一請求內。
+ * 回傳 false 表示操作者已不是管理員或不存在，呼叫端一律回 403。
+ */
+export async function recheckAdminRole(actorId: string): Promise<boolean> {
+  const fresh = await prisma.user.findUnique({
+    where: { id: actorId },
+    select: { role: true }
+  })
+  return fresh?.role === "admin"
 }
 
 export async function assertAdminRemains(

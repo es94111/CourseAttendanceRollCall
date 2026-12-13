@@ -130,21 +130,38 @@ export function enforceDatabaseTls(connectionString: string): string {
   } catch {
     // 非 URL 字串 fail-closed（D Low-1）：舊行為是原樣放行，遠端資料庫
     // 可能以明文連線而不被發現。鍵值格式（host=... password=...）另外
-    // 處理：已有 sslmode=require 或主機為內部／本機才放行，否則拒絕；
-    // 既非 URL 也非鍵值格式的字串直接拒絕，不要靜默放行。
+    // 處理：已有 sslmode=require／verify-ca／verify-full 或主機為內部／
+    // 本機才放行，否則拒絕；既非 URL 也非鍵值格式的字串直接拒絕，
+    // 不要靜默放行。
     const kv = parseKeyValueConnectionString(connectionString)
     if (!kv) {
       throw new Error("DATABASE_URL 不是有效網址或鍵值格式")
     }
-    const host = kv.host ?? kv.hostaddr ?? ""
-    if (kv.sslmode === "require" || !host || isInternalDatabaseHost(host)) {
+    const { effective: host, inconsistent } = resolveDatabaseHosts([kv.hostaddr, kv.host])
+    if (inconsistent) {
+      throw new Error("DATABASE_URL 的 host 與 hostaddr 指向不一致的主機，拒絕連線")
+    }
+    const sslmode = (kv.sslmode ?? "").trim().toLowerCase()
+    if (STRONG_SSL_MODES.has(sslmode) || !host || isInternalDatabaseHost(host)) {
       return connectionString
     }
     throw new Error("DATABASE_URL 連線遠端資料庫必須使用 sslmode=require（或改用 URL 格式）")
   }
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return connectionString
-  if (isInternalDatabaseHost(url.hostname)) return connectionString
-  // 遠端：無論原本是 disable / prefer / 未設定，一律改為 require。
+  const { effective: host, inconsistent } = resolveDatabaseHosts([
+    url.searchParams.get("hostaddr"),
+    url.searchParams.get("host"),
+    url.hostname
+  ])
+  if (inconsistent) {
+    throw new Error("DATABASE_URL 的 host 與 hostaddr 指向不一致的主機，拒絕連線")
+  }
+  if (host && isInternalDatabaseHost(host)) return connectionString
+  // 遠端：只有現值為缺失／disable／allow／prefer／no-verify 時才升級為
+  // require（D Low-2）；已經是 require／verify-ca／verify-full 時保留
+  // 原值，不要把 verify-full 降級成 require。
+  const sslmode = (url.searchParams.get("sslmode") ?? "").trim().toLowerCase()
+  if (STRONG_SSL_MODES.has(sslmode)) return connectionString
   url.searchParams.set("sslmode", "require")
   return url.toString()
 }
@@ -153,16 +170,50 @@ export function databaseUrlRequiresTls(connectionString: string): boolean {
   if (!connectionString) return false
   try {
     const url = new URL(connectionString)
-    return !isInternalDatabaseHost(url.hostname)
+    const { effective: host, inconsistent } = resolveDatabaseHosts([
+      url.searchParams.get("hostaddr"),
+      url.searchParams.get("host"),
+      url.hostname
+    ])
+    // host 與 hostaddr 分類不一致時 fail-closed：視為需要 TLS。
+    if (inconsistent) return true
+    return !host || !isInternalDatabaseHost(host)
   } catch {
     // 解析失敗時 fail-closed（D Low-1）：視為需要 TLS，不要回 false
     // 讓呼叫端誤以為本機連線而放行明文。鍵值格式則按主機與 sslmode 判斷。
     const kv = parseKeyValueConnectionString(connectionString)
     if (!kv) return true
-    if (kv.sslmode === "require") return false
-    const host = kv.host ?? kv.hostaddr ?? ""
+    const sslmode = (kv.sslmode ?? "").trim().toLowerCase()
+    if (STRONG_SSL_MODES.has(sslmode)) return false
+    const { effective: host, inconsistent } = resolveDatabaseHosts([kv.hostaddr, kv.host])
+    if (inconsistent) return true
     return Boolean(host) && !isInternalDatabaseHost(host)
   }
+}
+
+// 已經足夠強的 sslmode（D Low-2）：enforce 時保留原值，不要降級成 require。
+const STRONG_SSL_MODES = new Set(["require", "verify-ca", "verify-full"])
+
+/**
+ * 實際連線目標（B Low-2）：libpq 以 hostaddr 優先於 host 連線，URL 查詢
+ * 參數的 host／hostaddr 也會覆寫 URL 主機名。只看 hostname 會誤判：
+ * 主機名寫 localhost、hostaddr 寫公有 IP 時，實際連的是公有 IP。
+ * 回傳 hostaddr 優先的有效主機；多個寫法「內部／遠端分類不一致」
+ *（例如 host 是內部服務名、hostaddr 是公有 IP）時直接視為不一致，
+ * 呼叫端拒絕連線。寫法不同但分類相同（host=db、hostaddr=10.0.0.5）
+ * 不算不一致，只是同一個內部目標的兩種寫法。
+ */
+function resolveDatabaseHosts(candidates: (string | null | undefined)[]): {
+  effective: string
+  inconsistent: boolean
+} {
+  const present = candidates.map((candidate) => (candidate ?? "").trim()).filter(Boolean)
+  if (present.length === 0) return { effective: "", inconsistent: false }
+  const normalized = present.map((host) => host.toLowerCase().replace(/^\[|\]$/g, ""))
+  const distinct = [...new Set(normalized)]
+  if (distinct.length <= 1) return { effective: present[0] ?? "", inconsistent: false }
+  const classifications = new Set(distinct.map((host) => isInternalDatabaseHost(host)))
+  return { effective: present[0] ?? "", inconsistent: classifications.size > 1 }
 }
 
 /**
@@ -209,7 +260,9 @@ export function parseKeyValueConnectionString(
   for (const token of tokens) {
     const equals = token.indexOf("=")
     if (equals <= 0) return null
-    const key = token.slice(0, equals)
+    // 鍵名統一轉小寫（D Low-1）：libpq 的鍵名不分大小寫，HOST=／SSLMODE=
+    // 若原樣保留，呼叫端用 kv.host／kv.sslmode 會讀不到而誤判為未設定。
+    const key = token.slice(0, equals).toLowerCase()
     let value = token.slice(equals + 1)
     if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
       value = value.slice(1, -1).replaceAll("''", "'")

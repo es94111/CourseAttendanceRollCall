@@ -63,18 +63,22 @@ function hasSequentialRun(value: string): boolean {
 }
 
 /**
- * 低熵密鑰檢查（A L2）：長度檢查攔不住 "a".repeat(48) 這類密鑰——
+ * 低熵密鑰檢查（A L2／第五輪 A L1）：長度檢查攔不住 "a".repeat(48) 這類密鑰——
  * 長度夠，但實際熵只有一個字元。以下四種都算低熵：
  * - 不同字元少於 8 種；
- * - 由長度 ≤ 16 的短單元重複組成（"a"*48、"ab"*24、"abcd"*12、"abcdefgh"*6、
- *   "abcdefghijklmnop"*3；16 字元單元重複仍只有 16 字元資訊量）；
+ * - 由某個單元重複組成（單元長度不限，只要重複至少兩次即算：
+ *   "a"*48、"ab"*24、"abcdefgh"*6、"abcdefghijklmnop"*3，以及
+ *   17 字元以上單元的重複——例如 "a1b2c3d4e5f6g7h8i" 重複 3 次，
+ *   不同字元 17 種、Shannon 熵約 4.1 位元，舊規則「單元 ≤16」攔不住，
+ *   但實際資訊量只有 17 字元；隨機密鑰不會是某個單元的精確重複，
+ *   不受影響）；
  * - 含有 8 字元以上的常見數字／字母／鍵盤序列片段；
  * - 字元分佈極度偏態，每字元 Shannon 熵低於 3 位元。
  * 隨機產生的 base64／hex／字母數字密鑰（每字元熵約 4–6 位元）不受影響。
  */
 export function isLowEntropySecret(value: string): boolean {
   if (new Set(value).size < 8) return true
-  for (let unitLength = 1; unitLength <= 16; unitLength += 1) {
+  for (let unitLength = 1; unitLength <= Math.floor(value.length / 2); unitLength += 1) {
     const unit = value.slice(0, unitLength)
     if (unit.repeat(Math.ceil(value.length / unitLength)).slice(0, value.length) === value) {
       return true

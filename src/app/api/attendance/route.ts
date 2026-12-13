@@ -246,6 +246,22 @@ export async function POST(request: Request) {
         }
         assertCheckinToken(parsed.data.token, session.id, currentSession, attendedAt.getTime())
 
+        // 選課交易內重查（E L2）：交易外的選課檢查與交易提交之間，
+        // 學生可能被退選；只憑交易外的快照會讓已退選的學生完成點名。
+        // 放在認領之前：退選的失敗嘗試不得燒掉 token。
+        const enrollmentInTransaction = await tx.courseEnrollment.findUnique({
+          where: {
+            studentId_courseId: { studentId: attendee.id, courseId: session.courseId }
+          }
+        })
+        if (!enrollmentInTransaction) {
+          throw new ApiRouteError("學生未選修此課程", 404, {
+            code: "NOT_ENROLLED",
+            courseId: session.courseId,
+            studentId: attendee.id
+          })
+        }
+
         if (limitedIpAddress) {
           const recentSameIp = await tx.attendanceRecord.count({
             where: {

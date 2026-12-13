@@ -85,6 +85,10 @@ export function LoginForm({
       return () => {
         cancelled = true
         window.clearInterval(interval)
+        // 元件卸載／主題切換重建 widget 時，舊 widget 的「已驗證」狀態
+        // 一併作廢（C4）：只清 widget 不清 tokenReady，下一個 widget
+        // 還沒驗證就可能直接提交登入。
+        setTokenReady(false)
         if (widgetIdRef.current && window.turnstile) {
           try {
             window.turnstile.remove(widgetIdRef.current)
@@ -98,6 +102,8 @@ export function LoginForm({
 
     return () => {
       cancelled = true
+      // 同上：widget 被移除（主題切換／卸載）時清掉舊 token 與已驗證狀態。
+      setTokenReady(false)
       if (widgetIdRef.current && window.turnstile) {
         try {
           window.turnstile.remove(widgetIdRef.current)

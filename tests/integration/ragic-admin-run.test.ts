@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  recheckAdminRole: vi.fn(async () => true),
   processRagicSyncJobs: vi.fn(),
   writeRagicManualResyncAudit: vi.fn(),
   isRagicEnabled: vi.fn()
@@ -26,6 +27,7 @@ vi.mock("@/lib/api", () => ({
     })
 }))
 vi.mock("@/lib/ragic", () => ({ isRagicEnabled: mocks.isRagicEnabled }))
+vi.mock("@/lib/admin-users", () => ({ recheckAdminRole: mocks.recheckAdminRole }))
 vi.mock("@/lib/ragic-sync", () => ({
   processRagicSyncJobs: mocks.processRagicSyncJobs,
   writeRagicManualResyncAudit: mocks.writeRagicManualResyncAudit
@@ -51,6 +53,7 @@ beforeEach(() => {
   mocks.requireAdmin.mockResolvedValue({
     user: { id: "admin-1", email: "admin@example.edu", role: "admin" }
   })
+  mocks.recheckAdminRole.mockResolvedValue(true)
   mocks.isRagicEnabled.mockReturnValue(true)
   mocks.processRagicSyncJobs.mockResolvedValue({
     queued: 3,
@@ -79,6 +82,16 @@ describe("POST /api/admin/ragic/run", () => {
 
     expect(response.status).toBe(401)
     expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
+  })
+
+  it("refuses to run when the requester is no longer an admin (E L3)", async () => {
+    mocks.recheckAdminRole.mockResolvedValue(false)
+
+    const response = await callRun()
+
+    expect(response.status).toBe(403)
+    expect(mocks.processRagicSyncJobs).not.toHaveBeenCalled()
+    expect(mocks.writeRagicManualResyncAudit).not.toHaveBeenCalled()
   })
 
   it("processes exactly one bounded batch and reports the summary", async () => {

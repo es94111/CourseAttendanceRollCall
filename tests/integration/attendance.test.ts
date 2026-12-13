@@ -742,6 +742,23 @@ describe("POST /api/attendance — v0.14.0 安全修復 (H1/H2)", () => {
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
   })
 
+  it("rejects check-in when enrollment is removed inside the transaction (E L2)", async () => {
+    stubHappyPath()
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
+    // 交易外檢查時仍在選課、交易內重查時已被退選：第一次回傳選課、
+    // 第二次（交易內）回傳 null，點名必須被擋下且不得認領 token。
+    prismaMock.courseEnrollment.findUnique
+      .mockResolvedValueOnce({ id: "enroll-1" })
+      .mockResolvedValueOnce(null)
+
+    const response = await callPost(makeRequest(generateToken(SESSION_ID)))
+
+    expect(response.status).toBe(404)
+    expect((await response.json()).code).toBe("NOT_ENROLLED")
+    expect(prismaMock.qrTokenUse.create).not.toHaveBeenCalled()
+    expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
+  })
+
   it("does not claim the token when the IP share limit is exceeded (A-3)", async () => {
     stubHappyPath()
     vi.mocked(getClientIpMetadata).mockReturnValueOnce({ ipAddress: "192.0.2.10", ipCountry: null })
