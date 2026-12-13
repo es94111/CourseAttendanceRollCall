@@ -30,16 +30,40 @@ export function isPlaceholderToken(value) {
 }
 
 // 低熵檢查（與 src/lib/secrets.ts 的 isLowEntropySecret 同規則）：
-// 不同字元少於 8 種、由長度 ≤ 8 的短單元重複組成、或每字元 Shannon 熵
-// 低於 3 位元，都算低熵。"a".repeat(48) 長度夠，但熵只有一個字元。
+// 不同字元少於 8 種、由長度 ≤ 16 的短單元重複組成、含有 8 字元以上的
+// 常見數字／字母／鍵盤序列片段、或每字元 Shannon 熵低於 3 位元，
+// 都算低熵。"a".repeat(48) 長度夠，但熵只有一個字元。
+const SEQUENTIAL_RUNS = [
+  "0123456789",
+  "abcdefghijklmnopqrstuvwxyz",
+  "qwertyuiop",
+  "asdfghjkl",
+  "zxcvbnm"
+]
+
+function hasSequentialRun(value) {
+  const lowered = value.toLowerCase()
+  for (const run of SEQUENTIAL_RUNS) {
+    for (let start = 0; start + 8 <= run.length; start += 1) {
+      if (lowered.includes(run.slice(start, start + 8))) return true
+    }
+    const reversed = [...run].reverse().join("")
+    for (let start = 0; start + 8 <= reversed.length; start += 1) {
+      if (lowered.includes(reversed.slice(start, start + 8))) return true
+    }
+  }
+  return false
+}
+
 export function isLowEntropyToken(value) {
   if (new Set(value).size < 8) return true
-  for (let unitLength = 1; unitLength <= 8; unitLength += 1) {
+  for (let unitLength = 1; unitLength <= 16; unitLength += 1) {
     const unit = value.slice(0, unitLength)
     if (unit.repeat(Math.ceil(value.length / unitLength)).slice(0, value.length) === value) {
       return true
     }
   }
+  if (hasSequentialRun(value)) return true
   const counts = new Map()
   for (const character of value) counts.set(character, (counts.get(character) ?? 0) + 1)
   let entropy = 0
@@ -73,9 +97,13 @@ function effectivePort(url) {
 // 主機白名單（B Low-2）：比對 origin（協定＋主機＋埠號），不只 hostname。
 // 同一主機不同埠號（例如攻擊者在本機另起服務）不得放行。本機回環之間
 //（localhost 與 127.0.0.1／::1）視為同一主機，但協定與埠號仍須一致。
+// 未設定 NEXTAUTH_URL／AUTH_URL 時 fail-closed（B Low-1）：舊行為是
+// 不檢查來源，環境變數被竄改時 token 可被送到任意主機。未設定時只允許
+// 本機回環（本機開發流程：排程腳本打 localhost 內部端點不受影響），
+// 其餘主機一律拒絕；正式環境必須設定 NEXTAUTH_URL 才能打遠端內部端點。
 export function isAllowedCronHost(url) {
   const expectedRaw = (process.env.NEXTAUTH_URL ?? process.env.AUTH_URL ?? "").trim()
-  if (!expectedRaw) return true
+  if (!expectedRaw) return isLoopbackHost(url.hostname)
   let expected
   try {
     expected = new URL(expectedRaw)

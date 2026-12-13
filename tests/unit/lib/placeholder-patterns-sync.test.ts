@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { PLACEHOLDER_SECRET_PATTERNS } from "@/lib/secrets"
+import { isLowEntropySecret, PLACEHOLDER_SECRET_PATTERNS } from "@/lib/secrets"
 
 import {
   isAllowedCronHost,
   isLocalHttpUrl,
+  isLowEntropyToken,
   isValidCronToken,
   PLACEHOLDER_TOKEN_PATTERNS
 } from "../../../scripts/cron-config.mjs"
@@ -24,6 +25,24 @@ describe("placeholder patterns stay in sync (A L3)", () => {
       const content = readFileSync(join(process.cwd(), "scripts", script), "utf8")
       expect(content).not.toContain("PLACEHOLDER_TOKEN_PATTERNS = [")
       expect(content).toContain('from "./cron-config.mjs"')
+    }
+  })
+})
+
+describe("low-entropy checks stay in sync (A Low-2 / B Low-2)", () => {
+  it("applies the same rule in src/lib/secrets.ts and scripts/cron-config.mjs", () => {
+    const cases = [
+      "a".repeat(48),
+      "ab".repeat(24),
+      "abcdefgh".repeat(6),
+      "abcdefghijklmnop".repeat(3),
+      "1234567890".repeat(5),
+      "qwertyuiop".repeat(5),
+      "asdfghjkl".repeat(5),
+      "k7Qw9x2ZpL4mN8vB3tR6yH1jF5dS0aG9eW2"
+    ]
+    for (const value of cases) {
+      expect(isLowEntropyToken(value)).toBe(isLowEntropySecret(value))
     }
   })
 })
@@ -50,6 +69,14 @@ describe("cron host allow-list (B Low-1 / Low-2 / Low-5)", () => {
   it("fails closed when NEXTAUTH_URL is set but invalid (B Low-1)", () => {
     vi.stubEnv("NEXTAUTH_URL", "not a url :::")
     expect(isAllowedCronHost(new URL("https://example.test/api"))).toBe(false)
+  })
+
+  it("fails closed when NEXTAUTH_URL is unset, except for loopback (B Low-1)", () => {
+    vi.stubEnv("NEXTAUTH_URL", "")
+    vi.stubEnv("AUTH_URL", "")
+    expect(isAllowedCronHost(new URL("https://example.test/api"))).toBe(false)
+    expect(isAllowedCronHost(new URL("http://localhost:3000/api"))).toBe(true)
+    expect(isAllowedCronHost(new URL("http://127.0.0.1:3000/api"))).toBe(true)
   })
 
   it("allows plain HTTP only on loopback, including bare ::1 (B Low-5)", () => {

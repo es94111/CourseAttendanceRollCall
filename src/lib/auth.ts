@@ -9,7 +9,7 @@ import { SESSION_TOKEN_COOKIE_NAME } from "@/lib/auth-session"
 import { normalizeEmail } from "@/lib/email"
 import { recordErrorEvent } from "@/lib/error-events"
 import { prisma } from "@/lib/prisma"
-import { isTurnstileEnabled, isTurnstileRequired } from "@/lib/turnstile"
+import { isTurnstileEnabledSafe, isTurnstileRequired } from "@/lib/turnstile"
 import {
   consumeTurnstileVerification,
   TURNSTILE_VERIFICATION_COOKIE,
@@ -92,7 +92,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // 這裡檢查該筆紀錄：Turnstile 已設定時，沒有有效紀錄的登入
       // （直接打 /api/auth/signin/google、/checkin 未經 widget 直接
       // signIn）一律拒絕；紀錄驗證後立即作廢，不可重用。
-      if (isTurnstileEnabled()) {
+      // 半設定時 isTurnstileEnabled() 會拋錯（A Low-3）：安全版回 false，
+      // 後面的 isTurnstileRequired() 會把半設定視為必須設定而拒絕登入，
+      // 導回 turnstile-not-configured，不讓例外冒泡成 500。
+      if (isTurnstileEnabledSafe()) {
         const verified = await consumeTurnstileVerification(
           await readTurnstileVerificationCookie(),
           prisma as unknown as TurnstileVerificationClient

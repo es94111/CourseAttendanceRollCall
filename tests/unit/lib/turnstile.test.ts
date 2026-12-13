@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { getTurnstileSiteKey, isTurnstileEnabled, verifyTurnstileToken } from "@/lib/turnstile"
+import {
+  getTurnstileSiteKey,
+  getTurnstileSiteKeySafe,
+  isTurnstileEnabled,
+  isTurnstileEnabledSafe,
+  verifyTurnstileToken
+} from "@/lib/turnstile"
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -19,6 +25,18 @@ describe("Turnstile configuration", () => {
     vi.stubEnv("TURNSTILE_SECRET_KEY", "")
 
     expect(() => isTurnstileEnabled()).toThrow(/configured together/)
+  })
+
+  it("returns clean not-configured results instead of throwing (A Low-3)", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "")
+
+    expect(isTurnstileEnabledSafe()).toBe(false)
+    expect(getTurnstileSiteKeySafe()).toBeNull()
+    await expect(verifyTurnstileToken("some-token")).resolves.toEqual({
+      success: false,
+      errorCodes: ["turnstile-not-configured"]
+    })
   })
 
   it("rejects a missing response when enabled", async () => {

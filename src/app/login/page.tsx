@@ -9,12 +9,13 @@ import { getPreferences } from "@/lib/i18n-server"
 import { prisma } from "@/lib/prisma"
 import { getClientIpMetadata } from "@/lib/request-ip"
 import {
-  getTurnstileSiteKey,
-  isTurnstileEnabled,
+  getTurnstileSiteKeySafe,
+  isTurnstileEnabledSafe,
   isTurnstileRequired,
   verifyTurnstileToken
 } from "@/lib/turnstile"
 import {
+  claimTurnstileWidgetToken,
   issueTurnstileVerification,
   TURNSTILE_VERIFICATION_COOKIE,
   TURNSTILE_VERIFICATION_TTL_MS,
@@ -45,8 +46,11 @@ export default async function LoginPage({
     allowedDomains.map((domain) => `@${domain}`).join(t("、", ", "))
   const error = params?.error
   const errorCode = error ? LOGIN_ERROR_CODES[error] : undefined
-  const turnstileEnabled = isTurnstileEnabled()
-  const turnstileSiteKey = getTurnstileSiteKey()
+  // 半設定時 isTurnstileEnabled()／getTurnstileSiteKey() 會拋錯（A Low-3）：
+  // 安全版回 false／null，由登入流程回 turnstile-not-configured，
+  // 不讓登入頁本身 500。
+  const turnstileEnabled = isTurnstileEnabledSafe()
+  const turnstileSiteKey = getTurnstileSiteKeySafe()
   const allowedDomains = (
     await prisma.allowedEmailDomain.findMany({ orderBy: { domain: "asc" } })
   ).map((row) => row.domain)
@@ -67,11 +71,25 @@ export default async function LoginPage({
       })
       redirect("/login?error=turnstile-not-configured")
     }
-    if (isTurnstileEnabled()) {
+    if (isTurnstileEnabledSafe()) {
       const tokenValue = formData.get("cf-turnstile-response")
       const token = typeof tokenValue === "string" ? tokenValue : null
       const { ipAddress, ipCountry } = getClientIpMetadata(await headers())
-      const result = await verifyTurnstileToken(token, ipAddress)
+      // 同一 widget token 只可認領一次（A Low-1）：與 /api/auth/turnstile-verify
+      // 同法處理，登入表單路徑的並行重放同樣只能鑄出一筆驗證紀錄。
+      // 認領失敗（重放）或認領出錯（DB 不可用）都不得放行登入。
+      let claimed = true
+      if (token) {
+        try {
+          claimed = await claimTurnstileWidgetToken(
+            token,
+            prisma as unknown as TurnstileVerificationClient
+          )
+        } catch {
+          claimed = false
+        }
+      }
+      const result = claimed ? await verifyTurnstileToken(token, ipAddress) : { success: false }
       if (!result.success) {
         await recordErrorEvent({
           code: "TURNSTILE_FAILED",

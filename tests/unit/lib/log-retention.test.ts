@@ -5,10 +5,16 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   execute: vi.fn(),
   createAudit: vi.fn(),
-  auditInfo: vi.fn()
+  auditInfo: vi.fn(),
+  turnstileDeleteMany: vi.fn(async () => ({ count: 0 }))
 }))
 
-vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }))
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    $transaction: mocks.transaction,
+    verificationToken: { deleteMany: mocks.turnstileDeleteMany }
+  }
+}))
 vi.mock("@/lib/logger", () => ({ auditLogger: { info: mocks.auditInfo } }))
 
 import { purgeExpiredLogs } from "@/lib/log-retention"
@@ -77,6 +83,20 @@ describe("purgeExpiredLogs", () => {
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {
       maxWait: 5000,
       timeout: 30000
+    })
+    // 過期 Turnstile 紀錄由每日排程清理（A Low-4）：驗證紀錄與 widget
+    // token 認領紀錄兩個 identifier 都要清。
+    expect(mocks.turnstileDeleteMany).toHaveBeenCalledWith({
+      where: {
+        identifier: "turnstile-verification",
+        expires: { lt: expect.any(Date) }
+      }
+    })
+    expect(mocks.turnstileDeleteMany).toHaveBeenCalledWith({
+      where: {
+        identifier: "turnstile-widget-token",
+        expires: { lt: expect.any(Date) }
+      }
     })
     expect(mocks.auditInfo).toHaveBeenCalledWith("audit", audit)
   })

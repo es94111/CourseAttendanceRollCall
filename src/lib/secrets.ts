@@ -1,6 +1,8 @@
 // 密鑰佔位值檢查：.env.example 的佔位字串若被原樣抄進正式環境，等於公開密鑰。
 // 任何伺服器端密鑰都不得是佔位值，也不得短於 32 bytes。
 
+import { parseKeyValueConnectionString } from "@/lib/db-url"
+
 /** 佔位值特徵：出現在 .env.example 的範本字串，或常見的「請替換」寫法。 */
 export const PLACEHOLDER_SECRET_PATTERNS = [
   "replace-with",
@@ -34,21 +36,51 @@ function shannonEntropyPerChar(value: string): number {
 }
 
 /**
+ * 常見序列（A Low-2）：數字／字母／鍵盤列的連續片段，長度再長也只有
+ * 幾個字元的資訊量。"1234567890" 重複 5 次有 10 種字元、Shannon 熵
+ * 3.3 位元，舊規則（重複單元 ≤8、熵 <3）攔不住。8 字元連續片段即判低熵。
+ */
+const SEQUENTIAL_RUNS = [
+  "0123456789",
+  "abcdefghijklmnopqrstuvwxyz",
+  "qwertyuiop",
+  "asdfghjkl",
+  "zxcvbnm"
+] as const
+
+function hasSequentialRun(value: string): boolean {
+  const lowered = value.toLowerCase()
+  for (const run of SEQUENTIAL_RUNS) {
+    for (let start = 0; start + 8 <= run.length; start += 1) {
+      if (lowered.includes(run.slice(start, start + 8))) return true
+    }
+    const reversed = [...run].reverse().join("")
+    for (let start = 0; start + 8 <= reversed.length; start += 1) {
+      if (lowered.includes(reversed.slice(start, start + 8))) return true
+    }
+  }
+  return false
+}
+
+/**
  * 低熵密鑰檢查（A L2）：長度檢查攔不住 "a".repeat(48) 這類密鑰——
- * 長度夠，但實際熵只有一個字元。以下三種都算低熵：
+ * 長度夠，但實際熵只有一個字元。以下四種都算低熵：
  * - 不同字元少於 8 種；
- * - 由長度 ≤ 8 的短單元重複組成（"a"*48、"ab"*24、"abcd"*12、"abcdefgh"*6）；
+ * - 由長度 ≤ 16 的短單元重複組成（"a"*48、"ab"*24、"abcd"*12、"abcdefgh"*6、
+ *   "abcdefghijklmnop"*3；16 字元單元重複仍只有 16 字元資訊量）；
+ * - 含有 8 字元以上的常見數字／字母／鍵盤序列片段；
  * - 字元分佈極度偏態，每字元 Shannon 熵低於 3 位元。
  * 隨機產生的 base64／hex／字母數字密鑰（每字元熵約 4–6 位元）不受影響。
  */
 export function isLowEntropySecret(value: string): boolean {
   if (new Set(value).size < 8) return true
-  for (let unitLength = 1; unitLength <= 8; unitLength += 1) {
+  for (let unitLength = 1; unitLength <= 16; unitLength += 1) {
     const unit = value.slice(0, unitLength)
     if (unit.repeat(Math.ceil(value.length / unitLength)).slice(0, value.length) === value) {
       return true
     }
   }
+  if (hasSequentialRun(value)) return true
   return shannonEntropyPerChar(value) < 3
 }
 
@@ -119,6 +151,9 @@ export function isNextBuildProcess(argv: string[] = process.argv): boolean {
  * 若是佔位值或字面 "password"，等於公開密碼。長度不在這裡檢查（部署
  * 方自行決定密碼強度），只擋「公開字串當密碼」這一種明確錯誤。
  * 未設定時跳過（本機開發可能用信任連線）。
+ * 非 URL 字串 fail-closed（D Low-1）：鍵值格式（host=... password=...）
+ * 解析 password= 檢查；既非 URL 也非鍵值格式時直接拒絕啟動，不要
+ * 靜默放行讓佔位密碼躲過檢查。
  */
 export function assertDatabaseCredentials(): void {
   const postgresPassword = process.env.POSTGRES_PASSWORD?.trim() ?? ""
@@ -127,15 +162,20 @@ export function assertDatabaseCredentials(): void {
   }
   const databaseUrl = process.env.DATABASE_URL?.trim() ?? ""
   if (databaseUrl) {
+    let password: string | null = null
     try {
-      const password = new URL(databaseUrl).password
-      if (password && isPlaceholderSecret(decodeURIComponent(password))) {
-        throw new Error("DATABASE_URL password must not be a placeholder value from .env.example")
+      password = new URL(databaseUrl).password
+        ? decodeURIComponent(new URL(databaseUrl).password)
+        : null
+    } catch {
+      const kv = parseKeyValueConnectionString(databaseUrl)
+      if (!kv) {
+        throw new Error("DATABASE_URL 不是有效網址或鍵值格式")
       }
-    } catch (cause) {
-      if (cause instanceof Error && cause.message.includes("placeholder")) throw cause
-      // 解析失敗的 DATABASE_URL 不在這裡擋：連線時 Prisma 會報錯，
-      // 不要讓啟動檢查對格式問題誤報成密碼問題。
+      password = kv.password ?? null
+    }
+    if (password && isPlaceholderSecret(password)) {
+      throw new Error("DATABASE_URL password must not be a placeholder value from .env.example")
     }
   }
 }

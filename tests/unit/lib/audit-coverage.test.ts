@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
     user: { id: "admin-1", email: "admin@example.test", name: "Admin", role: "admin" }
   })),
   tx: {
+    // 交易內重查操作者列時先以 FOR UPDATE 鎖列（E-B2）：假交易也要提供
+    // $queryRaw，回傳一列表示使用者存在。
+    $queryRaw: vi.fn(async () => [{ id: "admin-1" }]),
     user: { findUnique: vi.fn(), count: vi.fn(), delete: vi.fn() },
     student: { findUnique: vi.fn(), delete: vi.fn() },
     course: { findUnique: vi.fn(), delete: vi.fn() },
@@ -64,7 +67,8 @@ vi.mock("@/lib/course-lifecycle", () => ({
     endTime: "12:00",
     lateThresholdMinutes: 10,
     status: "archived"
-  }))
+  })),
+  lockAttendanceSession: vi.fn(async () => ({ status: "active" }))
 }))
 vi.mock("@/lib/ragic-sync", () => ({
   safelyFinalizeSessionRagicSync: vi.fn(async () => {})
@@ -230,6 +234,8 @@ describe("new audit hooks", () => {
   it("aggregates per-row import DB failures into one ErrorEvent and one summary audit", async () => {
     mocks.prisma.$transaction.mockImplementation(async (run: (tx: unknown) => unknown) =>
       run({
+        // 交易內重查操作者列時先以 FOR UPDATE 鎖列（E-B2）。
+        $queryRaw: vi.fn(async () => [{ id: "admin-1" }]),
         user: mocks.tx.user,
         student: {
           create: vi.fn(async (args: { data: { studentCode: string | null } }) => {

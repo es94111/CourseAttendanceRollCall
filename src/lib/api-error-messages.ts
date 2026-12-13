@@ -144,6 +144,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
   "登入驗證尚未設定，請聯絡課程管理員":
     "Sign-in verification is not configured. Please contact the course administrator",
   機器人驗證未通過: "Human verification failed",
+  "機器人驗證已使用過，請重新完成驗證":
+    "This verification has already been used. Please complete the verification again",
   "機器人驗證未通過，請重新完成驗證後再登入":
     "Human verification failed. Please complete the verification again and sign in",
 
@@ -160,6 +162,7 @@ export const API_MESSAGES_EN: Record<string, string> = {
   "Ragic 同步工作已加入佇列": "Ragic sync jobs have been queued",
   "RAGIC_BASE_URL 不是有效網址": "RAGIC_BASE_URL is not a valid URL",
   "RAGIC_BASE_URL 必須使用 HTTPS": "RAGIC_BASE_URL must use HTTPS",
+  "RAGIC_BASE_URL 不可包含帳密": "RAGIC_BASE_URL must not contain credentials",
   "RAGIC_BASE_URL 必須是 Ragic 官方網域": "RAGIC_BASE_URL must be an official Ragic domain",
   "RAGIC_BASE_URL 只能包含官方主機，不可包含路徑或查詢參數":
     "RAGIC_BASE_URL may contain only the official host, without a path or query string",

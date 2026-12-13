@@ -106,6 +106,13 @@ describe("Ragic API client", () => {
     expect(() => getRagicConfig()).toThrow("Ragic 官方網域")
   })
 
+  it("rejects userinfo in the base URL (B Low-3)", () => {
+    process.env.RAGIC_BASE_URL = "https://user:pass@www.ragic.com"
+    expect(() => getRagicConfig()).toThrow("RAGIC_BASE_URL 不可包含帳密")
+    process.env.RAGIC_BASE_URL = "https://user@www.ragic.com"
+    expect(() => getRagicConfig()).toThrow("RAGIC_BASE_URL 不可包含帳密")
+  })
+
   it("does not include the API key in configuration errors", () => {
     delete process.env.RAGIC_FIELD_SYNC_KEY
     try {

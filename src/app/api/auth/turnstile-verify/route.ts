@@ -1,10 +1,20 @@
 import { NextResponse } from "next/server"
 import { error, json } from "@/lib/api"
 import { prisma } from "@/lib/prisma"
+import { checkRateLimit } from "@/lib/rate-limit"
 import { getClientIpMetadata } from "@/lib/request-ip"
-import { hasTrustedRequestOrigin } from "@/lib/request-security"
-import { getTurnstileSiteKey, isTurnstileEnabled, verifyTurnstileToken } from "@/lib/turnstile"
 import {
+  hasTrustedRequestOrigin,
+  RequestSecurityError,
+  readBoundedJsonBody
+} from "@/lib/request-security"
+import {
+  getTurnstileSiteKeySafe,
+  isTurnstileEnabledSafe,
+  verifyTurnstileToken
+} from "@/lib/turnstile"
+import {
+  claimTurnstileWidgetToken,
   issueTurnstileVerification,
   TURNSTILE_VERIFICATION_COOKIE,
   TURNSTILE_VERIFICATION_TTL_MS,
@@ -20,9 +30,12 @@ import {
 // GET 只回傳公開的 siteKey 與是否啟用，供 /checkin 決定要不要渲染 widget。
 
 export async function GET() {
+  // 半設定時 isTurnstileEnabled() 會拋錯（A Low-3／C L2）：安全版回
+  // false，不讓例外冒泡成 500。
+  const enabled = isTurnstileEnabledSafe()
   return json({
-    enabled: isTurnstileEnabled(),
-    siteKey: isTurnstileEnabled() ? getTurnstileSiteKey() : null
+    enabled,
+    siteKey: enabled ? getTurnstileSiteKeySafe() : null
   })
 }
 
@@ -30,13 +43,60 @@ export async function POST(request: Request) {
   if (!hasTrustedRequestOrigin(request.headers, { requireProvenance: true, method: "POST" })) {
     return error("請求來源驗證失敗", 403, { code: "ORIGIN_UNTRUSTED" })
   }
-  if (!isTurnstileEnabled()) {
+  const { ipAddress } = getClientIpMetadata(request.headers)
+  // 每 IP 速率限制（C L1）：widget token 驗證是未登入即可呼叫的端點，
+  // 單一來源高頻重放不得無限嘗試；並行重放本身由認領去重擋下（A Low-1）。
+  const rate = checkRateLimit(`turnstile-verify:${ipAddress ?? "unknown"}`, {
+    limit: 10,
+    windowMs: 60 * 1000
+  })
+  if (!rate.allowed) {
+    const response = error("請求過於頻繁，請稍候再試", 429, {
+      code: "RATE_LIMITED",
+      ipAddress
+    })
+    response.headers.set("Retry-After", String(rate.retryAfterSeconds))
+    return response
+  }
+  if (!isTurnstileEnabledSafe()) {
     return error("登入驗證尚未設定，請聯絡課程管理員", 503, { code: "TURNSTILE_FAILED" })
   }
-  const body = (await request.json().catch(() => null)) as { token?: unknown } | null
-  const token = typeof body?.token === "string" ? body.token : null
-  const { ipAddress } = getClientIpMetadata(request.headers)
-  const result = await verifyTurnstileToken(token, ipAddress)
+  // 有界 JSON 內容（C L1）：64KB 上限，超大／錯誤格式的內容回 400／413／415，
+  // 不用無上限的 request.json()。
+  let body: unknown
+  try {
+    body = await readBoundedJsonBody(request)
+  } catch (cause) {
+    if (cause instanceof RequestSecurityError) {
+      return error(cause.message, cause.status, { ipAddress })
+    }
+    return error("資料格式錯誤", 400, { code: "VALIDATION_ERROR", ipAddress })
+  }
+  const token =
+    body !== null && typeof body === "object" && "token" in body
+      ? ((body as { token?: unknown }).token ?? null)
+      : null
+  const widgetToken = typeof token === "string" ? token : null
+  if (widgetToken) {
+    // 同一 widget token 只可認領一次（A Low-1）：並行重放的第二筆在
+    // 認領時即被擋下，不打 Cloudflare、不簽發驗證紀錄。
+    let claimed: boolean
+    try {
+      claimed = await claimTurnstileWidgetToken(
+        widgetToken,
+        prisma as unknown as TurnstileVerificationClient
+      )
+    } catch {
+      return error("登入驗證尚未設定，請聯絡課程管理員", 503, { code: "TURNSTILE_FAILED" })
+    }
+    if (!claimed) {
+      return error("機器人驗證已使用過，請重新完成驗證", 400, {
+        code: "TURNSTILE_FAILED",
+        ipAddress
+      })
+    }
+  }
+  const result = await verifyTurnstileToken(widgetToken, ipAddress)
   if (!result.success) {
     return error("機器人驗證未通過", 400, {
       code: "TURNSTILE_FAILED",

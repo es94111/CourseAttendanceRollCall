@@ -36,15 +36,45 @@ export function isTurnstileEnabled(): boolean {
   return Boolean(siteKey && secretKey)
 }
 
+/**
+ * 不拋錯版的 isTurnstileEnabled（A Low-3／C L2）：金鑰只配一半時
+ * getTurnstileConfig() 會拋錯，「未正確設定」應視為未啟用、由呼叫端
+ * 回 turnstile-not-configured／503，而不是讓例外冒泡成 500。
+ * isTurnstileRequired() 本來就自行捕捉，維持原樣。
+ */
+export function isTurnstileEnabledSafe(): boolean {
+  try {
+    return isTurnstileEnabled()
+  } catch {
+    return false
+  }
+}
+
 export function getTurnstileSiteKey(): string | null {
   return getTurnstileConfig().siteKey
+}
+
+/** 不拋錯版的 getTurnstileSiteKey（A Low-3／C L2）：半設定時回 null。 */
+export function getTurnstileSiteKeySafe(): string | null {
+  try {
+    return getTurnstileSiteKey()
+  } catch {
+    return null
+  }
 }
 
 export async function verifyTurnstileToken(
   token: string | null | undefined,
   remoteIp?: string | null
 ): Promise<TurnstileVerifyResult> {
-  const { secretKey: secret } = getTurnstileConfig()
+  // 半設定時 getTurnstileConfig() 會拋錯（A Low-3）：在這裡捕捉並回
+  // turnstile-not-configured，不要讓例外冒泡到呼叫端變成 500。
+  let secret: string | null
+  try {
+    secret = getTurnstileConfig().secretKey
+  } catch {
+    return { success: false, errorCodes: ["turnstile-not-configured"] }
+  }
   if (!secret) {
     // 正式環境未設定金鑰時拒絕驗證（fail-closed），不要靜默 success:true：
     // 否則機器人驗證形同不存在。開發／測試環境才允許跳過。

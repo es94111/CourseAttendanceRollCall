@@ -154,6 +154,12 @@ export function getRagicConfig(): RagicConfig {
   if (parsedBaseUrl.protocol !== "https:") {
     throw new RagicConfigError("RAGIC_BASE_URL 必須使用 HTTPS")
   }
+  // userinfo 不可出現在 base URL（B Low-3）：https://user:pass@www.ragic.com
+  // 這類寫法會把帳密帶進每次請求的 URL，記進日誌與錯誤訊息即外洩；
+  // Ragic API 金鑰走專用標頭，不需要也不應該寫在網址裡。
+  if (parsedBaseUrl.username || parsedBaseUrl.password) {
+    throw new RagicConfigError("RAGIC_BASE_URL 不可包含帳密")
+  }
   const hostname = parsedBaseUrl.hostname.toLowerCase()
   if (hostname !== "ragic.com" && !hostname.endsWith(".ragic.com")) {
     throw new RagicConfigError("RAGIC_BASE_URL 必須是 Ragic 官方網域")

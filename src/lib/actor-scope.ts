@@ -13,7 +13,28 @@ import {
 // 只憑開頭那份快照就會照常生效。因此每筆後台異動都在自己的交易內重新讀取一次，
 // 以交易當下的權限為準：收回權限一旦提交，之後才進入交易的異動一律被擋下。
 
-type ActorScopeDb = Pick<Prisma.TransactionClient, "user">
+type ActorScopeDb = Pick<Prisma.TransactionClient, "user" | "$queryRaw">
+
+/**
+ * 以 SELECT ... FOR UPDATE 鎖定操作者的 user 列（E-B2）：交易內重查若只用
+ * findUnique，Serializable 的 SSI 只在雙向讀寫反依賴時才回滾；並行降權／
+ * 收回權限是單向反依賴，不會以 40001 中止，重查讀到的舊角色仍可寫入。
+ * 先鎖列再讀：並行降權交易更新同一列時會阻塞到本交易結束（或反過來），
+ * 兩筆交易按取鎖先後序列化，後者讀到已降權的角色。回傳 false 表示
+ * 使用者不存在，呼叫端一律視為權限不足。
+ * 鎖順序固定為「使用者列最先」：assertActorScope 在每筆交易內都是第一
+ * 個取鎖者，之後才是課程／場次鎖，不引進新的死鎖環（對稱管理員互降
+ * 權時 Postgres 會以 40P01 中止其中一方，由 withAuditTransaction 重試）。
+ */
+export async function lockActorUserRow(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  actorId: string
+): Promise<boolean> {
+  const [row] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "users" WHERE "id" = ${actorId} FOR UPDATE
+  `
+  return Boolean(row)
+}
 
 export interface ActorScope {
   role: "admin" | "user"
@@ -44,6 +65,15 @@ export async function assertActorScope(
   actor: { id: string; email?: string | null },
   requirement: ActorScopeRequirement = {}
 ): Promise<ActorScope> {
+  // 先鎖操作者列再讀角色與權限（E-B2）：見 lockActorUserRow 註解。
+  // 不存在的使用者直接視為權限不足，不再往下讀。
+  if (!(await lockActorUserRow(tx, actor.id))) {
+    throw new ApiRouteError("權限不足", 403, {
+      code: "FORBIDDEN",
+      userId: actor.id,
+      userEmail: actor.email ?? undefined
+    })
+  }
   const row = await tx.user.findUnique({
     where: { id: actor.id },
     select: { role: true, ...STAFF_CONTEXT_SELECT }

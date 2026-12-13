@@ -1,6 +1,11 @@
 import { withAuditTransaction } from "@/lib/audit"
 import { auditLogger } from "@/lib/logger"
+import { prisma } from "@/lib/prisma"
 import { purgeExpiredQrTokenUses } from "@/lib/qr-token-use"
+import {
+  purgeExpiredTurnstileVerifications,
+  type TurnstileVerificationClient
+} from "@/lib/turnstile-verification"
 
 const BATCH_SIZE = 1000
 
@@ -80,5 +85,11 @@ export async function purgeExpiredLogs() {
   }
   // QR token 認領指紋只保留 1 天：清理失敗不影響本批清理結果（best-effort）。
   await purgeExpiredQrTokenUses().catch(() => undefined)
+  // 過期 Turnstile 紀錄（A Low-4）：簽發時順手清理只是輔助，每日排程
+  // 才是主力——之前文件寫「每日排程清除」，實際上排程沒清這張表，
+  // 在此補上，文件說法與實作一致。清理失敗不影響本批清理結果。
+  await purgeExpiredTurnstileVerifications(prisma as unknown as TurnstileVerificationClient).catch(
+    () => undefined
+  )
   return summary
 }

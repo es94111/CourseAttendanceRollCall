@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
 import {
   buildTurnstileVerificationProof,
+  claimTurnstileWidgetToken,
   consumeTurnstileVerification,
   issueTurnstileVerification,
   parseTurnstileVerificationProof,
   purgeExpiredTurnstileVerifications,
-  TURNSTILE_VERIFICATION_IDENTIFIER
+  TURNSTILE_VERIFICATION_IDENTIFIER,
+  TURNSTILE_WIDGET_TOKEN_IDENTIFIER
 } from "@/lib/turnstile-verification"
 
 // 單次驗證紀錄（A-B1）：以記憶體假 DB 隔離，驗證簽名、效期與單次作廢。
@@ -90,6 +92,45 @@ describe("turnstile verification proof", () => {
   it("purges expired records", async () => {
     const { client, rows } = fakeClient()
     await issueTurnstileVerification(client, 1_000)
+    await issueTurnstileVerification(client, 1_000)
+    expect(rows.size).toBe(2)
+    await purgeExpiredTurnstileVerifications(client, 1_000 + 6 * 60 * 1000)
+    expect(rows.size).toBe(0)
+  })
+})
+
+describe("turnstile widget token claim (A Low-1)", () => {
+  // 唯一約束由 DB 強制：假客戶端重複寫入同一 identifier＋token 時拋 P2002。
+  function uniqueFakeClient() {
+    const { client, rows } = fakeClient()
+    const uniqueCreate = async ({ data }: { data: Row }) => {
+      const key = `${data.identifier}:${data.token}`
+      if (rows.has(key)) {
+        throw Object.assign(new Error("unique"), { code: "P2002" })
+      }
+      return client.verificationToken.create({ data })
+    }
+    return {
+      rows,
+      client: { verificationToken: { ...client.verificationToken, create: uniqueCreate } }
+    }
+  }
+
+  it("allows the first claim and rejects a replay of the same widget token", async () => {
+    const { client, rows } = uniqueFakeClient()
+    expect(await claimTurnstileWidgetToken("widget-token", client)).toBe(true)
+    expect(await claimTurnstileWidgetToken("widget-token", client)).toBe(false)
+    expect(await claimTurnstileWidgetToken("other-widget-token", client)).toBe(true)
+    // 只存 token 指紋，不存 token 原文。
+    expect([...rows.values()].every((row) => row.token !== "widget-token")).toBe(true)
+    expect(
+      [...rows.values()].filter((row) => row.identifier === TURNSTILE_WIDGET_TOKEN_IDENTIFIER)
+    ).toHaveLength(2)
+  })
+
+  it("purges expired widget token claims together with verification records", async () => {
+    const { client, rows } = fakeClient()
+    await claimTurnstileWidgetToken("widget-token", client, 1_000)
     await issueTurnstileVerification(client, 1_000)
     expect(rows.size).toBe(2)
     await purgeExpiredTurnstileVerifications(client, 1_000 + 6 * 60 * 1000)

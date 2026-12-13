@@ -15,6 +15,10 @@ import { validateSecret } from "@/lib/secrets"
 
 export const TURNSTILE_VERIFICATION_COOKIE = "turnstile-verified"
 export const TURNSTILE_VERIFICATION_IDENTIFIER = "turnstile-verification"
+/** widget token 認領紀錄的 identifier：同一 widget token 只可認領一次（A Low-1）。 */
+export const TURNSTILE_WIDGET_TOKEN_IDENTIFIER = "turnstile-widget-token"
+/** widget token 認領紀錄的有效期：Cloudflare token 本身約 5 分鐘有效，逾期即無效。 */
+export const TURNSTILE_WIDGET_TOKEN_TTL_MS = 5 * 60 * 1000
 /** 驗證通過後、完成 Google 登入的寬限：5 分鐘，逾時須重新驗證。 */
 export const TURNSTILE_VERIFICATION_TTL_MS = 5 * 60 * 1000
 
@@ -105,12 +109,58 @@ export async function purgeExpiredTurnstileVerifications(
   client: TurnstileVerificationClient,
   now = Date.now()
 ): Promise<void> {
+  // 驗證紀錄與 widget token 認領紀錄都要清（A Low-4）：兩者都存在
+  // 同一張 VerificationToken 表，過期未用的列不會自己消失。
   await client.verificationToken.deleteMany({
     where: {
       identifier: TURNSTILE_VERIFICATION_IDENTIFIER,
       expires: { lt: new Date(now) }
     }
   })
+  await client.verificationToken.deleteMany({
+    where: {
+      identifier: TURNSTILE_WIDGET_TOKEN_IDENTIFIER,
+      expires: { lt: new Date(now) }
+    }
+  })
+}
+
+/**
+ * 認領一個 Turnstile widget token（A Low-1）：同一 widget token 並行重放
+ * 時，Cloudflare siteverify 可能在標記已用前兩次都回 success，讓攻擊者
+ * 用一次真人驗證鑄出多筆單次驗證紀錄。認領以 token 的 SHA-256 指紋寫入
+ * VerificationToken 表（identifier 固定為 "turnstile-widget-token"，不存
+ * token 原文），主鍵／唯一約束保證同一 token 只有第一筆認領成功；並行
+ * 重放的第二筆因 P2002 衝突回傳 false，呼叫端拒絕該次驗證。
+ * 認領在向 Cloudflare 驗證之前做：先搶到認領權者才有資格驗證，後到者
+ * 連 siteverify 都不打。認領成功但 Cloudflare 驗證失敗時，該 token 已
+ * 作廢——前端本來就會重建 widget 拿新 token，不影響重試。
+ */
+export async function claimTurnstileWidgetToken(
+  token: string,
+  client: TurnstileVerificationClient,
+  now = Date.now()
+): Promise<boolean> {
+  // 過期認領紀錄順手清掉，best-effort（A Low-4 的另一半：每日排程是主力）。
+  await purgeExpiredTurnstileVerifications(client, now).catch(() => undefined)
+  const tokenHash = createHash("sha256").update(token).digest("hex")
+  try {
+    await client.verificationToken.create({
+      data: {
+        identifier: TURNSTILE_WIDGET_TOKEN_IDENTIFIER,
+        token: tokenHash,
+        expires: new Date(now + TURNSTILE_WIDGET_TOKEN_TTL_MS)
+      }
+    })
+    return true
+  } catch (cause) {
+    const code =
+      cause && typeof cause === "object" && "code" in cause
+        ? (cause as { code?: unknown }).code
+        : null
+    if (code === "P2002") return false
+    throw cause
+  }
 }
 
 /**

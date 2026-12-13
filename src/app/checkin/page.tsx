@@ -140,6 +140,11 @@ function CheckinContent() {
       return () => {
         cancelled = true
         window.clearInterval(interval)
+        // 主題切換重建 widget 時，舊 widget 的 token 與「已驗證」狀態
+        // 一併作廢（C L4）：舊 token 是綁定舊 widget 的驗證結果，不得
+        // 留著讓新 widget 未驗證就直接登入。
+        setTurnstileToken(null)
+        setTurnstileVerified(false)
         if (turnstileWidgetIdRef.current && window.turnstile) {
           try {
             window.turnstile.remove(turnstileWidgetIdRef.current)
@@ -152,6 +157,9 @@ function CheckinContent() {
     }
     return () => {
       cancelled = true
+      // 同上：widget 被移除（主題切換／卸載）時清掉舊 token 與已驗證狀態。
+      setTurnstileToken(null)
+      setTurnstileVerified(false)
       if (turnstileWidgetIdRef.current && window.turnstile) {
         try {
           window.turnstile.remove(turnstileWidgetIdRef.current)

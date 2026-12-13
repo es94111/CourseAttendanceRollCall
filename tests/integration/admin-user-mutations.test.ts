@@ -5,6 +5,9 @@ const prismaMock = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), count: vi.fn(), update: vi.fn() },
   auditLog: { create: vi.fn() },
   errorEvent: { create: vi.fn() },
+  // 交易內重查操作者列時先以 FOR UPDATE 鎖列（E-B2）：假交易也要提供
+  // $queryRaw，回傳一列表示使用者存在。
+  $queryRaw: vi.fn(async () => [{ id: "admin-1" }]),
   $transaction: vi.fn()
 }))
 
@@ -27,6 +30,7 @@ vi.mock("@/lib/logger", () => ({
 
 beforeEach(() => {
   vi.resetAllMocks()
+  prismaMock.$queryRaw.mockImplementation(async () => [{ id: "admin-1" }])
   prismaMock.$transaction.mockImplementation((run: (tx: typeof prismaMock) => unknown) =>
     run(prismaMock)
   )
@@ -72,5 +76,21 @@ describe("PUT /api/users/[id]/role", () => {
     expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ eventType: "role_change", actorId: "admin-1" })
     })
+  })
+
+  it("locks the actor row with FOR UPDATE before re-checking the role (E-B2)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ role: "admin" })
+
+    const response = await changeRole()
+
+    expect(response.status).toBe(200)
+    expect(prismaMock.$queryRaw).toHaveBeenCalled()
+    const [sql, actorId] = prismaMock.$queryRaw.mock.calls[0] as unknown as [
+      TemplateStringsArray,
+      string
+    ]
+    expect(sql.join("")).toContain('FROM "users"')
+    expect(sql.join("")).toContain("FOR UPDATE")
+    expect(actorId).toBe("admin-1")
   })
 })

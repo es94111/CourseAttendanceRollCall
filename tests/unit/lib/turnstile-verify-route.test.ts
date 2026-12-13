@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/turnstile", () => ({
   isTurnstileEnabled: () =>
     Boolean(process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY),
+  isTurnstileEnabledSafe: () =>
+    Boolean(process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY),
   getTurnstileSiteKey: () => process.env.TURNSTILE_SITE_KEY ?? null,
+  getTurnstileSiteKeySafe: () => process.env.TURNSTILE_SITE_KEY ?? null,
   verifyTurnstileToken: mocks.verifyTurnstileToken
 }))
 vi.mock("@/lib/auth", () => ({
@@ -36,6 +39,7 @@ vi.mock("@/lib/prisma", () => ({
 }))
 
 import { GET, POST } from "@/app/api/auth/turnstile-verify/route"
+import { resetRateLimits } from "@/lib/rate-limit"
 
 function postRequest(token: unknown) {
   return new Request("http://localhost:3000/api/auth/turnstile-verify", {
@@ -52,6 +56,7 @@ function postRequest(token: unknown) {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.unstubAllEnvs()
+  resetRateLimits()
   vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
   vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-key")
   mocks.verifyTurnstileToken.mockResolvedValue({ success: true })
@@ -79,11 +84,59 @@ describe("POST /api/auth/turnstile-verify", () => {
     const body = (await response.json()) as { verified: boolean; expiresAt: string }
     expect(body.verified).toBe(true)
     expect(mocks.verifyTurnstileToken).toHaveBeenCalledWith("widget-token", null)
-    expect(mocks.verificationTokenCreate).toHaveBeenCalledTimes(1)
+    // 認領 widget token 一筆＋簽發單次驗證紀錄一筆（A Low-1）。
+    expect(mocks.verificationTokenCreate).toHaveBeenCalledTimes(2)
+    expect(mocks.verificationTokenCreate).toHaveBeenNthCalledWith(1, {
+      data: expect.objectContaining({ identifier: "turnstile-widget-token" })
+    })
+    expect(mocks.verificationTokenCreate).toHaveBeenNthCalledWith(2, {
+      data: expect.objectContaining({ identifier: "turnstile-verification" })
+    })
     const setCookie = response.headers.get("set-cookie") ?? ""
     expect(setCookie).toContain("turnstile-verified=")
     expect(setCookie).toMatch(/HttpOnly/i)
     expect(setCookie).toMatch(/Path=\/api\/auth/i)
+  })
+
+  it("rejects a replayed widget token without calling Cloudflare (A Low-1)", async () => {
+    // 認領寫入唯一約束衝突：同一 widget token 已被認領過。
+    mocks.verificationTokenCreate.mockRejectedValueOnce(
+      Object.assign(new Error("unique"), { code: "P2002" })
+    )
+    const response = await POST(postRequest("widget-token"))
+    expect(response.status).toBe(400)
+    expect(mocks.verifyTurnstileToken).not.toHaveBeenCalled()
+    expect(mocks.verificationTokenCreate).toHaveBeenCalledTimes(1)
+    expect(response.headers.get("set-cookie")).toBeNull()
+  })
+
+  it("returns 503 without throwing when only one key is configured (A Low-3)", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-key")
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "")
+    const getResponse = await GET()
+    expect(getResponse.status).toBe(200)
+    await expect(getResponse.json()).resolves.toEqual({ enabled: false, siteKey: null })
+    const response = await POST(postRequest("widget-token"))
+    expect(response.status).toBe(503)
+    expect(mocks.verifyTurnstileToken).not.toHaveBeenCalled()
+    expect(mocks.verificationTokenCreate).not.toHaveBeenCalled()
+  })
+
+  it("rejects an oversized JSON body (C L1)", async () => {
+    const response = await POST(postRequest("x".repeat(70_000)))
+    expect(response.status).toBe(413)
+    expect(mocks.verifyTurnstileToken).not.toHaveBeenCalled()
+    expect(mocks.verificationTokenCreate).not.toHaveBeenCalled()
+  })
+
+  it("rate-limits repeated verification attempts from one IP (C L1)", async () => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await POST(postRequest(`widget-token-${attempt}`))
+      expect(response.status).toBe(200)
+    }
+    const limited = await POST(postRequest("widget-token-11"))
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get("Retry-After")).toBeTruthy()
   })
 
   it("does not issue a record when Cloudflare rejects the token", async () => {
@@ -93,7 +146,12 @@ describe("POST /api/auth/turnstile-verify", () => {
     })
     const response = await POST(postRequest("bad-token"))
     expect(response.status).toBe(400)
-    expect(mocks.verificationTokenCreate).not.toHaveBeenCalled()
+    // 認領已寫入一筆（該 token 作廢，需重建 widget），但單次驗證紀錄
+    // 不可簽發：只有認領那筆，沒有 turnstile-verification 那筆。
+    expect(mocks.verificationTokenCreate).toHaveBeenCalledTimes(1)
+    expect(mocks.verificationTokenCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ identifier: "turnstile-widget-token" })
+    })
     expect(response.headers.get("set-cookie")).toBeNull()
   })
 

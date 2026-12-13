@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(async () => ({})),
   auth: vi.fn(),
   tx: {
+    // 交易內重查操作者列時先以 FOR UPDATE 鎖列（E-B2）：假交易也要提供
+    // $queryRaw，回傳一列表示使用者存在。
+    $queryRaw: vi.fn(async () => [{ id: "user-1" }]),
     user: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
     course: {
       create: vi.fn(),
@@ -76,7 +79,10 @@ vi.mock("@/lib/connection-access", () => ({
   }))
 }))
 vi.mock("@/lib/error-events", () => ({ recordErrorEvent: vi.fn(async () => {}) }))
-vi.mock("@/lib/course-lifecycle", () => ({ lockCourse: vi.fn(async () => null) }))
+vi.mock("@/lib/course-lifecycle", () => ({
+  lockCourse: vi.fn(async () => null),
+  lockAttendanceSession: vi.fn(async () => ({ status: "active" }))
+}))
 vi.mock("@/lib/ragic-sync", () => ({
   safelyFinalizeSessionRagicSync: vi.fn(async () => {}),
   safelyEnqueueExistingSessionRagicSync: vi.fn(async () => {}),

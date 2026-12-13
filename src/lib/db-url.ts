@@ -128,7 +128,19 @@ export function enforceDatabaseTls(connectionString: string): string {
   try {
     url = new URL(connectionString)
   } catch {
-    return connectionString
+    // 非 URL 字串 fail-closed（D Low-1）：舊行為是原樣放行，遠端資料庫
+    // 可能以明文連線而不被發現。鍵值格式（host=... password=...）另外
+    // 處理：已有 sslmode=require 或主機為內部／本機才放行，否則拒絕；
+    // 既非 URL 也非鍵值格式的字串直接拒絕，不要靜默放行。
+    const kv = parseKeyValueConnectionString(connectionString)
+    if (!kv) {
+      throw new Error("DATABASE_URL 不是有效網址或鍵值格式")
+    }
+    const host = kv.host ?? kv.hostaddr ?? ""
+    if (kv.sslmode === "require" || !host || isInternalDatabaseHost(host)) {
+      return connectionString
+    }
+    throw new Error("DATABASE_URL 連線遠端資料庫必須使用 sslmode=require（或改用 URL 格式）")
   }
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return connectionString
   if (isInternalDatabaseHost(url.hostname)) return connectionString
@@ -143,6 +155,66 @@ export function databaseUrlRequiresTls(connectionString: string): boolean {
     const url = new URL(connectionString)
     return !isInternalDatabaseHost(url.hostname)
   } catch {
-    return false
+    // 解析失敗時 fail-closed（D Low-1）：視為需要 TLS，不要回 false
+    // 讓呼叫端誤以為本機連線而放行明文。鍵值格式則按主機與 sslmode 判斷。
+    const kv = parseKeyValueConnectionString(connectionString)
+    if (!kv) return true
+    if (kv.sslmode === "require") return false
+    const host = kv.host ?? kv.hostaddr ?? ""
+    return Boolean(host) && !isInternalDatabaseHost(host)
   }
+}
+
+/**
+ * 解析 libpq 鍵值格式連線字串（host=... port=... dbname=... password=...）：
+ * 每個以空白分隔的 token 都必須是 key=value（值可加單引號），否則回傳 null。
+ * 單引號內的空白不切分；PostgreSQL 的 '' 跳脫不在此處理——無法解析時
+ * 回傳 null，由呼叫端 fail-closed。
+ */
+export function parseKeyValueConnectionString(
+  connectionString: string
+): Record<string, string> | null {
+  const trimmed = connectionString.trim()
+  if (!trimmed || trimmed.includes("://")) return null
+  const tokens: string[] = []
+  let current = ""
+  let inQuotes = false
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const character = trimmed[i] ?? ""
+    if (character === "'" && !inQuotes) {
+      inQuotes = true
+      current += character
+    } else if (character === "'" && inQuotes) {
+      // 連續兩個單引號是跳脫的單引號，留在值內。
+      if (trimmed[i + 1] === "'") {
+        current += "''"
+        i += 1
+      } else {
+        inQuotes = false
+        current += character
+      }
+    } else if (!inQuotes && /\s/.test(character)) {
+      if (current) {
+        tokens.push(current)
+        current = ""
+      }
+    } else {
+      current += character
+    }
+  }
+  if (inQuotes) return null
+  if (current) tokens.push(current)
+  if (tokens.length === 0) return null
+  const result: Record<string, string> = {}
+  for (const token of tokens) {
+    const equals = token.indexOf("=")
+    if (equals <= 0) return null
+    const key = token.slice(0, equals)
+    let value = token.slice(equals + 1)
+    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+      value = value.slice(1, -1).replaceAll("''", "'")
+    }
+    result[key] = value
+  }
+  return result
 }

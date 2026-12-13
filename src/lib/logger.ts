@@ -20,9 +20,15 @@ const EMAIL_KEY = /email/i
 const BEARER_PATTERN = /(Bearer\s+)[^\s"']+/gi
 // Basic 認證與網址查詢參數裡的密鑰（D #5）：自由文字可能帶著
 // "Authorization: Basic <base64>" 或 "?token=...&sessionToken=..."。
+// 查詢參數改用「字尾比對」（D Low-2／Low-5）：只列舉精確參數名
+// （token、sessionToken…）會漏掉 refresh_token、client_secret、
+// ?code=、?session= 這類同義寫法。參數名以 token／secret／password／
+// passwd／code／session／key／credential／auth／refresh 結尾即遮蔽；
+// 要求結尾後緊接 "="，sessionId、tokenized 這類只是「含有」字尾的
+// 參數名不會誤傷。
 const BASIC_PATTERN = /(Basic\s+)[^\s"']+/gi
 const QUERY_SECRET_PATTERN =
-  /([?&](?:token|sessiontoken|session_token|access_token|api[-_]?key|secret|password)=)[^&\s"']+/gi
+  /([?&][A-Za-z0-9_.-]*(?:token|secret|password|passwd|code|session|key|credential|auth|refresh)=)[^&\s"']+/gi
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 const IPV4_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g
 // IPv6：完整寫法至少 4 組（3 個冒號以上），壓縮寫法含 "::"。時間字串

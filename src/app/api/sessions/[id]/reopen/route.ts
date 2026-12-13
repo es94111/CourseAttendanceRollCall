@@ -8,7 +8,7 @@ import {
   sessionAccessError
 } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
-import { lockCourse } from "@/lib/course-lifecycle"
+import { lockAttendanceSession, lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueExistingSessionRagicSync } from "@/lib/ragic-sync"
 
@@ -38,11 +38,17 @@ export async function POST(_request: Request, props: any) {
         if (course.status === "archived") {
           throw new ApiRouteError("此課程已封存，無法重新開啟 Session", 400)
         }
+        // 先鎖場次列再讀狀態（E-B1）：見 close 路由註解。鎖順序固定為
+        // 課程→場次，與 checkin／void 一致。鎖定回傳的狀態即為閘門
+        // 依據；其後 findUnique 只取重開需要的其他欄位（autoExpire、
+        // createdAt、courseId），狀態不再以它為準。
+        const locked = await lockAttendanceSession(tx, params.id)
+        if (!locked) throw new ApiRouteError("點名 Session 不存在", 404)
+        if (locked.status === "active") throw new ApiRouteError("此 Session 已在進行中", 409)
+        if (locked.status === "voided")
+          throw new ApiRouteError("已作廢的 Session 無法重新開啟", 400)
         const session = await tx.attendanceSession.findUnique({ where: { id: params.id } })
         if (!session) throw new ApiRouteError("點名 Session 不存在", 404)
-        if (session.status === "active") throw new ApiRouteError("此 Session 已在進行中", 409)
-        if (session.status === "voided")
-          throw new ApiRouteError("已作廢的 Session 無法重新開啟", 400)
         const otherActive = await tx.attendanceSession.findFirst({
           where: { courseId: session.courseId, status: "active", NOT: { id: session.id } },
           select: { id: true }
@@ -64,7 +70,7 @@ export async function POST(_request: Request, props: any) {
           actorId: guard.user.id,
           actorEmail: guard.user.email ?? "",
           target: { sessionId: params.id, courseId: session.courseId },
-          oldValue: { status: session.status, autoExpireMinutes: session.autoExpireMinutes },
+          oldValue: { status: locked.status, autoExpireMinutes: session.autoExpireMinutes },
           newValue: { status: reopened.status, autoExpireMinutes: reopened.autoExpireMinutes }
         })
         return reopened
