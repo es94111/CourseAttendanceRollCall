@@ -176,4 +176,56 @@ describe("retention scheduler CLI", () => {
     expect(result.code).toBe(1)
     expect(result.output).not.toContain(token)
   })
+
+  it("prints Turnstile cleanup counts and exits non-zero when Turnstile cleanup failed (A L2)", async () => {
+    const url = await listen((_request, response) => {
+      response.end(
+        JSON.stringify({
+          skipped: true,
+          auditDeleted: 0,
+          errorDeleted: 0,
+          batchSize: 1000,
+          turnstileDeleted: 3,
+          turnstileCleanupFailed: true
+        })
+      )
+    })
+    const result = await run(url)
+    expect(result.code).toBe(1)
+    expect(result.output).toContain('"turnstileDeleted":3')
+    expect(result.output).toContain('"turnstileCleanupFailed":true')
+  })
+
+  it("exits zero when Turnstile cleanup succeeded and prints its count", async () => {
+    const url = await listen((_request, response) => {
+      response.end(
+        JSON.stringify({
+          skipped: true,
+          auditDeleted: 0,
+          errorDeleted: 0,
+          batchSize: 1000,
+          turnstileDeleted: 5,
+          turnstileCleanupFailed: false
+        })
+      )
+    })
+    const result = await run(url)
+    expect(result.code).toBe(0)
+    expect(result.output).toContain('"turnstileDeleted":5')
+  })
+
+  it("rejects a cleanup URL whose path is not the expected internal endpoint (B Low)", async () => {
+    let calls = 0
+    const url = await listen((_request, response) => {
+      calls += 1
+      response.end(
+        JSON.stringify({ skipped: true, auditDeleted: 0, errorDeleted: 0, batchSize: 1000 })
+      )
+    })
+    // 同主機、其他路徑：Bearer token 不可被送到非預期的端點。
+    const otherPath = url.replace("/api/internal/log-retention", "/api/other")
+    const result = await run(otherPath)
+    expect(result.code).toBe(1)
+    expect(calls).toBe(0)
+  })
 })

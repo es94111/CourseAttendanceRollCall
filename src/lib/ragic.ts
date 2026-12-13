@@ -170,6 +170,14 @@ export function getRagicConfig(): RagicConfig {
   if (!/^\d+$/.test(sheetIndex)) {
     throw new RagicConfigError("RAGIC_SHEET_INDEX 必須是正整數")
   }
+  // 帳號與資料夾的路徑段不得是 "."／".."（B Low 觀察）：與 buildSheetUrl
+  // 的檢查同一規則，這裡先在設定載入時就拒絕，錯誤訊息直接指出環境變數。
+  const dotSegment = [account, ...tabFolder.split("/")].find(
+    (part) => part === "." || part === ".."
+  )
+  if (dotSegment) {
+    throw new RagicConfigError("Ragic 帳號或資料夾名稱不可包含 . 或 .. 路徑段")
+  }
   const invalidFieldNames = Object.entries(fields)
     .filter(([, value]) => !/^\d+$/.test(value))
     .map(([key]) => key)
@@ -323,6 +331,13 @@ export async function getRagicCapacity(options: { force?: boolean } = {}): Promi
 function buildSheetUrl(config: RagicConfig, recordId?: string) {
   const pathParts = [config.account, ...config.tabFolder.split("/"), config.sheetIndex]
   if (recordId) pathParts.push(recordId)
+  // 路徑段不得是 "."／".."（B Low 觀察）：encodeURIComponent 不編碼 "."，
+  // new URL 會把 ".." 段正規化折掉（…/acct/../5 變成 …/5），可能打到
+  // 非預期 sheet。account／tabFolder 只來自環境變數，控制 env 的攻擊者
+  // 本就有 API key，但設定錯誤仍不該靜默改指目標；在建 URL 前先拒絕。
+  if (pathParts.some((part) => part === "." || part === "..")) {
+    throw new RagicConfigError("Ragic 帳號或資料夾名稱不可包含 . 或 .. 路徑段")
+  }
   return new URL(
     `${config.baseUrl}/${pathParts
       .filter(Boolean)

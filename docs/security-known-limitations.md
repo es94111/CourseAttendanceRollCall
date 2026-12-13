@@ -18,6 +18,21 @@
   或加 DB trigger（管理員計數不得為 0）作最後防線；並補並行測試
   （兩筆交易同時降權／刪除僅存的兩位管理員，結束後至少剩 1 位）。
 
+## A L4 — 其餘管理員／工作人員唯讀 GET 仍只有路由層快照（未修，v0.15 一致性待辦）
+
+- 現況：第六輪已把 `GET /api/users/[id]/sessions` 與
+  `GET /api/admin/ragic/status` 改走交易內重查角色；但其餘唯讀端點
+  仍只有路由層 `requireAdmin`／`requirePermission`／`requireStaff` 快照，
+  降權提交恰好落在 `auth()` 與查詢之間的毫秒窗口可讀到一次回應：
+  `GET /api/audit-logs`、`GET /api/error-logs`、`GET /api/courses/[id]/export`、
+  `GET /api/courses/[id]/statistics`、`GET /api/sessions/[id]/qrcode`、
+  `GET /api/courses/[id]/students/search`、`GET /api/courses/archived`，
+  以及 SSR 後台頁面（`src/app/(admin)/layout.tsx`）本身也是同一模式。
+- 影響：窗口極小且需精準掌握降權時機；回傳為唯讀資料，無寫入影響。
+- 待辦（v0.15）：將上述唯讀端點與 SSR 後台佈局一併改為交易內重查角色，
+  與 sessions GET／ragic status GET 一致；全面收緊超出 v0.14.0 範圍，
+  本輪不改。
+
 ## M8 — OAuth token 與 session token 明文存 DB（未修，v0.15 待辦）
 
 - 現況：`Account.access_token / refresh_token / id_token` 與 `Session.sessionToken`
@@ -67,9 +82,10 @@
   其餘主機一律拒絕；已設定卻無效時 fail-closed 拒絕。佔位值特徵、本機判定與白名單
   邏輯集中在 `scripts/cron-config.mjs`（與 `src/lib/secrets.ts` 同步，
   有測試鎖定一致），不要在各腳本手動複製清單。
-- 限制：白名單只擋「主機不同」的竄改；若攻擊者能竄改環境變數為同一主機
-  的其他路徑（例如指向另一個會回 200 的端點），仍需靠 token 本身與
-  端點的 Bearer 驗證把關。排程服務的環境變數存取權限應與 Web 服務分開管理。
+- 限制：白名單比對來源（協定＋主機＋埠號），路徑釘在預期內部端點
+  （log-retention 是 `/api/internal/log-retention`，ragic worker 是
+  `/api/internal/ragic/worker`）；排程服務的環境變數存取權限應與
+  Web 服務分開管理。
 - 待辦：排程服務改走 mTLS 或以專用網路直連內部端點時，可移除對公開網址的依賴。
 
 ## A-B1 補充 — Turnstile 單次驗證紀錄
@@ -83,9 +99,12 @@
   沒有紀錄的登入（直接打 `/api/auth/signin/google`、/checkin 未經
   widget 直接 `signIn`）一律拒絕。正式環境未設定 Turnstile 時，任何
   登入仍在 `signIn` callback 與 `/api/auth/[...nextauth]` 的 GET／POST
-  回呼路徑被擋下（fail-closed）。登出時（`POST /api/auth/secure-signout`）
-  會作廢未用的單次驗證紀錄並清除 `turnstile-verified` cookie，驗證完
-  還沒登入就換人用同一台瀏覽器時，舊紀錄不能再被拿去登入。
+  回呼路徑被擋下（fail-closed）。登出時（`POST /api/auth/secure-signout`
+  或 Auth.js 原生登出，兩者都會觸發 `events.signOut`）會作廢未用的
+  單次驗證紀錄並清除 `turnstile-verified` cookie；但在 /login 驗證後
+  放棄登入、且未經任何登出流程的使用者，紀錄在 5 分鐘效期內仍可被
+  同一瀏覽器的下一位使用者使用——這是驗證綁瀏覽器、未綁身分的設計窗口，
+  以 5 分鐘 TTL 與單次使用補償，不是登出流程的缺口。
 - 已知限制：過期未用的紀錄會留在 `verification_tokens` 表中，驗證時
   以 `expires > now` 過濾所以無效，但需靠簽發時順手清理與每日排程
   清除；多副本部署時紀錄存在 DB，可跨副本共用（不像記憶體節流）。

@@ -30,9 +30,10 @@ export function isPlaceholderToken(value) {
 }
 
 // 低熵檢查（與 src/lib/secrets.ts 的 isLowEntropySecret 同規則）：
-// 不同字元少於 8 種、由某個單元重複組成（單元長度不限，至少重複兩次）、
-// 含有 8 字元以上的常見數字／字母／鍵盤序列片段、或每字元 Shannon 熵
-// 低於 3 位元，都算低熵。"a".repeat(48) 長度夠，但熵只有一個字元。
+// 不同字元少於 8 種、由某個單元重複組成（單元長度不限，至少重複兩次，
+// 前綴偏移也算——重複單元前多幾個字元仍是同一單元的重複，只要週期尾巴
+// 佔全長至少一半即判定）、含有 8 字元以上的常見數字／字母／鍵盤序列片段、
+// 或每字元 Shannon 熵低於 3 位元，都算低熵。"a".repeat(48) 長度夠，但熵只有一個字元。
 const SEQUENTIAL_RUNS = [
   "0123456789",
   "abcdefghijklmnopqrstuvwxyz",
@@ -57,12 +58,11 @@ function hasSequentialRun(value) {
 
 export function isLowEntropyToken(value) {
   if (new Set(value).size < 8) return true
-  for (let unitLength = 1; unitLength <= Math.floor(value.length / 2); unitLength += 1) {
-    const unit = value.slice(0, unitLength)
-    if (unit.repeat(Math.ceil(value.length / unitLength)).slice(0, value.length) === value) {
-      return true
-    }
-  }
+  // 由某個單元重複組成（與 src/lib/secrets.ts 的 hasRepeatedUnit 同規則）：
+  // 舊檢查只認「從第 0 字元起」的重複單元，前綴一個字元即可繞過。
+  // 改為檢查任意偏移處開始的週期尾巴，尾巴至少佔全長一半、至少兩個
+  // 完整單元才算；隨機密鑰與 base64 padding 的短重複不受影響。
+  if (hasRepeatedUnit(value)) return true
   if (hasSequentialRun(value)) return true
   const counts = new Map()
   for (const character of value) counts.set(character, (counts.get(character) ?? 0) + 1)
@@ -72,6 +72,22 @@ export function isLowEntropyToken(value) {
     entropy -= probability * Math.log2(probability)
   }
   return entropy < 3
+}
+
+function hasRepeatedUnit(value) {
+  const length = value.length
+  for (let unitLength = 1; unitLength <= Math.floor(length / 2); unitLength += 1) {
+    for (let offset = 0; offset + 2 * unitLength <= length; offset += 1) {
+      const tailLength = length - offset
+      if (tailLength * 2 < length) break
+      const unit = value.slice(offset, offset + unitLength)
+      const tail = value.slice(offset)
+      if (unit.repeat(Math.ceil(tailLength / unitLength)).slice(0, tailLength) === tail) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 /** 排程 token 檢查：至少 32 字元、不得是佔位值、不得是低熵值。 */
@@ -132,4 +148,12 @@ export function isAllowedCronHost(url) {
 /** 只有本機回環才允許 HTTP（B Low-5：URL hostname 的 ::1 不含括號）。 */
 export function isLocalHttpUrl(url) {
   return url.protocol === "http:" && isLoopbackHost(url.hostname)
+}
+
+// 排程目標路徑（B Low 觀察）：主機白名單只比對 origin，不管路徑——同一主機的
+// 其他路徑也會收到 Bearer token。把路徑釘在預期內部端點（log-retention
+// 是 /api/internal/log-retention，ragic worker 是 /api/internal/ragic/worker），
+// token 只送去該端點；路徑不符即視為設定錯誤，腳本拒絕執行。
+export function isExpectedCronPath(url, expectedPath) {
+  return url.pathname === expectedPath
 }

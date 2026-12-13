@@ -35,8 +35,15 @@ const BEARER_PATTERN = /(Bearer\s+)[^\s"']+/gi
 // 是錯誤代碼不是密鑰，遮掉會毀掉日誌可讀性；?code= 仍由查詢參數規則遮蔽。
 const BASIC_PATTERN = /(Basic\s+)[^\s"']+/gi
 const SECRET_SUFFIX = "(?:token|secret|password|passwd|code|session|key|credential|auth|refresh)"
-const BARE_SECRET_SUFFIX = "(?:token|secret|password|passwd|key|credential|auth|refresh)"
-const JSON_SECRET_SUFFIX = "(?:token|secret|password|passwd|session|key|credential|auth|refresh)"
+// 裸參數與 JSON 不含單獨的 code（見下），但長於 code 本身的 code 類參數名
+//（access_code、authorization_code、auth_code…）不是錯誤代碼，必須遮蔽
+//（D-6R3）：`[...]+code` 要求 code 前至少有一個字元，單獨的 code 不命中，
+// "code": "NOT_ENROLLED"／code=200 仍保留可讀性；postcode 另由 isPostcodeParam 排除。
+// 裸參數補回 session（D-6R4）：`Cookie: session=aaa` 之前只遮 token，
+// 與查詢／JSON 形式不一致；sessionId 等仍受「字尾後緊接 =」保護，不誤傷。
+const LONG_CODE_SUFFIX = "[A-Za-z0-9_.\\-\\[\\]]+code"
+const BARE_SECRET_SUFFIX = `(?:token|secret|password|passwd|session|key|credential|auth|refresh|${LONG_CODE_SUFFIX})`
+const JSON_SECRET_SUFFIX = `(?:token|secret|password|passwd|session|key|credential|auth|refresh|${LONG_CODE_SUFFIX})`
 const PARAM_NAME = "[A-Za-z0-9_.\\-\\[\\]]*"
 const QUERY_SECRET_PATTERN = new RegExp(`([?&#]${PARAM_NAME}${SECRET_SUFFIX}\\]?=)[^&\\s"']+`, "gi")
 const BARE_SECRET_PATTERN = new RegExp(

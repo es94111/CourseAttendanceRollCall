@@ -184,7 +184,7 @@ describe("redactFreeText bracket, fragment, bare and JSON secrets (D Low-3)", ()
       "login failed: token=[redacted], retry later"
     )
     expect(redactFreeText("Cookie: session=aaa; token=bbb")).toBe(
-      "Cookie: session=aaa; token=[redacted]"
+      "Cookie: session=[redacted]; token=[redacted]"
     )
   })
 

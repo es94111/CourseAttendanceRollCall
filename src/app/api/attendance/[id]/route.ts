@@ -10,7 +10,7 @@ import {
 } from "@/lib/api"
 import { resolveManualAttendedAt } from "@/lib/attendance-time"
 import { withAuditTransaction } from "@/lib/audit"
-import { lockAttendanceSession } from "@/lib/course-lifecycle"
+import { lockAttendanceSession, lockEnrollment } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
 import { safelyEnqueueRagicSync } from "@/lib/ragic-sync"
 import { manualAttendanceSchema } from "@/lib/validation"
@@ -116,6 +116,13 @@ export async function PUT(request: Request, props: any) {
         throw new ApiRouteError("點名 Session 不存在或已作廢", 404, {
           code: "NOT_FOUND"
         })
+      }
+      // 交易內重查選課（E Low-1）：與主點名流程的 E L2 同理，交易外的
+      // 選課檢查與寫入之間學生可能被退選；以 FOR SHARE 鎖選課列重查，
+      // 退選交易在寫入前無法插隊。錯誤與交易外檢查一致（400、無代碼）。
+      const enrolledInTransaction = await lockEnrollment(tx, studentId, session.courseId)
+      if (!enrolledInTransaction) {
+        throw new ApiRouteError("學生未選修此課程", 400)
       }
       const created = await tx.attendanceRecord.create({
         data: {

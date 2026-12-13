@@ -168,6 +168,8 @@ export const API_MESSAGES_EN: Record<string, string> = {
     "RAGIC_BASE_URL may contain only the official host, without a path or query string",
   "RAGIC_SHEET_INDEX 必須是正整數": "RAGIC_SHEET_INDEX must be a positive integer",
   "Ragic Field ID 必須是正整數": "Ragic field IDs must be positive integers",
+  "Ragic 帳號或資料夾名稱不可包含 . 或 .. 路徑段":
+    "Ragic account and folder names must not contain . or .. path segments",
   "Ragic Sync Key 對應到多筆資料，請先清理重複紀錄":
     "The Ragic sync key matches multiple records. Remove the duplicates first",
   "Ragic 建立紀錄成功，但未取得紀錄 ID":

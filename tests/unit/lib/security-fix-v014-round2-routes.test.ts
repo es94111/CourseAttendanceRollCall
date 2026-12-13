@@ -29,9 +29,15 @@ const mocks = vi.hoisted(() => ({
 // 交易內鎖定讀取的回傳狀態：預設 active，作廢案例改為 voided。
 // $queryRaw 以模板值帶入 sessionId，按 id 區分：非場次 ID（例如誤傳的
 // 紀錄 ID rec-1）回空陣列，路由必須視為場次不存在而 404。
-const lockState = vi.hoisted(() => ({ status: "active" }))
+// 選課鎖查詢（course_enrollments）另以 enrollmentRemoved 區分：預設回傳
+// 選課列，退選案例回空陣列，路由必須視為未選課而拒絕寫入。
+const lockState = vi.hoisted(() => ({ status: "active", enrollmentRemoved: false }))
 const txQueryRaw = vi.hoisted(() =>
-  vi.fn(async (_strings: unknown, ...values: unknown[]) => {
+  vi.fn(async (strings: unknown, ...values: unknown[]) => {
+    const sql = Array.isArray(strings) ? strings.join(" ") : String(strings ?? "")
+    if (sql.includes("course_enrollments")) {
+      return lockState.enrollmentRemoved ? [] : [{ studentId: "student-1" }]
+    }
     const id = values.find((value) => typeof value === "string")
     if (id !== "session-1") return []
     return [{ status: lockState.status }]
@@ -131,6 +137,7 @@ function jsonRequest(url: string, method: string, body: unknown) {
 beforeEach(() => {
   vi.clearAllMocks()
   lockState.status = "active"
+  lockState.enrollmentRemoved = false
   signInAs(STAFF)
   mocks.assertActorScope.mockResolvedValue({
     role: "user",
@@ -244,6 +251,31 @@ describe("PUT /api/attendance/[id] — voided re-check inside the transaction (E
     expect(response.status).toBe(404)
     expect(mocks.attendanceRecordUpdate).not.toHaveBeenCalled()
   })
+
+  it("refuses a manual make-up when enrollment is removed inside the transaction (E Low-1)", async () => {
+    // 新增補登分支：既有紀錄不存在，交易外選課檢查通過、交易內以 FOR SHARE
+    // 重查時已被退選，必須拒絕寫入且不得建立紀錄。先把前案殘留的
+    // findUnique mock 明確重設為 null，否則路由會走更新分支。
+    const { prisma } = await import("@/lib/prisma")
+    vi.mocked(prisma.attendanceRecord.findUnique).mockResolvedValue(null as never)
+    lockState.enrollmentRemoved = true
+
+    const response = asResponse(
+      await updateAttendance(
+        jsonRequest("http://localhost:3000/api/attendance/rec-1", "PUT", {
+          sessionId: "session-1",
+          studentId: "student-1",
+          status: "late",
+          reason: "補登"
+        }),
+        { params: Promise.resolve({ id: "rec-1" }) }
+      )
+    )
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: "學生未選修此課程" })
+    expect(mocks.attendanceRecordCreate).not.toHaveBeenCalled()
+  })
 })
 
 describe("POST /api/leave — voided re-check inside the transaction (E L-2)", () => {
@@ -261,6 +293,26 @@ describe("POST /api/leave — voided re-check inside the transaction (E L-2)", (
     )
 
     expect(response.status).toBe(404)
+    expect(mocks.leaveRecordCreate).not.toHaveBeenCalled()
+    expect(mocks.attendanceRecordUpsert).not.toHaveBeenCalled()
+  })
+
+  it("refuses to add leave when enrollment is removed inside the transaction (E Low-1)", async () => {
+    // 交易外選課檢查通過、交易內以 FOR SHARE 重查時已被退選，必須拒絕寫入。
+    lockState.enrollmentRemoved = true
+
+    const response = asResponse(
+      await addLeave(
+        jsonRequest("http://localhost:3000/api/leave", "POST", {
+          sessionId: "session-1",
+          studentId: "student-1",
+          reason: "病假"
+        })
+      )
+    )
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: "學生未選修此課程" })
     expect(mocks.leaveRecordCreate).not.toHaveBeenCalled()
     expect(mocks.attendanceRecordUpsert).not.toHaveBeenCalled()
   })

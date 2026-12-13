@@ -39,6 +39,10 @@ describe("low-entropy checks stay in sync (A Low-2 / B Low-2)", () => {
       // 第五輪 A L1：17 字元以上單元的重複也要攔（兩邊規則一致）。
       "a1b2c3d4e5f6g7h8i".repeat(3),
       "k7Qw9x2ZpL4mN8vB3tR6yH1j".repeat(2),
+      // 第六輪 A L1：重複單元前多一個字元前綴也要攔（兩邊規則一致）。
+      `X${"s3cr3t-k3y-2026!".repeat(3)}`,
+      `q${"a1b2c3d4e5f6g7h8i".repeat(3)}`,
+      `prefix-${"k7Qw9x2ZpL4mN8vB3tR6yH1j".repeat(2)}`,
       "1234567890".repeat(5),
       "qwertyuiop".repeat(5),
       "asdfghjkl".repeat(5),

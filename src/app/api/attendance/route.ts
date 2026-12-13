@@ -2,7 +2,7 @@ import type { AttendanceSession } from "@prisma/client"
 import { ApiRouteError, error, handleRouteError, json, parseJson, requireUser } from "@/lib/api"
 import { withAuditTransaction } from "@/lib/audit"
 import { evaluateConnectionAccess } from "@/lib/connection-access"
-import { lockCourse } from "@/lib/course-lifecycle"
+import { lockCourse, lockEnrollment } from "@/lib/course-lifecycle"
 import { normalizeEmail } from "@/lib/email"
 import { verifyToken } from "@/lib/hmac"
 import { lookupIpinfo } from "@/lib/ipinfo"
@@ -246,15 +246,12 @@ export async function POST(request: Request) {
         }
         assertCheckinToken(parsed.data.token, session.id, currentSession, attendedAt.getTime())
 
-        // 選課交易內重查（E L2）：交易外的選課檢查與交易提交之間，
+        // 選課交易內重查（E L2／Low-2）：交易外的選課檢查與交易提交之間，
         // 學生可能被退選；只憑交易外的快照會讓已退選的學生完成點名。
-        // 放在認領之前：退選的失敗嘗試不得燒掉 token。
-        const enrollmentInTransaction = await tx.courseEnrollment.findUnique({
-          where: {
-            studentId_courseId: { studentId: attendee.id, courseId: session.courseId }
-          }
-        })
-        if (!enrollmentInTransaction) {
+        // 放在認領之前：退選的失敗嘗試不得燒掉 token。重查以 FOR SHARE
+        // 鎖選課列（見 lockEnrollment），退選交易在寫入前無法插隊。
+        const enrolledInTransaction = await lockEnrollment(tx, attendee.id, session.courseId)
+        if (!enrolledInTransaction) {
           throw new ApiRouteError("學生未選修此課程", 404, {
             code: "NOT_ENROLLED",
             courseId: session.courseId,

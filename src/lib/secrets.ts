@@ -71,21 +71,45 @@ function hasSequentialRun(value: string): boolean {
  *   17 字元以上單元的重複——例如 "a1b2c3d4e5f6g7h8i" 重複 3 次，
  *   不同字元 17 種、Shannon 熵約 4.1 位元，舊規則「單元 ≤16」攔不住，
  *   但實際資訊量只有 17 字元；隨機密鑰不會是某個單元的精確重複，
- *   不受影響）；
+ *   不受影響）。前綴偏移也算：重複單元前多一個或幾個字元
+ *   （"X" + "s3cr3t-k3y-2026!".repeat(3)）仍是同一單元的重複，
+ *   只要週期尾巴佔全長至少一半即判定（見 hasRepeatedUnit）；
  * - 含有 8 字元以上的常見數字／字母／鍵盤序列片段；
  * - 字元分佈極度偏態，每字元 Shannon 熵低於 3 位元。
  * 隨機產生的 base64／hex／字母數字密鑰（每字元熵約 4–6 位元）不受影響。
  */
 export function isLowEntropySecret(value: string): boolean {
   if (new Set(value).size < 8) return true
-  for (let unitLength = 1; unitLength <= Math.floor(value.length / 2); unitLength += 1) {
-    const unit = value.slice(0, unitLength)
-    if (unit.repeat(Math.ceil(value.length / unitLength)).slice(0, value.length) === value) {
-      return true
-    }
-  }
+  // 由某個單元重複組成（A L1）：舊檢查只認「從第 0 字元起」的重複單元，
+  // 前綴一個字元（"X" + "s3cr3t-k3y-2026!".repeat(3)）即可繞過。改為
+  // 檢查任意偏移處開始的週期尾巴：從偏移 o 起的整段尾巴是某個單元的重複，
+  // 且尾巴至少佔全長一半（隨機密鑰尾端偶爾出現 "=="、"aaa" 這類短重複
+  // 不算；半數以上被單一單元佔據才算低熵）。偏移 0 即為原本的整串檢查。
+  if (hasRepeatedUnit(value)) return true
   if (hasSequentialRun(value)) return true
   return shannonEntropyPerChar(value) < 3
+}
+
+/**
+ * 是否存在一個單元 u，使從某個偏移 o 開始的尾巴（至少佔全長一半、
+ * 至少兩個完整單元）完全由 u 的重複組成。隨機密鑰的尾巴不會是精確
+ * 週期，不受影響；base64  padding 的 "==" 只有兩個字元，不到一半，
+ * 也不受影響。
+ */
+function hasRepeatedUnit(value: string): boolean {
+  const length = value.length
+  for (let unitLength = 1; unitLength <= Math.floor(length / 2); unitLength += 1) {
+    for (let offset = 0; offset + 2 * unitLength <= length; offset += 1) {
+      const tailLength = length - offset
+      if (tailLength * 2 < length) break
+      const unit = value.slice(offset, offset + unitLength)
+      const tail = value.slice(offset)
+      if (unit.repeat(Math.ceil(tailLength / unitLength)).slice(0, tailLength) === tail) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 export function validateSecret(

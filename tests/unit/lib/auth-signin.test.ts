@@ -181,3 +181,28 @@ describe("signIn callback", () => {
     expect(prismaMock.account.deleteMany).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("signOut event", () => {
+  function signOutEvent() {
+    return captured.config.events.signOut({ session: { userId: "user-1" } })
+  }
+
+  it("revokes an unused Turnstile verification on native sign-out (C Low-1)", async () => {
+    // 原生登出（Auth.js /api/auth/signout）之前不會作廢未用的單次驗證紀錄，
+    // 同一瀏覽器的下一位使用者仍可用它登入；signOut 事件必須順手作廢。
+    withValidTurnstileProof()
+    await signOutEvent()
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ identifier: "turnstile-verification" })
+      })
+    )
+  })
+
+  it("still completes sign-out when there is no verification record", async () => {
+    withoutTurnstileProof()
+    await expect(signOutEvent()).resolves.toBeUndefined()
+    // 沒有 cookie 可作廢時，不應把登出本身擋下。
+    expect(prismaMock.verificationToken.deleteMany).not.toHaveBeenCalled()
+  })
+})

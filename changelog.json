@@ -66,6 +66,14 @@
         {
           "tag": "warning",
           "text": "已知限制見 docs/security-known-limitations.md：新增 M4（spool 滿載丟棄事件，建議對 event_spool_full 告警）、M6（cron 主機白名單限制）、H1（舊姓名綁定管理員清查步驟）。docker/docker-compose.local.yml 的 app image 發版時須同步改為 v0.14.0。"
+        },
+        {
+          "tag": "fixed",
+          "text": "第六輪 Code Review 修復：DATABASE_URL 重複查詢參數（?sslmode=require&sslmode=disable 等）不再只檢查第一個值，host／hostaddr／sslmode 重複出現即拒絕連線，pg 取最後一個值造成的 TLS 繞過已堵住；鍵值格式空值不再覆寫已有的非空值（與 libpq 語義一致）；低熵檢查改為任意偏移處的重複單元（前綴字元不再能繞過）；點名、手動補登與請假的交易內選課重查改以 FOR SHARE 鎖選課列；Ragic status 唯讀端點改走交易內重查角色；Auth.js 原生登出也會作廢未用的 Turnstile 單次驗證紀錄；排程腳本把目標路徑釘在預期內部端點，log-retention 輸出 Turnstile 清理筆數且清理失敗時以非零結束碼收尾；日誌脫敏補裸參數 session= 與長於 code 本身的 access_code 等形式。"
+        },
+        {
+          "tag": "warning",
+          "text": "已知限制見 docs/security-known-limitations.md：新增 A L4（其餘管理員／工作人員唯讀 GET 仍只有路由層快照，v0.15 一致性待辦）；M6 更新為路徑已釘選；A-B1 補充說明登出作廢範圍與 /login 驗證後放棄登入的 5 分鐘窗口。"
         }
       ]
     },

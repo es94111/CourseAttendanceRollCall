@@ -148,6 +148,14 @@ export function enforceDatabaseTls(connectionString: string): string {
     throw new Error("DATABASE_URL 連線遠端資料庫必須使用 sslmode=require（或改用 URL 格式）")
   }
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return connectionString
+  // 重複參數（B-1／D-6R1）：pg 取最後一個值，searchParams.get() 取第一個——
+  // ?sslmode=require&sslmode=disable 會讓檢查看到 require、實際連線用
+  // disable，TLS 強制被靜默繞過。host／hostaddr／sslmode 任一重複出現
+  // 即直接拒絕，不要猜驅動語義；弱值排頭本來就是安全的（set 會折疊），
+  // 問題只在強值排頭＋弱值排尾。
+  if (hasDuplicateSearchParams(url, ["host", "hostaddr", "sslmode"])) {
+    throw new Error("DATABASE_URL 的 host／hostaddr／sslmode 參數重複出現，拒絕連線")
+  }
   const { effective: host, inconsistent } = resolveDatabaseHosts([
     url.searchParams.get("hostaddr"),
     url.searchParams.get("host"),
@@ -170,6 +178,8 @@ export function databaseUrlRequiresTls(connectionString: string): boolean {
   if (!connectionString) return false
   try {
     const url = new URL(connectionString)
+    // 與 enforceDatabaseTls 同理：重複參數時 fail-closed，視為需要 TLS。
+    if (hasDuplicateSearchParams(url, ["host", "hostaddr", "sslmode"])) return true
     const { effective: host, inconsistent } = resolveDatabaseHosts([
       url.searchParams.get("hostaddr"),
       url.searchParams.get("host"),
@@ -193,6 +203,15 @@ export function databaseUrlRequiresTls(connectionString: string): boolean {
 
 // 已經足夠強的 sslmode（D Low-2）：enforce 時保留原值，不要降級成 require。
 const STRONG_SSL_MODES = new Set(["require", "verify-ca", "verify-full"])
+
+/**
+ * 指定查詢參數是否重複出現（B-1／D-6R1）：URLSearchParams.get() 只讀第一個值，
+ * 但 pg 的解析器逐項覆寫、以後值為準；只檢查第一個值等於只檢查攻擊者
+ * 寫在前面的那一個。重複出現本身即視為可疑，直接由呼叫端拒絕／fail-closed。
+ */
+function hasDuplicateSearchParams(url: URL, names: string[]): boolean {
+  return names.some((name) => url.searchParams.getAll(name).length > 1)
+}
 
 /**
  * 實際連線目標（B Low-2）：libpq 以 hostaddr 優先於 host 連線，URL 查詢
@@ -267,6 +286,10 @@ export function parseKeyValueConnectionString(
     if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
       value = value.slice(1, -1).replaceAll("''", "'")
     }
+    // 空值不覆寫已有的非空值（D-6R2）：libpq 對重複關鍵字取「最後一個非空值」，
+    // 無條件以後值覆寫會讓 `host=db.example.edu host=` 被誤判為未設主機而放行、
+    // `PASSWORD=<佔位值> PASSWORD=` 讓佔位密碼檢查漏判。
+    if (value === "" && key in result) continue
     result[key] = value
   }
   return result

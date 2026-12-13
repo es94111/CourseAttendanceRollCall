@@ -191,13 +191,21 @@ describe("POST /api/attendance — same-IP limit", () => {
 
     expect(response.status).toBe(429)
     expect((await response.json()).code).toBe("IP_SHARE_LIMIT_EXCEEDED")
-    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(3)
+    // $queryRaw 呼叫順序：課程鎖、advisory 鎖、場次鎖、選課鎖（第六輪
+    // E Low-2：選課重查改以 FOR SHARE 鎖選課列，排在場次鎖之後、IP 計數之前）。
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(4)
     const [advisoryLock, ...parameters] = prismaMock.$queryRaw.mock.calls[1]
     const [sessionLock] = prismaMock.$queryRaw.mock.calls[2]
+    const [enrollmentLock] = prismaMock.$queryRaw.mock.calls[3]
     expect(String(advisoryLock)).toContain("pg_advisory_xact_lock")
     expect(String(sessionLock)).toContain("FOR SHARE")
+    expect(String(enrollmentLock)).toContain("course_enrollments")
+    expect(String(enrollmentLock)).toContain("FOR SHARE")
     expect(parameters).toEqual([SESSION_ID, "192.0.2.10"])
     expect(prismaMock.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
+      prismaMock.attendanceRecord.count.mock.invocationCallOrder[0]
+    )
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[3]).toBeLessThan(
       prismaMock.attendanceRecord.count.mock.invocationCallOrder[0]
     )
     expect(prismaMock.attendanceRecord.create).not.toHaveBeenCalled()
@@ -745,11 +753,14 @@ describe("POST /api/attendance — v0.14.0 安全修復 (H1/H2)", () => {
   it("rejects check-in when enrollment is removed inside the transaction (E L2)", async () => {
     stubHappyPath()
     prismaMock.attendanceRecord.findUnique.mockResolvedValue(null)
-    // 交易外檢查時仍在選課、交易內重查時已被退選：第一次回傳選課、
-    // 第二次（交易內）回傳 null，點名必須被擋下且不得認領 token。
-    prismaMock.courseEnrollment.findUnique
-      .mockResolvedValueOnce({ id: "enroll-1" })
-      .mockResolvedValueOnce(null)
+    // 交易外檢查時仍在選課；交易內以 FOR SHARE 重查時已被退選（空陣列），
+    // 點名必須被擋下且不得認領 token。$queryRaw 呼叫順序：課程鎖、場次鎖、
+    // 選課鎖（第六輪 E Low-2：重查改以 FOR SHARE 鎖選課列）。
+    const sessionRow = [makeSession()]
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce(sessionRow)
+      .mockResolvedValueOnce(sessionRow)
+      .mockResolvedValueOnce([])
 
     const response = await callPost(makeRequest(generateToken(SESSION_ID)))
 

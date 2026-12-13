@@ -65,8 +65,8 @@ export function StudentImportDialog({ courseId }: { courseId?: string }) {
           <strong>{file ? file.name : t("選擇 CSV 檔案", "Choose a CSV file")}</strong>
           <small>
             {t(
-              "必須包含「姓名」；未填 Google Email 的學生於同課程姓名唯一時可自動綁定，若同名需由管理員補齊 Google Email 後才能簽到",
-              "A “姓名” (name) column is required. Students without a Google email can be linked automatically when their name is unique in the course; students with duplicate names need an administrator to add their Google email before they can check in"
+              "必須包含「姓名」；未填 Google Email 的學生無法簽到，需管理員補齊 Google Email 後才能簽到",
+              "A “姓名” (name) column is required. Students without a Google email cannot check in; an administrator must add their Google email first"
             )}
           </small>
         </span>

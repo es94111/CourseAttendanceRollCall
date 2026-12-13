@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma"
 import { isTurnstileEnabledSafe, isTurnstileRequired } from "@/lib/turnstile"
 import {
   consumeTurnstileVerification,
+  revokeTurnstileVerification,
   TURNSTILE_VERIFICATION_COOKIE,
   type TurnstileVerificationClient
 } from "@/lib/turnstile-verification"
@@ -230,6 +231,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       })
     },
     async signOut(message) {
+      // 原生登出路徑（C Low-1）：之前只有 POST /api/auth/secure-signout
+      // 會作廢未用的 Turnstile 單次驗證紀錄；直接走 Auth.js /api/auth/signout
+      // 登出時紀錄與 cookie 會留下來，同一瀏覽器的下一位使用者在 5 分鐘內
+      // 仍可用它登入。signOut 事件在兩條登出路徑都會觸發，在此順手作廢
+      //（best-effort，失敗不影響登出本身）；secure-signout 呼叫 signOut
+      // 時會再作廢一次，第二次回傳 false，無副作用。
+      await revokeTurnstileVerification(
+        await readTurnstileVerificationCookie(),
+        prisma as unknown as TurnstileVerificationClient
+      ).catch(() => undefined)
       const session = "session" in message ? message.session : null
       const userId =
         session && typeof session === "object" && "userId" in session
