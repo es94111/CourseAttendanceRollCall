@@ -15,7 +15,7 @@
 1. 先跑 migration（2 個新 migration，依序）：
    - `20261213010000_grace_period_default_5`：`sessions.gracePeriodSeconds` 預設值改 5（既有場次已存的值不變）。
    - `20261213020000_qr_token_use_per_user_claim`：`qr_token_uses` 主鍵改為 `(tokenHash, userId)`。
-   未跑 migration 即部署，開場與點名會 500。
+   未跑 migration 即部署，新行為不生效（寬限仍為 60 秒、認領仍為全域單次），點名可能異常；請先跑 migration。
 2. `docker/docker-compose.local.yml` 的 app image 已同步改為 `v0.14.1`。
 3. 其餘部署條件與 v0.14.0 相同：`NEXTAUTH_SECRET` 與 `QR_SECRET` 須為不同真實隨機值、本地 compose 需 `POSTGRES_PASSWORD`、正式環境未設 Turnstile 時登入會被拒絕。
 
