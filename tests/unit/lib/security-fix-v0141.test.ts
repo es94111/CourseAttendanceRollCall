@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 import { generateToken, verifyToken } from "@/lib/hmac"
 import { claimQrToken, resetQrTokenPurgeThrottleForTests } from "@/lib/qr-token-use"
@@ -44,6 +45,17 @@ describe("grace period default 5 seconds (v0.14.1)", () => {
     expect(verifyToken(token, 5, issuedAt + 21_000, 15).valid).toBe(false)
     // 管理員指定 30 秒時以指定值為準：+44 秒仍有效。
     expect(verifyToken(token, 30, issuedAt + 44_000, 15).valid).toBe(true)
+  })
+
+  it("migration alters attendance_sessions, not the Auth.js sessions table", () => {
+    const sql = readFileSync(
+      "prisma/migrations/20261213010000_grace_period_default_5/migration.sql",
+      "utf8"
+    )
+    expect(sql).toContain(
+      'ALTER TABLE "attendance_sessions" ALTER COLUMN "gracePeriodSeconds" SET DEFAULT 5;'
+    )
+    expect(sql).not.toMatch(/ALTER TABLE "sessions"/)
   })
 })
 

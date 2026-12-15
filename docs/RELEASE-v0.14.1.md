@@ -13,7 +13,8 @@
 ## 部署前必做
 
 1. 先跑 migration（2 個新 migration，依序）：
-   - `20261213010000_grace_period_default_5`：`sessions.gracePeriodSeconds` 預設值改 5（既有場次已存的值不變）。
+   - `20261213010000_grace_period_default_5`：`attendance_sessions.gracePeriodSeconds` 預設值改 5（既有場次已存的值不變）。
+   - 復原說明：此 migration 初版誤寫 Auth.js 的 `sessions` 表（無 `gracePeriodSeconds` 欄位），對正確 schema 不可能成功套用，只會留下 failed migration 紀錄（P3009）；若某 DB 已跑過舊版，需先 `prisma migrate resolve --rolled-back 20261213010000_grace_period_default_5` 再重新 deploy。
    - `20261213020000_qr_token_use_per_user_claim`：`qr_token_uses` 主鍵改為 `(tokenHash, userId)`。
    未跑 migration 即部署，新行為不生效（寬限仍為 60 秒、認領仍為全域單次），點名可能異常；請先跑 migration。
 2. `docker/docker-compose.local.yml` 的 app image 已同步改為 `v0.14.1`。
