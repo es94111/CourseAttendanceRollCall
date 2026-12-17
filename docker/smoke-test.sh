@@ -122,7 +122,7 @@ docker run -d --name "$probe" --network "$network" --entrypoint node \
   const assert = require("node:assert/strict")
   async function readStream(path, event) {
     const response = await fetch(`http://${process.env.APP_HOST}:3000${path}`, {
-      headers: { cookie: `__Secure-authjs.session-token=${process.env.SMOKE_SESSION}` },
+      headers: { cookie: `__Secure-authjs.session-token=${process.env.SMOKE_SESSION}`, "sec-fetch-site": "same-origin" },
       signal: AbortSignal.timeout(45000)
     })
     assert.equal(response.status, 200)
