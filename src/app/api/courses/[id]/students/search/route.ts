@@ -42,13 +42,12 @@ export async function GET(request: Request, props: any) {
     return error("請輸入 1 到 64 個字的姓名或學號", 400, { ...meta, code: "VALIDATION_ERROR" })
   }
   try {
-    // 單字採完整比對（equals）：不要對它套 LIKE 跳脫（B Low-6）——
-    // escapeLikePattern 會把查詢裡的 %、_、\ 前面加上反斜線，equals
-    // 不走 LIKE，跳脫後的字串反而查不到原本的姓名／學號（例如學號含
-    // 底線時）。只有多字 contains（走 LIKE）才需要跳脫。
+    // 單字採完整比對（equals）、多字 contains；兩者 mode insensitive 在
+    // PostgreSQL 都翻成 ILIKE，% 與 _ 都是萬用字元，必須一律跳脫，
+    // 否則單字搜尋 "%" 會列舉全部未選課學生。
     const filter =
       Array.from(query).length === 1
-        ? { equals: query, mode: "insensitive" as const }
+        ? { equals: escapeLikePattern(query), mode: "insensitive" as const }
         : { contains: escapeLikePattern(query), mode: "insensitive" as const }
     const rows = await prisma.student.findMany({
       where: {
