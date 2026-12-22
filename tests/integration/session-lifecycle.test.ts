@@ -88,6 +88,7 @@ import { POST as reopenSession } from "@/app/api/sessions/[id]/reopen/route"
 import { PATCH as changeSessionSettings } from "@/app/api/sessions/[id]/route"
 import { GET as sessionStream } from "@/app/api/sessions/[id]/stream/route"
 import { POST as voidSession } from "@/app/api/sessions/[id]/void/route"
+import { hashSessionToken } from "@/lib/auth-session"
 
 const COURSE_ID = "course-1"
 const SESSION_ID = "session-1"
@@ -260,6 +261,10 @@ describe("GET /api/sessions/[id]/stream — administrator session lifetime", () 
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       expect(decoder.decode((await reader.read()).value)).toContain("event: qrcode_update")
+      // 資料庫只存雜湊：查詢條件不可是 cookie 原文。
+      expect(prismaMock.session.findUnique.mock.calls[0][0].where.sessionToken).toBe(
+        hashSessionToken("test-admin-session")
+      )
       expect(decoder.decode((await reader.read()).value)).toContain("event: attendance_count")
 
       await vi.advanceTimersByTimeAsync(15_000)

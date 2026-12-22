@@ -1,6 +1,38 @@
 {
-  "currentVersion": "0.14.1",
+  "currentVersion": "0.14.2",
   "releases": [
+    {
+      "version": "0.14.2",
+      "date": "2026-12-22",
+      "title": "登入 token 不再以原文保存、套件安全更新",
+      "type": "fixed",
+      "changes": [
+        {
+          "tag": "warning",
+          "text": "升級後所有人都要重新登入一次：資料庫遷移會刪除既有的登入狀態，並清空先前保存的 Google token，無法復原。請避開上課時間部署。"
+        },
+        {
+          "tag": "fixed",
+          "text": "資料庫只保存登入 token 的 SHA-256 雜湊值，取得資料庫或備份內容的人無法用它登入。Google 的 access、refresh、id token 沒有任何功能使用，不再保存。不需要新增環境變數。"
+        },
+        {
+          "tag": "fixed",
+          "text": "/api/auth/session 不再回傳登入 token 與多餘的帳號欄位，只提供使用者 id、角色、姓名、Email、頭像與到期時間。"
+        },
+        {
+          "tag": "fixed",
+          "text": "修正 v0.14.1 的寬限期資料庫遷移寫錯資料表而無法套用的問題。"
+        },
+        {
+          "tag": "fixed",
+          "text": "在課程頁搜尋既有學生時，單獨輸入 % 不再列出所有未選課學生，_ 也不再被當成萬用字元。"
+        },
+        {
+          "tag": "improved",
+          "text": "Next.js 升至 16.5.3、Node.js 升至 26.15.1，納入官方安全修補；其他套件、PostgreSQL 映像與 CI 掃描工具一併更新。"
+        }
+      ]
+    },
     {
       "version": "0.14.1",
       "date": "2026-12-13",

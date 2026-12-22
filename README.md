@@ -2,7 +2,7 @@
 
 以 Next.js（App Router）打造的全端課程點名系統。管理員可建立課程、匯入學生名單、開啟動態 QR Code 點名 Session；學生使用 Google 帳號掃描 QR Code 完成點名。系統自動統計出席率，並支援含 PII 警告的 CSV 匯出與雙軌稽核日誌。
 
-> **目前版本**：0.13.6（開發中）
+> **目前版本**：0.14.2
 > **版本歷程**：[changelog.json](./changelog.json)
 > **功能規格**：[specs/001-course-attendance-rollcall/spec.md](./specs/001-course-attendance-rollcall/spec.md)
 > **實作計畫**：[specs/001-course-attendance-rollcall/plan.md](./specs/001-course-attendance-rollcall/plan.md)
@@ -71,7 +71,6 @@ npm run dev
 | `QR_SECRET` | ✅ | QR Code HMAC 簽章密鑰，**至少 32 字元**，獨立於 `NEXTAUTH_SECRET` | 產生方式：`openssl rand -base64 48` |
 | `ADMIN_EMAILS` | ✅ | 首次登入即指派為管理員的 Email 白名單，逗號分隔 | `admin@school.edu,dept@school.edu` |
 | `TZ` | 建議 | 應用程式時區，固定為 `Asia/Taipei` | 預設由 Dockerfile 設好 |
-| `AUTH_TRUST_HOST` | 選填 | 反向代理後若需顯式信任 host，可設 `true`；本專案已在 `src/lib/auth.ts` 設 `trustHost: true`，通常不需另外設定 | `true` |
 | `TRUSTED_PROXY_MODE` | 正式環境必須確認 | 決定從哪個標頭取得用戶端 IP（影響連線限制規則、同 IP 代簽上限與稽核紀錄）。設錯會讓用戶端可自行偽造 IP，見下方「[來源 IP 與反向代理](#來源-ip-與反向代理)」 | `cloudflare`（預設）／`forwarded`／`none` |
 | `RAGIC_ENABLED` | 選填 | 啟用 PostgreSQL → Ragic 單向同步 | `false` |
 | `RAGIC_BASE_URL`、`RAGIC_API_KEY`、`RAGIC_ACCOUNT`、`RAGIC_TAB_FOLDER`、`RAGIC_SHEET_INDEX` | 啟用 Ragic 時必填 | Ragic 官方線上 API 設定；API Key 僅放伺服器環境變數 | 依 Ragic 帳號與表單設定 |
@@ -263,7 +262,7 @@ ADMIN_EMAILS=admin@school.edu
 TZ=Asia/Taipei
 ```
 
-> **反向代理（Nginx／Caddy／Cloudflare）**：本專案在 `src/lib/auth.ts` 已設 `trustHost: true`，反代後仍可正確解析 host。如另有特殊環境，可再加 `AUTH_TRUST_HOST=true`。
+> **反向代理（Nginx／Caddy／Cloudflare）**：請將 `NEXTAUTH_URL` 設為對外網址。`src/lib/auth.ts` 只在已設定 `NEXTAUTH_URL`／`AUTH_URL` 或非正式環境時信任 host；正式環境未設定時會拒絕登入，`AUTH_TRUST_HOST` 不會改變這個行為。
 
 ##### 來源 IP 與反向代理
 
@@ -423,7 +422,7 @@ GRANT UPDATE (id) ON audit_logs, error_events TO rollcall_app;
 
 | 錯誤訊息 | 原因 | 解法 |
 |---------|------|------|
-| `UntrustedHost: Host must be trusted` | Auth.js 不信任請求的 host（多發生於反向代理後） | 確認 `src/lib/auth.ts` 內 `trustHost: true` 已啟用；或設環境變數 `AUTH_TRUST_HOST=true` |
+| `UntrustedHost: Host must be trusted` | 正式環境未設定對外網址 | 將 `NEXTAUTH_URL` 設為使用者實際開啟的網址（含 `https://`），再重新啟動 |
 | `redirect_uri_mismatch` (Google 400) | Google OAuth Client 未登記實際 callback URL | 到 Google Cloud Console 新增 `https://<host>/api/auth/callback/google` |
 | `The table public.accounts does not exist` | 資料庫從未跑過 migration | 確認容器使用最新 image（已內建啟動時 migrate），或用對應版本的 `migrator` 映像啟動遷移 |
 | `Server error: There is a problem with the server configuration` | NextAuth 必填環境變數缺失（最常見 `NEXTAUTH_SECRET`） | 檢查所有必填變數，重啟容器 |

@@ -1,7 +1,7 @@
-import { PrismaAdapter } from "@auth/prisma-adapter"
 import NextAuth from "next-auth"
 import Google from "next-auth/providers/google"
 import { writeAuditLogBestEffort } from "@/lib/audit"
+import { createAuthAdapter } from "@/lib/auth-adapter"
 import { extractEmailDomain } from "@/lib/auth-domain"
 import { hasVerifiedGoogleEmail } from "@/lib/auth-email-verified"
 import { resolveSignInRole } from "@/lib/auth-role"
@@ -48,7 +48,7 @@ async function loadAllowedEmailDomains(): Promise<string[]> {
 }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: PrismaAdapter(prisma),
+  adapter: createAuthAdapter(prisma),
   trustHost,
   // Database session 明確有效期：最長 7 天、每 1 天刷新一次過期時間。
   // 之前未設 maxAge/updateAge，session 依 Auth.js 預設行為可能長期有效，
@@ -198,12 +198,19 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
       return true
     },
+    // 回傳值就是 /api/auth/session 的內容，頁面上的 JavaScript 讀得到，因此逐欄
+    // 列出。傳入的 session 含有 sessionToken，直接回傳會讓 HttpOnly cookie 失去作用。
     async session({ session, user }) {
-      if (session.user) {
-        session.user.id = user.id
-        session.user.role = user.role
+      return {
+        expires: session.expires,
+        user: {
+          id: user.id,
+          role: user.role,
+          name: user.name,
+          email: user.email,
+          image: user.image
+        }
       }
-      return session
     }
   },
   events: {

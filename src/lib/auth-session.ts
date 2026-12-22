@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { getToken } from "next-auth/jwt"
 import {
   canAccessCourse,
@@ -8,6 +9,15 @@ import {
 import { prisma } from "@/lib/prisma"
 
 export const SESSION_TOKEN_COOKIE_NAME = `${process.env.NODE_ENV === "production" ? "__Secure-" : ""}authjs.session-token`
+
+/**
+ * 資料庫的 sessions.sessionToken 只存這個雜湊值（M8）。Auth.js 的 token 是
+ * randomUUID（122 位元隨機值），無法靠窮舉反推，不需要加鹽或另外保管金鑰。
+ * 凡是以 cookie 值查 sessions 表，都必須先經過這裡。
+ */
+export function hashSessionToken(sessionToken: string): string {
+  return createHash("sha256").update(sessionToken).digest("hex")
+}
 
 /**
  * SSE 串流的持續授權檢查：串流建立後權限可能被管理員收回（降權、移除課程存取、
@@ -33,7 +43,7 @@ export async function getStaffStreamSessionCheck(
   return async () => {
     if (!sessionToken) return false
     const session = await prisma.session.findUnique({
-      where: { sessionToken, userId },
+      where: { sessionToken: hashSessionToken(sessionToken), userId },
       select: {
         expires: true,
         user: {
