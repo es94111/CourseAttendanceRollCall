@@ -294,8 +294,8 @@ docker run -d \
 ### 方法四：CI/CD 自動建置與推送
 
 `.github/workflows/docker-ci.yml` 已設定：
-- PR、合併到 `main`、`v*` Tag 與每週排程都會測試並建置三個 AMD64 映像。尚未開 PR 的分支不會觸發，需要時可到 Actions 頁面手動執行。發布前，Trivy 會掃描實際要發布的 OCI 產物，並用相同產物驗證遷移及停機。掃描發現 HIGH／CRITICAL（包括尚無修補的漏洞）時，該次工作不會推送映像。
-- 只有 `main` 與 `v*` Tag 會發布映像。測試、掃描與啟停驗證全部通過後，獨立的 `Publish images` 工作才將相同 digest 發布到 GHCR。若已設定 Docker Hub 的兩項 Secret，也會同步發佈到 Docker Hub。
+- PR、合併到 `main`、`v*` Tag 與每週排程都會測試，並為 AMD64 與 ARM64 各建置三個映像。兩種架構都在原生執行機上建置、掃描與驗證。尚未開 PR 的分支不會觸發，需要時可到 Actions 頁面手動執行。發布前，Trivy 會掃描實際要發布的 OCI 產物，並用相同產物驗證遷移及停機。掃描發現 HIGH／CRITICAL（包括尚無修補的漏洞）時，該次工作不會推送映像。
+- 只有 `main` 與 `v*` Tag 會發布映像。測試與兩種架構的掃描、啟停驗證全部通過後，獨立的 `Publish images` 工作才將兩種架構合成同一個標籤，發布到 GHCR。主機拉取時會自動取得符合自己架構的版本；`v0.14.2` 與更早的版本標籤只有 AMD64。若已設定 Docker Hub 的兩項 Secret，也會同步發佈到 Docker Hub。
 - 預設 `runner` 沿用 `main`、`sha-<commit>`、`latest` 與版本標籤。其餘兩個目標在同一標籤後加 `-web` 或 `-migrator`，例如 `v0.13.5-web`。
 
 需在 GitHub Repo Settings → Secrets 設定（選填）：
