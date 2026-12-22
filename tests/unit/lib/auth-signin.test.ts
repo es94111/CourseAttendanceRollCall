@@ -23,13 +23,15 @@ vi.mock("next/headers", () => ({
   headers: vi.fn(async () => new Headers())
 }))
 vi.mock("next-auth/providers/google", () => ({ default: (options: unknown) => options }))
-vi.mock("@auth/prisma-adapter", () => ({ PrismaAdapter: () => ({}) }))
+const baseAdapterMock = vi.hoisted(() => ({ getSessionAndUser: vi.fn(async () => null) }))
+vi.mock("@auth/prisma-adapter", () => ({ PrismaAdapter: () => baseAdapterMock }))
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 vi.mock("@/lib/audit", () => ({ writeAuditLogBestEffort: vi.fn(async () => undefined) }))
 vi.mock("@/lib/error-events", () => errorEventsMock)
 
 import "@/lib/auth"
 import { hasVerifiedGoogleEmail } from "@/lib/auth-email-verified"
+import { hashSessionToken } from "@/lib/auth-session"
 import { buildTurnstileVerificationProof } from "@/lib/turnstile-verification"
 
 const googleAccount = { provider: "google", providerAccountId: "google-sub-1" }
@@ -204,6 +206,13 @@ describe("signOut event", () => {
     await expect(signOutEvent()).resolves.toBeUndefined()
     // 沒有 cookie 可作廢時，不應把登出本身擋下。
     expect(prismaMock.verificationToken.deleteMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("database adapter", () => {
+  it("looks sessions up by hash, not by the cookie value", async () => {
+    await captured.config.adapter.getSessionAndUser("cookie-value")
+    expect(baseAdapterMock.getSessionAndUser).toHaveBeenCalledWith(hashSessionToken("cookie-value"))
   })
 })
 
