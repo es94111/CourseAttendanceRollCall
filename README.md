@@ -295,9 +295,9 @@ docker run -d \
 ### 方法四：CI/CD 自動建置與推送
 
 `.github/workflows/docker-ci.yml` 已設定：
-- PR、分支 push、`v*` Tag 與每週排程都會測試並建置三個 AMD64 映像。發布前，Trivy 會掃描實際要發布的 OCI 產物，並用相同產物驗證遷移及停機。掃描發現 HIGH／CRITICAL（包括尚無修補的漏洞）時，該次工作不會推送映像。
-- 分支與版本推送會將通過檢查的相同 digest 發布到 GHCR。若已設定 Docker Hub 的兩項 Secret，也會同步發佈到 Docker Hub。
-- 預設 `runner` 沿用分支、`sha-<commit>`、`latest` 與版本標籤。其餘兩個目標在同一標籤後加 `-web` 或 `-migrator`，例如 `v0.13.5-web`。
+- PR、合併到 `main`、`v*` Tag 與每週排程都會測試並建置三個 AMD64 映像。尚未開 PR 的分支不會觸發，需要時可到 Actions 頁面手動執行。發布前，Trivy 會掃描實際要發布的 OCI 產物，並用相同產物驗證遷移及停機。掃描發現 HIGH／CRITICAL（包括尚無修補的漏洞）時，該次工作不會推送映像。
+- 只有 `main` 與 `v*` Tag 會發布映像。測試、掃描與啟停驗證全部通過後，獨立的 `Publish images` 工作才將相同 digest 發布到 GHCR。若已設定 Docker Hub 的兩項 Secret，也會同步發佈到 Docker Hub。
+- 預設 `runner` 沿用 `main`、`sha-<commit>`、`latest` 與版本標籤。其餘兩個目標在同一標籤後加 `-web` 或 `-migrator`，例如 `v0.13.5-web`。
 
 需在 GitHub Repo Settings → Secrets 設定（選填）：
 - `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`：若要推送至 Docker Hub

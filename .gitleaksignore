@@ -1,0 +1,12 @@
+# 單元測試內手寫的假密鑰，不是真實憑證。只排除下列特定 commit 的特定行，
+# 其他位置與之後的 commit 照常掃描。格式：commit:檔案:規則:行號
+03b682353bde4f8318d7eb3b3de806ef6eac01f3:tests/unit/lib/security-fix-v014-round4.test.ts:generic-api-key:140
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:100
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:105
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:112
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:117
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:118
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:123
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:157
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014-round2.test.ts:generic-api-key:99
+c03c9bbd22193ffc13b514f09f37184cb4c95ae2:tests/unit/lib/security-fix-v014.test.ts:generic-api-key:48
