@@ -1,20 +1,24 @@
 name: Docker CI
 
+# 分支的變更由 pull_request 驗證；push 只處理 main 與發版 tag，
+# 否則同一個 commit 會完整跑兩次。
 on:
   pull_request:
-    branches:
-      - "**"
   push:
-    branches:
-      - "**"
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
   schedule:
     - cron: "0 3 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# PR 有新 commit 時取消舊的執行。main 與 tag 依序執行、不中斷，
+# 避免較舊的 commit 較晚發布而蓋掉 latest。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # CI 測試資料庫密碼改用每次執行唯一的 run_id 衍生值（L11），不再寫死弱密碼。
@@ -32,9 +36,11 @@ jobs:
   test:
     name: Test and Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        # 與 docker-compose.yml、smoke-test.sh 同一個映像；更新 digest 時三處一起改。
+        image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
         env:
           POSTGRES_USER: retention_test
           POSTGRES_PASSWORD: ci-${{ github.run_id }}
@@ -43,9 +49,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U retention_test -d retention_test"
-          --health-interval 5s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,20 +92,105 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
+  # 與 test 同時進行。這個工作會執行 PR 的程式碼，因此只有讀取權限，
+  # 也不接觸 Docker Hub 密鑰；發布由下方的 publish 負責。
   docker:
     name: Build, scan and verify images
     runs-on: ubuntu-latest
-    needs: test
-    permissions:
-      contents: read
-      packages: write
+    timeout-minutes: 20
+    outputs:
+      runner: ${{ steps.scan.outputs.runner }}
+      web: ${{ steps.scan.outputs.web }}
+      migrator: ${{ steps.scan.outputs.migrator }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # runner 用完即丟，不必花時間清理 builder。
+          cleanup: false
+
+      - name: Docker labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+
+      - name: Prepare OCI output
+        run: |
+          mkdir -p "$RUNNER_TEMP/rollcall-images"
+          echo "ROLLCALL_OCI_DIR=$RUNNER_TEMP/rollcall-images" >> "$GITHUB_ENV"
+
+      - name: Build OCI images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: |
+            docker/docker-bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
+          # 上傳快取比建置本身還久，因此只有 main 寫入，PR 與 tag 讀取 main 的快取。
+          vars: |
+            OCI_DIR=${{ env.ROLLCALL_OCI_DIR }}
+            GHA_CACHE=true
+            GHA_CACHE_WRITE=${{ github.ref == 'refs/heads/main' }}
+          allow: fs.write=${{ env.ROLLCALL_OCI_DIR }}
+          no-cache: ${{ github.event_name == 'schedule' }}
+
+      - name: Set up Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+
+      - name: Scan the exact OCI images
+        id: scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in runner web migrator; do
+            layout="$ROLLCALL_OCI_DIR/$target"
+            trivy image --input "$layout" --platform linux/amd64 --scanners vuln \
+              --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1 --no-progress
+            digest="$(skopeo inspect --raw "oci:$layout" | sha256sum | cut -d ' ' -f 1)"
+            echo "$target=sha256:$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Verify container startup, migrations and shutdown
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in runner web migrator; do
+            skopeo copy --override-os linux --override-arch amd64 \
+              "oci:$ROLLCALL_OCI_DIR/$target" "docker-daemon:rollcall-ci:$target"
+          done
+          bash docker/smoke-test.sh rollcall-ci:runner rollcall-ci:web rollcall-ci:migrator
+
+      - name: Hand over the scanned images to publish
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rollcall-images
+          path: ${{ env.ROLLCALL_OCI_DIR }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish images
+    if: github.event_name == 'push'
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download the scanned images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rollcall-images
+          path: rollcall-images
 
       - name: Resolve image names
         id: images
@@ -120,7 +211,7 @@ jobs:
             fi
           } >> "$GITHUB_OUTPUT"
 
-      - name: Docker metadata
+      - name: Docker tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -132,51 +223,7 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Prepare OCI output
-        run: |
-          mkdir -p "$RUNNER_TEMP/rollcall-images"
-          echo "ROLLCALL_OCI_DIR=$RUNNER_TEMP/rollcall-images" >> "$GITHUB_ENV"
-
-      - name: Build OCI images
-        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
-        with:
-          source: .
-          files: |
-            docker/docker-bake.hcl
-            ${{ steps.meta.outputs.bake-file-labels }}
-          vars: |
-            OCI_DIR=${{ env.ROLLCALL_OCI_DIR }}
-            GHA_CACHE=true
-          allow: fs.write=${{ env.ROLLCALL_OCI_DIR }}
-          no-cache: ${{ github.event_name == 'schedule' }}
-
-      - name: Set up Trivy
-        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        with:
-          version: v0.77.0
-
-      - name: Scan the exact OCI images
-        shell: bash
-        run: |
-          set -euo pipefail
-          for target in runner web migrator; do
-            layout="$ROLLCALL_OCI_DIR/$target"
-            trivy image --input "$layout" --platform linux/amd64 --scanners vuln \
-              --severity HIGH,CRITICAL --ignore-unfixed=false --exit-code 1 --no-progress
-            skopeo inspect --raw "oci:$layout" | sha256sum | cut -d ' ' -f 1 > "$layout.sha256"
-          done
-
-      - name: Verify container startup, migrations and shutdown
-        shell: bash
-        run: |
-          for target in runner web migrator; do
-            skopeo copy --override-os linux --override-arch amd64 \
-              "oci:$ROLLCALL_OCI_DIR/$target" "docker-daemon:rollcall-ci:$target"
-          done
-          bash docker/smoke-test.sh rollcall-ci:runner rollcall-ci:web rollcall-ci:migrator
-
       - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -184,7 +231,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Login to Docker Hub
-        if: github.event_name == 'push' && steps.images.outputs.dockerhub == 'true'
+        if: steps.images.outputs.dockerhub == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: docker.io
@@ -192,25 +239,49 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Publish only the scanned OCI images
-        if: github.event_name == 'push'
         shell: bash
         env:
+          IMAGE_NAMES: ${{ steps.images.outputs.names }}
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST_RUNNER: ${{ needs.docker.outputs.runner }}
+          DIGEST_WEB: ${{ needs.docker.outputs.web }}
+          DIGEST_MIGRATOR: ${{ needs.docker.outputs.migrator }}
         run: |
           set -euo pipefail
+          declare -A digests=(
+            [runner]="$DIGEST_RUNNER" [web]="$DIGEST_WEB" [migrator]="$DIGEST_MIGRATOR"
+          )
           for target in runner web migrator; do
-            layout="$ROLLCALL_OCI_DIR/$target"
-            verified="$(cat "$layout.sha256")"
-            actual="$(skopeo inspect --raw "oci:$layout" | sha256sum | cut -d ' ' -f 1)"
-            test "$actual" = "$verified"
-            expected="sha256:$verified"
-            while IFS= read -r tag; do
-              [[ -n "$tag" ]] || continue
-              ref="$tag"
-              if [[ "$target" != runner ]]; then ref="$tag-$target"; fi
-              skopeo copy --all --preserve-digests --authfile "$HOME/.docker/config.json" \
-                --digestfile "$layout.published" "oci:$layout" "docker://$ref"
-              test "$(cat "$layout.published")" = "$expected"
-              echo "$ref@$expected" >> "$GITHUB_STEP_SUMMARY"
-            done <<< "$IMAGE_TAGS"
+            actual="sha256:$(skopeo inspect --raw "oci:rollcall-images/$target" | sha256sum | cut -d ' ' -f 1)"
+            test "$actual" = "${digests[$target]}"
           done
+
+          publish_registry() {
+            local name="$1" summary="$2" target tag ref published
+            published="$(mktemp)"
+            for target in runner web migrator; do
+              while IFS= read -r tag; do
+                [[ "$tag" == "$name:"* ]] || continue
+                ref="$tag"
+                if [[ "$target" != runner ]]; then ref="$tag-$target"; fi
+                skopeo copy --all --preserve-digests --retry-times 3 \
+                  --authfile "$HOME/.docker/config.json" \
+                  --digestfile "$published" "oci:rollcall-images/$target" "docker://$ref" || return 1
+                [[ "$(cat "$published")" == "${digests[$target]}" ]] || return 1
+                echo "$ref@${digests[$target]}" >> "$summary"
+              done <<< "$IMAGE_TAGS"
+            done
+          }
+
+          # 兩個映像庫互不相依，同時上傳。
+          mkdir -p summaries
+          pids=()
+          while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            publish_registry "$name" "summaries/${#pids[@]}" &
+            pids+=("$!")
+          done <<< "$IMAGE_NAMES"
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          cat summaries/* >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
