@@ -4,7 +4,7 @@ title = "Gitleaks config"
 useDefault = true
 
 # 注意:用「單數 [allowlist]」而非 [[allowlists]]/targetRules,
-# 否則 action 釘住的舊版 gitleaks(~8.24)會忽略此段。
+# 否則舊版 gitleaks(~8.24,即 action 未指定 GITLEAKS_VERSION 時的內建版本)會忽略此段。
 [allowlist]
 description = "Generated build artifacts contain deterministic hashes that trigger generic-api-key false positives."
 paths = [
