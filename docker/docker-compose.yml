@@ -2,7 +2,7 @@ services:
   db:
     # Postgres 映像釘 digest（L12）：tag 可被重新指向，digest 才是不可變版本。
     # 更新版本時請同步更新 digest（docker buildx imagetools inspect postgres:18-alpine）。
-    image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_DB: rollcall
       POSTGRES_USER: postgres
