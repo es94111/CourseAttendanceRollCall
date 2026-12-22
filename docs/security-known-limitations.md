@@ -33,7 +33,7 @@
   與 sessions GET／ragic status GET 一致；全面收緊超出 v0.14.0 範圍，
   本輪不改。
 
-## M8 — OAuth token 與 session token 明文存 DB（已修）
+## M8 — OAuth token 與 session token 明文存 DB（v0.14.2 已修）
 
 - 作法：`src/lib/auth-adapter.ts` 包裝 PrismaAdapter。
   - `Session.sessionToken` 只存 SHA-256，原文只在使用者的 HttpOnly cookie。
@@ -183,6 +183,6 @@
 ## 發版注意事項 — docker-compose.local.yml 版本
 
 - `docker/docker-compose.local.yml` 的 app image 目前已是
-  `es94111/courseattendancerollcall:v0.14.1`（v0.14.1 發版時同步改版）。
+  `es94111/courseattendancerollcall:v0.14.2`（v0.14.2 發版時同步改版）。
   下次發版時，記得同步把此處改為新版號，否則本地 compose 會繼續跑
   舊版映像。
