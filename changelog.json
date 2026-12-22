@@ -1,6 +1,22 @@
 {
-  "currentVersion": "0.14.2",
+  "currentVersion": "0.14.3",
   "releases": [
+    {
+      "version": "0.14.3",
+      "date": "2026-12-22",
+      "title": "Docker 映像新增 ARM64 版",
+      "type": "improved",
+      "changes": [
+        {
+          "tag": "improved",
+          "text": "Docker 映像同時提供 AMD64 與 ARM64 版，ARM 主機可直接使用，標籤名稱不變。點名功能與 v0.14.2 相同。"
+        },
+        {
+          "tag": "warning",
+          "text": "從 v0.14.1 或更早版本升級時，所有人都要重新登入一次，請避開上課時間部署。v0.14.2 與更早的映像只有 AMD64，ARM 主機無法用它們退版。"
+        }
+      ]
+    },
     {
       "version": "0.14.2",
       "date": "2026-12-22",
