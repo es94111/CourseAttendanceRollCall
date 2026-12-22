@@ -33,20 +33,22 @@
   與 sessions GET／ragic status GET 一致；全面收緊超出 v0.14.0 範圍，
   本輪不改。
 
-## M8 — OAuth token 與 session token 明文存 DB（未修，v0.15 待辦）
+## M8 — OAuth token 與 session token 明文存 DB（已修）
 
-- 現況：`Account.access_token / refresh_token / id_token` 與 `Session.sessionToken`
-  以明文存於 PostgreSQL。Auth.js PrismaAdapter 直接讀寫這些欄位，欄位級加密
-  （AES-256-GCM）需自訂 adapter 包裝加解密，改動牽涉登入、session 驗證與
-  token 刷新流程，v0.14.0 未做。
-- 補償措施（已做）：
-  - 檔案日誌脫敏（`src/lib/logger.ts`）：token / secret / password 類欄位一律
-    `[redacted]`，Email 與 IP 遮蔽，不經日誌輸出 token。
-  - 沒有任何 API 回傳 Account / Session token。
-  - DB 備份與日誌不得含 token；備份檔案的存取權限與加密由部署方負責。
-- 待辦（v0.15）：自訂 PrismaAdapter 包裝，在 `linkAccount` / `updateAccount` 寫入時
-  以 `TOKEN_ENCRYPTION_KEY`（環境變數提供，缺失時拒絕啟動）加密，讀取時解密；
-  並以 migration 輪替既有明文 token。
+- 作法：`src/lib/auth-adapter.ts` 包裝 PrismaAdapter。
+  - `Session.sessionToken` 只存 SHA-256，原文只在使用者的 HttpOnly cookie。
+    取得資料庫內容的人無法拿雜湊值當 cookie 登入。
+  - `Account.access_token / refresh_token / id_token` 不再寫入。本系統登入後
+    不呼叫 Google API，沒有程式讀取這些值，不保存比加密後保存更安全。
+  - `/api/auth/session` 只回傳使用者的 id、角色、姓名、Email、頭像與到期時間。
+    先前會連同 `sessionToken` 一起回傳，頁面上的 JavaScript 讀得到。
+- 為何不用原先規劃的 AES-256-GCM：雜湊沒有金鑰，不必新增
+  `TOKEN_ENCRYPTION_KEY`，也沒有金鑰外洩、遺失或輪替的問題。
+- 升級影響：migration `20261222000000_hash_login_tokens` 會刪除所有登入
+  session 並清空既有 OAuth token，所有人需重新登入一次。刻意不把舊 session
+  換算成雜湊保留：舊備份裡的明文 token 會因此繼續有效。
+- 殘留風險：升級前的資料庫備份仍含舊 token。舊 session token 在升級後已失效；
+  備份的存取權限與加密仍由部署方負責。
 
 ## M2 — CSP 仍含 script-src / style-src 'unsafe-inline'（框架限制）
 

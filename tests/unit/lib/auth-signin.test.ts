@@ -206,3 +206,34 @@ describe("signOut event", () => {
     expect(prismaMock.verificationToken.deleteMany).not.toHaveBeenCalled()
   })
 })
+
+describe("session callback", () => {
+  it("exposes only the listed fields, never the session token", async () => {
+    const expires = new Date("2026-12-29T00:00:00Z")
+    const dbUser = {
+      id: "user-1",
+      role: "admin",
+      name: "Admin",
+      email: "admin@example.test",
+      image: null,
+      emailVerified: null,
+      courseAccessRestricted: false
+    }
+    // Auth.js 的 database 策略會把整筆 session 資料列與 user 一起傳進來。
+    const result = await captured.config.callbacks.session({
+      session: { id: "s-1", sessionToken: "cookie-value", userId: "user-1", expires, user: dbUser },
+      user: dbUser
+    })
+
+    expect(result).toEqual({
+      expires,
+      user: {
+        id: "user-1",
+        role: "admin",
+        name: "Admin",
+        email: "admin@example.test",
+        image: null
+      }
+    })
+  })
+})

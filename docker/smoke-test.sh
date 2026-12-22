@@ -109,7 +109,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rollcall_
 INSERT INTO users (id, email, role, "updatedAt")
 VALUES ('smoke-admin', 'admin@example.test', 'admin', now());
 INSERT INTO sessions (id, "sessionToken", "userId", expires)
-VALUES ('smoke-auth', :'session_token', 'smoke-admin', now() + interval '5 minutes');
+VALUES ('smoke-auth', encode(sha256(convert_to(:'session_token', 'UTF8')), 'hex'), 'smoke-admin', now() + interval '5 minutes');
 INSERT INTO courses (id, name, "dayOfWeek", "startTime", "endTime", "updatedAt")
 VALUES ('smoke-course', 'Smoke test course', 1, '08:00', '10:00', now());
 INSERT INTO attendance_sessions (id, "courseId", "officialStartTime", "updatedAt")
