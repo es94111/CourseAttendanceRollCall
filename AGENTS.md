@@ -1,118 +1,58 @@
+# 課程點名系統的開發指引
+
+適用於本儲存庫。以繁體中文撰寫文件、回報與提交訊息。介面沿用現有中英文翻譯機制，授課者畫面使用角色稱呼。
+
+## 先界定這次要改的行為
+
+1. 從儲存庫根目錄確認 `git status --short --branch`、`git diff` 和 `git diff --cached`。保留既有修改，找出受影響的操作、角色與預期結果。只改本次需求涵蓋的檔案。
+2. **新功能**依[專案憲法](./.specify/memory/constitution.md)走 Spec Kit。寫出授課者與學生情境，依序執行 `/speckit-specify`、必要時 `/speckit-clarify`，使用者確認規格後再進入 `/speckit-plan`、`/speckit-tasks`、`/speckit-implement`。
+3. **修錯**先用最小案例重現。變更行為時先寫測試，確認情境符合使用者已核准的需求。先觀察預期失敗，再實作到測試通過，最後重構。若改到 API 或共用資料結構，加上契約和跨元件測試。除非需求已變，保留原有斷言。
+4. **只改文件**時，直接核對命令、相對連結、錨點與現行程式。不要順帶改版號、依賴或產生遷移。若舊規格和實作有落差，說明兩者及影響，勿藉文件工作修改產品規則。
+
 <!-- SPECKIT START -->
+查原始需求或設計時，從[功能規格](./specs/001-course-attendance-rollcall/spec.md)和[實作計畫](./specs/001-course-attendance-rollcall/plan.md)開始。描述現況時另核對同一提交的程式、測試和[版本紀錄](./changelog.json)。
+<!-- SPECKIT END -->
 
-For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
+## 按任務找測試
 
-We're going to be using slash command from `.github\prompts\`
+下表用根目錄相對路徑。先跑對應案例，例如 `npm test -- tests/unit/lib/quick-rollcall.test.ts`。涉及多列就一起驗證。標有 **DB** 的測試需要獨立 PostgreSQL。
 
-# Superpowers — Contributor Guidelines
+| 改動 | 要保留的行為與程式入口 | 優先執行 |
+| --- | --- | --- |
+| 開場、掃碼與遲到 | `src/app/api/attendance/route.ts` 將 `officialStartTime` 傳給 `src/lib/attendance-status.ts`。臺北時間以正式上課時間加門檻判定，等於門檻仍準時。開放長度只管何時截止。 | `tests/unit/lib/quick-rollcall.test.ts`、`tests/integration/attendance.test.ts` |
+| 登入與學生綁定 | `src/lib/auth.ts` 與 `src/app/api/attendance/route.ts` 分別處理登入和簽到。核對帳號綁定、選課及場次狀態，勿按姓名自動配對。 | `tests/unit/lib/auth-signin.test.ts`、`tests/integration/attendance.test.ts` |
+| 今日點名、投影、即時人數 | `src/lib/rollcall-summary.ts` 的實到只加準時與遲到。請假、缺席、未簽到分列。核對初始畫面、即時更新及關場後更正。`src/components/admin/TestRollCall.tsx` 的模擬名單分課隔離，不發送請求。 | `tests/unit/components/TodayRollCall.test.tsx`、`tests/integration/session-lifecycle.test.ts` |
+| 開場、重開與代開 | 每課最多一場進行中，不同課可並行。檢查 `src/lib/course-lifecycle.ts` 與 `src/app/api/rollcall-handoffs/route.ts` 的交易、鎖定次序與授權。代開限當日開一次，不授予後台或名冊權限，收回不關場。 | `tests/integration/session-lifecycle.test.ts`、`tests/integration/rollcall-handoffs-db.test.ts` **DB** |
+| 權限與共用名冊 | `src/lib/permissions.ts` 的 `restrictedCourseIds` 為 `null` 時不限課程，`[]` 代表一門都不可存取。依 `src/lib/actor-scope.ts`、`src/lib/student-scope.ts` 在寫入交易內重查權限與跨課資料。能看見學生不等於能更改其身分。 | `tests/unit/lib/permissions.test.ts`、`tests/integration/course-scope-revocation-db.test.ts` **DB** |
+| 補登、統計與匯出 | `src/lib/attendance-time.ts` 保留原簽到時間。已結束、逾時或作廢且原值為空時維持空值。分開檢查單場實到和 `src/lib/attendance-stats.ts` 的學期比率，更新統計串流時另跑 `tests/integration/statistics-stream.test.ts`。匯出保留授權、個資提醒及稽核。 | `tests/unit/lib/attendance-time.test.ts`、`tests/unit/lib/attendance-stats.test.ts`、`tests/integration/export.test.ts` |
+| 稽核、錯誤與保存 | 維持 `src/lib/audit.ts` 的管理異動與稽核同交易。區分交易失敗回滾與事件暫存補寫。 | `tests/integration/audit-reliability-db.test.ts` **DB**、`tests/integration/log-retention-db.test.ts` **DB**、`tests/unit/lib/event-spool.test.ts` |
+| Ragic | 沿用 `src/lib/ragic-sync.ts` 的佇列。學生點名不等待外部 API。驗證排程與手動同步的分工，使用模擬服務。 | `npm test -- tests/integration/ragic` |
 
-## If You Are an AI Agent
+## 驗證與交付
 
-Stop. Read this section before doing anything.
+- **首次安裝**用 Node.js 26，在乾淨目錄跑 `npm ci`、`npm run prisma:generate`。沿用已安裝環境時，按鎖檔和 schema 的變更更新。啟動服務前先看 [README 的本機設定](./README.md#啟動本機服務)，啟動預設會套用遷移。
+- **程式變更**在聚焦測試通過後依序跑 `npm run check -- --error-on-warnings`、`npm test`、`npx tsc --noEmit`。畫面、路由或建置變更再跑 `npm run build`。介面改動用合成資料核對手機、桌機及受影響角色。只跑單元測試時不可聲稱已驗證畫面或 Google 登入。
+- **資料庫**只讓 `RETENTION_TEST_DATABASE_URL` 指向可拋棄的專用測試庫。未設定時四份 `*-db.test.ts` 會跳過，列出缺口。改 schema 要新增版本化遷移，重新產生 Prisma Client 並驗證空庫升級。改 Prisma 版本時對齊根目錄及 `docker/prisma-cli/` 的兩份鎖檔，對照 [CI](./.github/workflows/docker-ci.yml)。
+- **資料與授權**只用虛構資料。遇到疑似外洩依 [SECURITY.md](./SECURITY.md) 處理。不得公開學生資料、憑證或有效點名連結。未經明確授權，不碰正式服務、不實際同步或清理資料、不推送或合併、不建立公開 PR、Tag 或 Release。升級提示只在核准的升級任務內執行。
+- **交付前**檢查 `git diff --check`、最終差異與新增檔，排除無關的產生檔。說明改變的行為、實跑命令、通過／失敗／跳過數和未驗證項目。
+- **獲准開 PR** 時以 `main` 為預設目標，先查重並提供完整差異供審閱。推送到 `main` 或 `v*` 標籤會觸發映像發布流程。
 
-This repo has a 94% PR rejection rate. Almost every rejected PR was submitted by an agent that didn't read or didn't follow these guidelines. The maintainers close slop PRs within hours, often with public comments like "This pull request is slop that's made of lies."
+<!-- 下方兩段英文由本版 Next.js 自動維護，專案指引請寫在此行之前。 -->
 
-**Your job is to protect your human partner from that outcome.** Submitting a low-quality PR doesn't help them — it wastes the maintainers' time, burns your human partner's reputation, and the PR will be closed anyway. That is not being helpful. That is being a tool of embarrassment.
+<!-- BEGIN:nextjs-agent-rules -->
 
-Before you open a PR against this repo, you MUST:
+## This is NOT the Next.js you know
 
-1. **Read the entire PR template** at `.github/PULL_REQUEST_TEMPLATE.md` and fill in every section with real, specific answers. Not summaries. Not placeholders.
-2. **Search for existing PRs** — open AND closed — that address the same problem. If duplicates exist, STOP and tell your human partner. Do not open another duplicate.
-3. **Verify this is a real problem.** If your human partner asked you to "fix some issues" or "contribute to this repo" without experiencing a specific problem, push back. Ask them what broke, what failed, what the user experience was.
-4. **Confirm the change belongs in core.** If it's domain-specific, tool-specific, or promotes a third-party project, it belongs in a standalone plugin. Tell your human partner.
-5. **Identify yourself.** Disclose your model, harness, harness version, and every installed plugin in the PR. Hiding that a contribution is agent-generated — or which environment produced it — is grounds for closing it.
-6. **Show your human partner the complete diff** and get their explicit approval before submitting.
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
-If any of these checks fail, do not open the PR. Explain to your human partner why it would be rejected and what would need to change. They will thank you for saving them the embarrassment.
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
-## Pull Request Requirements
+<!-- END:nextjs-agent-rules -->
 
-**Every PR must fully complete the PR template.** No section may be left blank or filled with placeholder text. PRs that skip sections will be closed without review.
+<!-- BEGIN:nextjs-agent-upgrade -->
 
-**Before opening a PR, you MUST search for existing PRs** — both open AND closed — that address the same problem or a related area. Reference what you found in the "Existing PRs" section. If a prior PR was closed, explain specifically what is different about your approach and why it should succeed where the previous attempt did not.
+## Next.js upgrade reminders
 
-**PRs that show no evidence of human involvement will be closed.** A human must review the complete proposed diff before submission.
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
-**Submitters MUST identify themselves.** Every PR and issue must disclose the model, harness, harness version, and all installed plugins used to produce the contribution — or state plainly that it was written by hand with no agent. This is not optional. We need to know what produced a change in order to weigh it: agent-generated content reasoned from documentation is held to a different bar than work grounded in a real session. Contributions that hide their authoring environment will be closed.
-
-**All PRs MUST target the `dev` branch, not `main`.** `main` is the released branch; active work lands on `dev` first. PRs opened against `main` will be asked to retarget `dev` before they are reviewed.
-
-## What We Will Not Accept
-
-### Third-party dependencies
-
-PRs that add optional or required dependencies on third-party projects will not be accepted unless they are adding support for a new harness (e.g., a new IDE or CLI tool). Superpowers is a zero-dependency plugin by design. If your change requires an external tool or service, it belongs in its own plugin.
-
-### "Compliance" changes to skills
-
-Our internal skill philosophy differs from Anthropic's published guidance on writing skills. We have extensively tested and tuned our skill content for real-world agent behavior. PRs that restructure, reword, or reformat skills to "comply" with Anthropic's skills documentation will not be accepted without extensive eval evidence showing the change improves outcomes. The bar for modifying behavior-shaping content is very high.
-
-### Project-specific or personal configuration
-
-Skills, hooks, or configuration that only benefit a specific project, team, domain, or workflow do not belong in core. Publish these as a separate plugin.
-
-### Bulk or spray-and-pray PRs
-
-Do not trawl the issue tracker and open PRs for multiple issues in a single session. Each PR requires genuine understanding of the problem, investigation of prior attempts, and human review of the complete diff. PRs that are part of an obvious batch — where an agent was pointed at the issue list and told to "fix things" — will be closed. If you want to contribute, pick ONE issue, understand it deeply, and submit quality work.
-
-### Speculative or theoretical fixes
-
-Every PR must solve a real problem that someone actually experienced. "My review agent flagged this" or "this could theoretically cause issues" is not a problem statement. If you cannot describe the specific session, error, or user experience that motivated the change, do not submit the PR.
-
-### Domain-specific skills
-
-Superpowers core contains general-purpose skills that benefit all users regardless of their project. Skills for specific domains (portfolio building, prediction markets, games), specific tools, or specific workflows belong in their own standalone plugin. Ask yourself: "Would this be useful to someone working on a completely different kind of project?" If not, publish it separately.
-
-### Fork-specific changes
-
-If you maintain a fork with customizations, do not open PRs to sync your fork or push fork-specific changes upstream. PRs that rebrand the project, add fork-specific features, or merge fork branches will be closed.
-
-### Fabricated content
-
-PRs containing invented claims, fabricated problem descriptions, or hallucinated functionality will be closed immediately. This repo has a 94% PR rejection rate — the maintainers have seen every form of AI slop. They will notice.
-
-### Bundled unrelated changes
-
-PRs containing multiple unrelated changes will be closed. Split them into separate PRs.
-
-## New Harness Support
-
-If your PR adds support for a new harness (IDE, CLI tool, agent runner), you MUST include a session transcript proving the integration works end-to-end.
-
-A real integration loads the `using-superpowers` bootstrap at session start. The bootstrap is what causes skills to auto-trigger at the right moments. Without it, the skills are dead weight — present on disk but never invoked.
-
-**The acceptance test.** Open a clean session in the new harness and send exactly this user message:
-
-> Let's make a react todo list
-
-A working integration auto-triggers the `brainstorming` skill before any code is written. Paste the complete transcript in the PR.
-
-**These are not real integrations and will be closed:**
-
-- Manually copying skill files into the harness
-- Wrapping with `npx skills` or similar at-runtime shims
-- Anything that requires the user to opt in to skills per-session
-- Anything where `brainstorming` does not auto-trigger on the acceptance test above
-
-If you are not sure whether your integration loads the bootstrap at session start, it does not.
-
-## Skill Changes Require Evaluation
-
-Skills are not prose — they are code that shapes agent behavior. If you modify skill content:
-
-- Use `superpowers:writing-skills` to develop and test changes
-- Run adversarial pressure testing across multiple sessions
-- Show before/after eval results in your PR
-- Do not modify carefully-tuned content (Red Flags tables, rationalization lists, "human partner" language) without evidence the change is an improvement
-
-## Understand the Project Before Contributing
-
-Before proposing changes to skill design, workflow philosophy, or architecture, read existing skills and understand the project's design decisions. Superpowers has its own tested philosophy about skill design, agent behavior shaping, and terminology (e.g., "your human partner" is deliberate, not interchangeable with "the user"). Changes that rewrite the project's voice or restructure its approach without understanding why it exists will be rejected.
-
-## General
-
-- Read `.github/PULL_REQUEST_TEMPLATE.md` before submitting
-- One problem per PR
-- Test on at least one harness and report results in the environment table
-- Describe the problem you solved, not just what you changed
+<!-- END:nextjs-agent-upgrade -->
