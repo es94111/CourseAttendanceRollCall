@@ -241,8 +241,8 @@ export function RagicDashboard() {
           <strong>{t("設定未完成", "Setup incomplete")}</strong>
           <p>
             {t(
-              "請檢查 Railway 的 Ragic API Key、官方主機、表單路徑、Worker Token 與 Field ID。",
-              "Check the Ragic API key, official host, form path, worker token and field IDs in Railway."
+              "請檢查伺服器上的 Ragic 設定，包括 API 金鑰、官方主機、表單路徑、欄位 ID 和排程權杖。",
+              "Check the Ragic API key, official host, form path, field IDs and worker token on the server."
             )}
           </p>
         </div>
@@ -307,8 +307,8 @@ export function RagicDashboard() {
         <p>
           {queueDepth > 0
             ? t(
-                `目前有 ${counts?.pending ?? 0} 筆待同步、${counts?.failed ?? 0} 筆失敗工作等待處理；按「立即同步」會立刻處理下一批，不必等待 Railway Worker 排程。`,
-                `${counts?.pending ?? 0} pending and ${counts?.failed ?? 0} failed jobs are waiting. Press “Sync now” to process the next batch immediately instead of waiting for the Railway worker schedule.`
+                `目前有 ${counts?.pending ?? 0} 筆待同步、${counts?.failed ?? 0} 筆失敗。按「立即同步」即可處理下一批，無須等候排程。`,
+                `${counts?.pending ?? 0} pending and ${counts?.failed ?? 0} failed jobs. Select “Sync now” to process the next batch without waiting for the scheduled run.`
               )
             : t(
                 "目前沒有待同步資料；按「立即同步」會再檢查一次佇列。",

@@ -19,9 +19,7 @@ afterEach(() => {
 describe("isRetryableMigrationFailure", () => {
   it("recognizes temporary database connectivity failures", () => {
     expect(
-      isRetryableMigrationFailure(
-        "Error: P1001: Can't reach database server at postgres.railway.internal:5432"
-      )
+      isRetryableMigrationFailure("Error: P1001: Can't reach database server at db:5432")
     ).toBe(true)
     expect(isRetryableMigrationFailure("connect ECONNREFUSED 10.0.0.2:5432")).toBe(true)
   })
