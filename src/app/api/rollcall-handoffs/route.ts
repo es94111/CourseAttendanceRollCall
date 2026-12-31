@@ -3,6 +3,7 @@ import { ApiRouteError, handleRouteError, json, parseJson, requireUser } from "@
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { handoffStream, handoffTasks } from "@/lib/handoff-inbox"
+import { expireOverdueSessions } from "@/lib/session-expiry"
 import { endOfTaipeiDay, todayCourseStart, toTaipeiDate } from "@/lib/time"
 import { handoffSchema } from "@/lib/validation"
 
@@ -33,16 +34,21 @@ export async function POST(request: Request) {
   const input = parsed.data
   const identity = { actorId: actor.id, actorEmail: actor.email ?? "" }
   try {
+    if (input.action === "grant" && actor.role === "admin")
+      await expireOverdueSessions([input.courseId])
     const result = await withAuditTransaction(
       async (tx, audit) => {
         // 使用者 → 課程 → 委託。與授課者自行開場、重開和封存共用同一把課程鎖。
         if (input.action === "start") {
-          if (!(await lockActorUserRow(tx, actor.id))) throw unavailable()
           const initial = await tx.rollCallHandoff.findFirst({
             where: { id: input.id, recipientId: actor.id },
             select: { courseId: true, issuerId: true }
           })
-          if (!initial || !(await lockActorUserRow(tx, initial.issuerId))) throw unavailable()
+          if (!initial) throw unavailable()
+          // A 和 B 可能在不同課程互相委託。固定依 ID 取鎖，避免各自等對方。
+          for (const userId of [actor.id, initial.issuerId].sort()) {
+            if (!(await lockActorUserRow(tx, userId))) throw unavailable()
+          }
           const course = await lockCourse(tx, initial.courseId, "manage")
           if (course?.status !== "active") throw unavailable()
           const now = new Date()

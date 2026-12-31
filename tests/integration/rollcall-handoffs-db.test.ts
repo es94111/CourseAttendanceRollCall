@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { PrismaPg } from "@prisma/adapter-pg"
@@ -18,7 +19,13 @@ vi.mock("@/lib/logger", () => ({
   auditLogger: { info: vi.fn(), error: vi.fn() },
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() }
 }))
-vi.mock("@/lib/auth", () => ({ auth: async () => (state.user ? { user: state.user } : null) }))
+const requestUser = new AsyncLocalStorage<User>()
+vi.mock("@/lib/auth", () => ({
+  auth: async () => {
+    const user = requestUser.getStore() ?? state.user
+    return user ? { user } : null
+  }
+}))
 vi.mock("next/headers", () => ({
   headers: async () => new Headers({ origin: process.env.NEXTAUTH_URL ?? "http://localhost:3000" })
 }))
@@ -182,6 +189,30 @@ describe.skipIf(!url)("single use roll call with PostgreSQL", () => {
     state.user = helper
     expect(await inbox()).toEqual([])
   })
+  it("opens two distinct courses with reciprocal assignments concurrently", async () => {
+    helper = await state.db.user.update({ where: { id: helper.id }, data: { role: "admin" } })
+    const first = await delegate()
+    const secondCourse = await state.db.course.create({
+      data: { name: "第二堂", dayOfWeek: 2, startTime: "10:00", endTime: "11:00" }
+    })
+    expect(
+      (await action({ ...grantBody(), email: admin.email, courseId: secondCourse.id })).status
+    ).toBe(200)
+    const second = await state.db.rollCallHandoff.findUniqueOrThrow({
+      where: { courseId: secondCourse.id }
+    })
+    state.user = null
+    const responses = await Promise.all([
+      requestUser.run(helper, () => action({ action: "start", id: first })),
+      requestUser.run(admin, () => action({ action: "start", id: second.id }))
+    ])
+    expect(responses.map((r) => r.status)).toEqual([200, 200])
+    expect(
+      await state.db.attendanceSession.count({
+        where: { courseId: { in: [courseId, secondCourse.id] }, status: "active" }
+      })
+    ).toBe(2)
+  })
   it("stops the projection stream on sign-out", async () => {
     const id = await delegate()
     expect((await action({ action: "start", id })).status).toBe(200)
@@ -211,6 +242,34 @@ describe.skipIf(!url)("single use roll call with PostgreSQL", () => {
       await reader.cancel()
     }
   }, 10000)
+  it("expires overdue sessions before granting or starting from the dashboard", async () => {
+    state.user = admin
+    const stale = () =>
+      state.db.attendanceSession.create({
+        data: {
+          courseId,
+          createdBy: admin.id,
+          officialStartTime: todayCourseStart("09:00"),
+          createdAt: new Date(Date.now() - 600000),
+          autoExpireMinutes: 1
+        }
+      })
+    await stale()
+    const id = await delegate()
+    state.user = admin
+    expect((await action({ action: "revoke", id })).status).toBe(200)
+    await stale()
+    const response = await settled(
+      open(request({ today: true, autoExpireMinutes: 10 }), { params: { id: courseId } })
+    )
+    expect(response.status).toBe(201)
+    expect(await state.db.attendanceSession.count({ where: { courseId, status: "expired" } })).toBe(
+      2
+    )
+    expect(await state.db.attendanceSession.count({ where: { courseId, status: "active" } })).toBe(
+      1
+    )
+  })
   it("expires an unused grant and rechecks issuer privileges", async () => {
     const id = await delegate()
     await state.db.user.update({ where: { id: admin.id }, data: { role: "student" } })

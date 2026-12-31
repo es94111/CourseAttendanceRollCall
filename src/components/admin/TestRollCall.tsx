@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { attendanceStatus } from "@/lib/attendance-status"
 import type { Presets } from "@/lib/quick-rollcall"
+import { rollCallSummary, tallyRollCall } from "@/lib/rollcall-summary"
 import { attendanceStatusLabel } from "@/lib/status-label"
 import { todayCourseStart } from "@/lib/time"
 import type { AttendanceStatus } from "@/types"
@@ -23,7 +24,11 @@ export function TestRollCall({
   const [clock, setClock] = useState(config.startTime)
   const [roster, setRoster] = useState<(AttendanceStatus | null)[]>([null, null, null])
   const live = until > now
-  const present = roster.filter((status) => status === "on_time" || status === "late").length
+  const counts = tallyRollCall(
+    roster.flatMap((status) => (status ? [{ status }] : [])),
+    roster.length
+  )
+  const { present, remaining, percent } = rollCallSummary(counts)
   const seconds = Math.ceil((until - now) / 1000)
   useEffect(() => {
     if (!live) return
@@ -94,9 +99,26 @@ export function TestRollCall({
         <>
           <p>
             <strong>
-              {t("實到", "Present")} {present} / 3 · {Math.round((present / 3) * 100)}%
+              {t("實到", "Present")} {present} / 3 · {percent}%
             </strong>
           </p>
+          <div className="roll-legend">
+            <span>
+              {t("準時", "On time")} {counts.onTimeCount}
+            </span>
+            <span>
+              {t("遲到", "Late")} {counts.lateCount}
+            </span>
+            <span>
+              {t("請假", "Excused")} {counts.leaveCount}
+            </span>
+            <span>
+              {t("缺席", "Absent")} {counts.absentCount}
+            </span>
+            <span>
+              {t("未簽到", "Pending")} {remaining}
+            </span>
+          </div>
           {roster.map((status, i) => {
             const name = t(`測試生 ${i + 1}`, `Test student ${i + 1}`)
             return (

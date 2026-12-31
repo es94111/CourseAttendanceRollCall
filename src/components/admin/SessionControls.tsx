@@ -46,6 +46,13 @@ export function SessionControls({
   const { showToast } = useToast()
   const [status, setStatus] = useState(initialStatus)
   const [counts, setCounts] = useState(initialCounts)
+  // 補登與請假會觸發 router.refresh()，已結束的場次不再有 SSE 更新。
+  useEffect(() => {
+    setCounts(initialCounts)
+  }, [initialCounts])
+  useEffect(() => {
+    setStatus(initialStatus)
+  }, [initialStatus])
   const [error, setError] = useState("")
   const [closeOpen, setCloseOpen] = useState(false)
   const [voidOpen, setVoidOpen] = useState(false)

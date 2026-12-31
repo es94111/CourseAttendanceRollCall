@@ -11,6 +11,7 @@ import {
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
+import { expireOverdueSessions } from "@/lib/session-expiry"
 import { todayCourseStart, toTaipeiIso } from "@/lib/time"
 import { openSessionSchema } from "@/lib/validation"
 
@@ -46,6 +47,7 @@ export async function POST(request: Request, props: any) {
   const parsed = await parseJson(request, openSessionSchema)
   if ("response" in parsed) return parsed.response
   try {
+    await expireOverdueSessions([params.id])
     // 開課場次與稽核同一交易：稽核失敗時不會留下沒有紀錄的場次。
     const session = await withAuditTransaction(
       async (tx, audit) => {

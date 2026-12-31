@@ -1,12 +1,15 @@
+import { headers } from "next/headers"
 import Link from "next/link"
 import { TodayRollCall } from "@/components/admin/TodayRollCall"
 import { HandoffInbox } from "@/components/shared/HandoffInbox"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/lib/auth"
+import { checkConnectionAccess } from "@/lib/connection-access"
 import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
 import { loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
+import { expireOverdueSessions } from "@/lib/session-expiry"
 import { visibleStudentWhere } from "@/lib/student-scope"
 
 export default async function DashboardPage() {
@@ -15,6 +18,10 @@ export default async function DashboardPage() {
   const staff = session?.user
     ? await loadStaffPermissionContext(session.user.id, session.user.role)
     : null
+  if (!staff || !session?.user || !(session.user.role === "admin" || session.user.role === "user"))
+    return null
+  if (!(await checkConnectionAccess(await headers(), "/(admin)")).allowed) return null
+  if (staff.permissions.session_open) await expireOverdueSessions(staff.restrictedCourseIds)
   // 受限使用者只統計自己可存取的課程、點名與這些課程的學生。
   const courseScope = staff?.restrictedCourseIds ? { id: { in: staff.restrictedCourseIds } } : {}
   const sessionScope = staff?.restrictedCourseIds

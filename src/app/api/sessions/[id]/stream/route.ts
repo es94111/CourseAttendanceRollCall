@@ -14,28 +14,27 @@ function event(name: string, data: unknown) {
 async function attendanceCountEvent(sessionId: string) {
   const detail = await prisma.attendanceSession.findUnique({
     where: { id: sessionId },
-    include: {
-      course: { include: { enrollments: true } },
-      records: {
-        where: { status: { in: ["on_time", "late"] } },
-        include: { student: true },
-        orderBy: { attendedAt: "desc" },
-        take: 1
-      }
-    }
+    select: { course: { select: { enrollments: { select: { studentId: true } } } } }
   })
   if (!detail) return null
   const students = detail.course.enrollments.map((e) => e.studentId)
-  const rows = await prisma.attendanceRecord.groupBy({
-    by: ["status"],
-    where: { sessionId, studentId: { in: students } },
-    _count: { _all: true }
-  })
+  const where = { sessionId, studentId: { in: students } }
+  const [rows, latest] = await Promise.all([
+    prisma.attendanceRecord.groupBy({ by: ["status"], where, _count: { _all: true } }),
+    prisma.attendanceRecord.findFirst({
+      where: { ...where, status: { in: ["on_time", "late"] } },
+      select: {
+        status: true,
+        attendedAt: true,
+        student: { select: { name: true, studentCode: true } }
+      },
+      orderBy: { attendedAt: { sort: "desc", nulls: "last" } }
+    })
+  ])
   const stats = tallyRollCall(
     rows.map((r) => ({ status: r.status, count: r._count._all })),
     students.length
   )
-  const latest = detail.records[0]
   return event("attendance_count", {
     sessionId,
     ...stats,

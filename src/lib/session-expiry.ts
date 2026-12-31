@@ -11,6 +11,21 @@ export function isPastSessionDeadline(
   return Boolean(autoExpireMinutes && now > createdAt.getTime() + autoExpireMinutes * 60_000)
 }
 
+// 無人留在投影頁時，進入工作區或下次開場也會處理逾時。只檢查操作者有權存取的課程。
+export async function expireOverdueSessions(courseIds: string[] | null) {
+  const active = await prisma.attendanceSession.findMany({
+    where: {
+      status: "active",
+      autoExpireMinutes: { not: null },
+      ...(courseIds ? { courseId: { in: courseIds } } : {})
+    },
+    select: { id: true, createdAt: true, autoExpireMinutes: true }
+  })
+  for (const session of active) {
+    if (isPastSessionDeadline(session)) await expireSessionIfNeeded(session.id)
+  }
+}
+
 export async function expireSessionIfNeeded(sessionId: string) {
   const session = await prisma.attendanceSession.findUnique({ where: { id: sessionId } })
   if (!session) return null
