@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers"
 import { redirect } from "next/navigation"
+import { EntryHelp, EntryQuestions } from "@/components/auth/EntryHelp"
 import { LoginForm } from "@/components/auth/LoginForm"
 import { ErrorCodeBadge } from "@/components/shared/ErrorCodeBadge"
 import { PreferenceControls } from "@/components/shared/PreferenceControls"
@@ -136,139 +137,133 @@ export default async function LoginPage({
   }
 
   return (
-    <main className="min-h-dvh grid place-items-center px-4 py-10 bg-linear-to-b from-primary-50 via-paper to-paper">
-      <div className="w-full max-w-md">
-        <div className="flex justify-end mb-4">
-          <PreferenceControls />
-        </div>
-        <div className="flex items-center justify-center gap-2 mb-6">
-          <span className="inline-grid place-items-center w-10 h-10 rounded-xl bg-linear-to-br from-primary-600 to-primary-300 text-white shadow-card">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
+    <main className="entry-page">
+      <header className="entry-top">
+        <span>
+          <svg width="33" height="33" viewBox="0 0 38 38" aria-hidden="true">
+            <rect width="38" height="38" rx="11" fill="#3155d6" />
+            <path
+              d="M9 15V9h6m8 0h6v6M9 23v6h6m8 0h6v-6m-15-4 3.5 3.5L24 15"
+              stroke="white"
+              strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-              aria-hidden
-            >
-              <path d="M9 11l3 3L22 4" />
-              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-            </svg>
-          </span>
-          <span className="font-bold text-lg text-primary-900 tracking-tight">
-            {t("課程點名系統", "Course Attendance Roll Call")}
-          </span>
-        </div>
-
-        <section className="panel" style={{ marginTop: 0, padding: "28px 24px" }}>
-          <div className="text-center mb-6">
-            <h1 className="mb-2">{t("歡迎回來", "Welcome back")}</h1>
-            <p className="text-muted" style={{ margin: 0 }}>
-              {allowedDomains.length > 0
-                ? t(
-                    `請使用 ${domainList(allowedDomains)} 的 Google 帳號登入`,
-                    `Sign in with your ${domainList(allowedDomains)} Google account`
-                  )
-                : t("請使用 Google 帳號登入以繼續", "Sign in with your Google account to continue")}
-            </p>
-          </div>
-          {error === "account-mismatch" && (
-            <div className="status-card error">
-              <strong>{t("Google 帳號連結異常", "Google account link problem")}</strong>
-              <p style={{ margin: 0 }}>
-                {t(
-                  "系統已清除錯誤連結，請重新選擇正確的 Google 帳號登入。",
-                  "The incorrect link has been cleared. Please sign in again with the correct Google account."
-                )}
+              fill="none"
+            />
+          </svg>
+          {t("課堂點名", "Roll call")}
+        </span>
+        <PreferenceControls />
+      </header>
+      <div className="entry-wrap">
+        <div className="entry-sheet">
+          <div className="entry-art" aria-hidden="true" />
+          <section className="entry-content">
+            <div className="mb-6">
+              <h1 className="mb-2">{t("課堂點名系統", "Course attendance")}</h1>
+              <p className="text-muted" style={{ margin: 0 }}>
+                {t("輕鬆簽到，掌握出席紀錄", "Check in and review your attendance")}
               </p>
-              {errorCode && <ErrorCodeBadge code={errorCode} />}
-            </div>
-          )}
-          {error === "connection-blocked" && (
-            <div className="status-card error">
-              <strong>{t("此連線來源已被封鎖", "This connection source is blocked")}</strong>
-              <p style={{ margin: 0 }}>
-                {t(
-                  "你的網路位置不在系統允許的範圍內，若有疑問請聯絡課程管理員。",
-                  "Your network location is outside the allowed range. Contact the course administrator if you have questions."
-                )}
-              </p>
-              {errorCode && <ErrorCodeBadge code={errorCode} />}
-            </div>
-          )}
-          {error === "turnstile-failed" && (
-            <div className="status-card error">
-              <strong>{t("機器人驗證未通過", "Bot verification failed")}</strong>
-              <p style={{ margin: 0 }}>
-                {t(
-                  "請重新完成 Cloudflare 驗證後再試一次。",
-                  "Please complete the Cloudflare verification again and retry."
-                )}
-              </p>
-              {errorCode && <ErrorCodeBadge code={errorCode} />}
-            </div>
-          )}
-          {error === "domain-not-allowed" && (
-            <div className="status-card error">
-              <strong>{t("不允許的 Google 網域", "Google domain not allowed")}</strong>
-              <p style={{ margin: 0 }}>
+              <p className="text-muted" style={{ margin: "4px 0", fontSize: "0.875rem" }}>
                 {allowedDomains.length > 0
                   ? t(
-                      `本系統僅允許 ${domainList(allowedDomains)} 的 Google 帳號登入，請改用授權網域登入。`,
-                      `Only ${domainList(allowedDomains)} Google accounts can sign in. Please use an authorized domain.`
+                      `請使用 ${domainList(allowedDomains)} 的 Google 帳號登入`,
+                      `Sign in with your ${domainList(allowedDomains)} Google account`
                     )
-                  : t(
-                      "本系統限制 Google 網域，請聯絡管理員確認你的帳號可登入。",
-                      "Google domains are restricted. Please ask the administrator to confirm your account can sign in."
-                    )}
+                  : null}
               </p>
-              {errorCode && <ErrorCodeBadge code={errorCode} />}
             </div>
-          )}
-          {error === "email-unverified" && (
-            <div className="status-card error">
-              <strong>
-                {t("Google 帳號的 Email 尚未驗證", "Google account email not verified")}
-              </strong>
-              <p style={{ margin: 0 }}>
-                {t(
-                  "請先在 Google 帳號完成 Email 驗證，或改用已驗證的 Google 帳號登入。",
-                  "Verify the email address on your Google account first, or sign in with a verified Google account."
-                )}
-              </p>
-              {errorCode && <ErrorCodeBadge code={errorCode} />}
-            </div>
-          )}
-
-          <LoginForm
-            action={loginAction}
-            turnstileSiteKey={turnstileEnabled ? turnstileSiteKey : null}
-          />
-
-          <p
-            className="text-muted"
-            style={{ marginTop: 18, marginBottom: 0, fontSize: "0.8125rem", textAlign: "center" }}
-          >
-            {t(
-              "登入即表示同意系統紀錄你的點名動作以供稽核。",
-              "By signing in, you agree that your check-in activity is recorded for auditing."
+            {error === "account-mismatch" && (
+              <div className="status-card error">
+                <strong>{t("Google 帳號連結異常", "Google account link problem")}</strong>
+                <p style={{ margin: 0 }}>
+                  {t(
+                    "系統已清除錯誤連結，請重新選擇正確的 Google 帳號登入。",
+                    "The incorrect link has been cleared. Please sign in again with the correct Google account."
+                  )}
+                </p>
+                {errorCode && <ErrorCodeBadge code={errorCode} />}
+              </div>
             )}
-          </p>
-        </section>
+            {error === "connection-blocked" && (
+              <div className="status-card error">
+                <strong>{t("此連線來源已被封鎖", "This connection source is blocked")}</strong>
+                <p style={{ margin: 0 }}>
+                  {t(
+                    "你的網路位置不在系統允許的範圍內，若有疑問請聯絡課程管理員。",
+                    "Your network location is outside the allowed range. Contact the course administrator if you have questions."
+                  )}
+                </p>
+                {errorCode && <ErrorCodeBadge code={errorCode} />}
+              </div>
+            )}
+            {error === "turnstile-failed" && (
+              <div className="status-card error">
+                <strong>{t("機器人驗證未通過", "Bot verification failed")}</strong>
+                <p style={{ margin: 0 }}>
+                  {t(
+                    "請重新完成 Cloudflare 驗證後再試一次。",
+                    "Please complete the Cloudflare verification again and retry."
+                  )}
+                </p>
+                {errorCode && <ErrorCodeBadge code={errorCode} />}
+              </div>
+            )}
+            {error === "domain-not-allowed" && (
+              <div className="status-card error">
+                <strong>{t("不允許的 Google 網域", "Google domain not allowed")}</strong>
+                <p style={{ margin: 0 }}>
+                  {allowedDomains.length > 0
+                    ? t(
+                        `本系統僅允許 ${domainList(allowedDomains)} 的 Google 帳號登入，請改用授權網域登入。`,
+                        `Only ${domainList(allowedDomains)} Google accounts can sign in. Please use an authorized domain.`
+                      )
+                    : t(
+                        "本系統限制 Google 網域，請聯絡管理員確認你的帳號可登入。",
+                        "Google domains are restricted. Please ask the administrator to confirm your account can sign in."
+                      )}
+                </p>
+                {errorCode && <ErrorCodeBadge code={errorCode} />}
+              </div>
+            )}
+            {error === "email-unverified" && (
+              <div className="status-card error">
+                <strong>
+                  {t("Google 帳號的 Email 尚未驗證", "Google account email not verified")}
+                </strong>
+                <p style={{ margin: 0 }}>
+                  {t(
+                    "請先在 Google 帳號完成 Email 驗證，或改用已驗證的 Google 帳號登入。",
+                    "Verify the email address on your Google account first, or sign in with a verified Google account."
+                  )}
+                </p>
+                {errorCode && <ErrorCodeBadge code={errorCode} />}
+              </div>
+            )}
 
-        <p
-          className="text-muted"
-          style={{ marginTop: 16, fontSize: "0.8125rem", textAlign: "center" }}
-        >
-          {t(
-            "僅限授權帳號使用 ‧ 如有問題請聯絡課程管理員",
-            "Authorized accounts only ‧ Contact the course administrator if you need help"
-          )}
-        </p>
+            <LoginForm
+              action={loginAction}
+              turnstileSiteKey={turnstileEnabled ? turnstileSiteKey : null}
+            />
+
+            <EntryHelp />
+          </section>
+        </div>
+        <div className="entry-notes">
+          <div>
+            <strong>{t("課堂簽到", "Class check-in")}</strong>
+            {t("掃描教室投影幕上的 QR Code", "Scan the code on the classroom screen")}
+          </div>
+          <div>
+            <strong>{t("出席紀錄", "Attendance")}</strong>
+            {t("登入後查看個人簽到紀錄", "Sign in to view your history")}
+          </div>
+          <div>
+            <strong>{t("課程管理", "Manage classes")}</strong>
+            {t("授課者與代開者登入後開啟點名", "Sign in to start an authorized roll call")}
+          </div>
+        </div>
+        <EntryQuestions />
       </div>
     </main>
   )

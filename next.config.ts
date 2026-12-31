@@ -49,7 +49,7 @@ const nextConfig: NextConfig = {
         headers: securityHeaders
       },
       {
-        source: "/checkin",
+        source: "/:scanner(login|checkin)",
         headers: [
           { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" }
         ]

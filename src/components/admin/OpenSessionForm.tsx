@@ -30,7 +30,7 @@ function graceDefaultMigrationKey(courseId: string) {
   return `rollcall:graceDefaultMigrated:${courseId}`
 }
 
-function loadSavedAdvancedSettings(courseId: string): AdvancedSettings | null {
+export function loadSavedAdvancedSettings(courseId: string): AdvancedSettings | null {
   try {
     const raw = window.localStorage.getItem(advancedSettingsStorageKey(courseId))
     if (!raw) return null

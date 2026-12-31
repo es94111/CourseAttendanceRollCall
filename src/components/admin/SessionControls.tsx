@@ -6,13 +6,10 @@ import { Dialog } from "@/components/shared/Dialog"
 import { usePreferences } from "@/components/shared/PreferencesProvider"
 import { useToast } from "@/components/shared/ToastProvider"
 import { formatDateTimeForLocale } from "@/lib/i18n"
+import { type LiveCounts, rollCallSummary } from "@/lib/rollcall-summary"
 import { attendanceStatusLabel, sessionStatusLabel } from "@/lib/status-label"
 
-interface Counts {
-  onTimeCount: number
-  lateCount: number
-  totalCount: number
-  enrolledCount: number
+interface Counts extends LiveCounts {
   latest?: {
     studentName: string
     studentCode: string | null
@@ -155,8 +152,7 @@ export function SessionControls({
   }
 
   const finished = status !== "active"
-  const attendancePct =
-    counts.enrolledCount > 0 ? Math.round((counts.totalCount / counts.enrolledCount) * 100) : 0
+  const { present, remaining, percent: attendancePct } = rollCallSummary(counts)
   const autoCloseAt = autoExpireMinutes
     ? new Date(new Date(sessionOpenedAt).getTime() + autoExpireMinutes * 60_000)
     : null
@@ -239,9 +235,9 @@ export function SessionControls({
       {/* Stats */}
       <div className="stat-grid compact" style={{ marginTop: 16 }}>
         <div className="stat-card">
-          <span>{t("已點名", "Checked in")}</span>
+          <span>{t("實到", "Present")}</span>
           <strong>
-            {counts.totalCount}
+            {present}
             <span style={{ fontSize: "1rem", color: "var(--color-text-muted)", fontWeight: 500 }}>
               {" "}
               / {counts.enrolledCount}
@@ -295,7 +291,17 @@ export function SessionControls({
         </p>
       )}
 
-      {/* Attendance progress */}
+      <div className="roll-legend">
+        <span>
+          {t("請假", "Excused")} {counts.leaveCount}
+        </span>
+        <span>
+          {t("缺席", "Absent")} {counts.absentCount}
+        </span>
+        <span>
+          {finished ? t("待核對", "To review") : t("未簽到", "Pending")} {remaining}
+        </span>
+      </div>
       <div
         className="mt-3 h-2 w-full rounded-full overflow-hidden"
         style={{ background: "var(--color-primary-100)" }}
@@ -305,18 +311,17 @@ export function SessionControls({
         aria-valuemax={100}
         aria-label={t(`出席率 ${attendancePct}%`, `Attendance ${attendancePct}%`)}
       >
-        <div
-          className="h-full transition-[width] duration-500 ease-out"
-          style={{
-            width: `${attendancePct}%`,
-            background:
-              attendancePct >= 80
-                ? "var(--color-success)"
-                : attendancePct >= 50
-                  ? "var(--color-primary-600)"
-                  : "var(--color-warning)"
-          }}
-        />
+        <div style={{ display: "flex", height: "100%" }}>
+          {Object.entries({
+            onTime: counts.onTimeCount,
+            late: counts.lateCount,
+            leave: counts.leaveCount,
+            absent: counts.absentCount,
+            pending: remaining
+          }).map(([key, n]) => (
+            <span className={`roll-segment roll-${key}`} key={key} style={{ flex: n }} />
+          ))}
+        </div>
       </div>
 
       {/* Latest checkin */}

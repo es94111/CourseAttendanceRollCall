@@ -5,6 +5,12 @@ import type { Locale, LocalizedText } from "@/lib/i18n"
 // 新增或修改 API 回應的中文訊息時，請同步更新此表；tests/unit/lib/api-error-messages.test.ts
 // 會掃描原始碼，確保每則字面訊息都有英文對照。
 export const API_MESSAGES_EN: Record<string, string> = {
+  本堂代開已結束或已收回: "This assignment ended or was revoked.",
+  此課程已在點名: "This course already has an active roll call.",
+  僅限管理員委託代開: "Only an administrator can delegate roll call.",
+  "請填寫另一位已登入過本站的 Google 帳號":
+    "Enter another Google account that has signed in here before.",
+  請先收回原有委託: "Please revoke the previous assignment first.",
   // 共用請求與權限
   資料格式錯誤: "Invalid data format",
   請求來源驗證失敗: "Request origin verification failed",

@@ -20,15 +20,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   const { t } = await getPreferences()
   const isAdmin = session.user.role === "admin"
-  const displayName = session.user.name ?? session.user.email ?? t("管理員", "Administrator")
+  const displayName = isAdmin ? t("授課者", "Instructor") : t("課務協助者", "Course assistant")
 
   return (
     <div className="admin-frame">
-      <AdminNavigation
-        displayName={displayName}
-        email={session.user.email ?? null}
-        isAdmin={isAdmin}
-      />
+      <AdminNavigation displayName={displayName} email={null} isAdmin={isAdmin} />
       <div className="admin-content">{children}</div>
     </div>
   )

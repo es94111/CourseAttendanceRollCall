@@ -1,5 +1,9 @@
 import { redirect } from "next/navigation"
 
-export default function HomePage() {
-  redirect("/login")
+import { auth } from "@/lib/auth"
+
+export default async function HomePage() {
+  const session = await auth()
+  if (!session?.user) redirect("/login")
+  redirect(session.user.role === "student" ? "/my-attendance" : "/dashboard")
 }

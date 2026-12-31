@@ -11,8 +11,8 @@ import {
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
-import { toTaipeiIso } from "@/lib/time"
-import { sessionCreateSchema } from "@/lib/validation"
+import { todayCourseStart, toTaipeiIso } from "@/lib/time"
+import { openSessionSchema } from "@/lib/validation"
 
 export async function GET(_request: Request, props: any) {
   const params = await props.params
@@ -43,7 +43,7 @@ export async function POST(request: Request, props: any) {
   if ("response" in guard) return guard.response
   const accessError = courseAccessError(guard.user, params.id)
   if (accessError) return accessError
-  const parsed = await parseJson(request, sessionCreateSchema)
+  const parsed = await parseJson(request, openSessionSchema)
   if ("response" in parsed) return parsed.response
   try {
     // 開課場次與稽核同一交易：稽核失敗時不會留下沒有紀錄的場次。
@@ -60,10 +60,16 @@ export async function POST(request: Request, props: any) {
           select: { id: true }
         })
         if (active) throw new ApiRouteError("此課程已有進行中的 Session", 409)
+        const officialStartTime =
+          "today" in parsed.data
+            ? todayCourseStart(course.startTime)
+            : new Date(parsed.data.officialStartTime)
+        // 授課者自行開場會取消本堂委託，即使稍後關閉也不能再代開。
+        await tx.rollCallHandoff.deleteMany({ where: { courseId: params.id } })
         const created = await tx.attendanceSession.create({
           data: {
             courseId: params.id,
-            officialStartTime: new Date(parsed.data.officialStartTime),
+            officialStartTime,
             autoExpireMinutes: parsed.data.autoExpireMinutes,
             qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds,
             gracePeriodSeconds: parsed.data.gracePeriodSeconds,
@@ -76,7 +82,7 @@ export async function POST(request: Request, props: any) {
           actorEmail: guard.user.email ?? "",
           target: { courseId: params.id, sessionId: created.id },
           newValue: {
-            officialStartTime: parsed.data.officialStartTime,
+            officialStartTime: officialStartTime.toISOString(),
             qrCodeValiditySeconds: parsed.data.qrCodeValiditySeconds,
             gracePeriodSeconds: parsed.data.gracePeriodSeconds
           }

@@ -21,7 +21,10 @@ export default async function StudentLayout({ children }: { children: React.Reac
   if (!access.allowed) redirect("/login?error=connection-blocked")
 
   const { t } = await getPreferences()
-  const displayName = session.user.name ?? session.user.email ?? t("同學", "Student")
+  const displayName =
+    session.user.role === "admin"
+      ? t("授課者", "Instructor")
+      : (session.user.name ?? session.user.email ?? t("同學", "Student"))
 
   return (
     <div className="student-frame">

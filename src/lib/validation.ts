@@ -57,6 +57,26 @@ export const sessionCreateSchema = z.object({
   gracePeriodSeconds: z.number().int().positive().max(120).default(5)
 })
 
+// Resolve the official start on the server under the course lock.
+export const quickSessionSchema = sessionCreateSchema.omit({ officialStartTime: true }).extend({
+  autoExpireMinutes: z.number().int().min(1).max(1440)
+})
+export const openSessionSchema = z.union([
+  sessionCreateSchema,
+  quickSessionSchema.extend({ today: z.literal(true) }).strict()
+])
+const grantId = z.string().min(1).max(MAX_ID_LENGTH)
+export const handoffSchema = z.discriminatedUnion("action", [
+  quickSessionSchema
+    .extend({
+      action: z.literal("grant"),
+      courseId: grantId,
+      email: z.string().trim().max(254).email()
+    })
+    .strict(),
+  z.object({ action: z.literal("revoke"), id: grantId }).strict(),
+  z.object({ action: z.literal("start"), id: grantId }).strict()
+])
 export const sessionSettingsPatchSchema = z.object({
   qrCodeValiditySeconds: z.number().int().min(5).max(60)
 })

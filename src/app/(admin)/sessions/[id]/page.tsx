@@ -10,6 +10,7 @@ import { formatDateTimeForLocale } from "@/lib/i18n"
 import { getPreferences } from "@/lib/i18n-server"
 import { canAccessCourse, loadStaffPermissionContext } from "@/lib/permissions"
 import { prisma } from "@/lib/prisma"
+import { tallyRollCall } from "@/lib/rollcall-summary"
 import { isCheckedInAttendanceStatus, sessionStatusLabel } from "@/lib/status-label"
 
 export default async function SessionPage(props: any) {
@@ -53,12 +54,11 @@ export default async function SessionPage(props: any) {
     ipCountryName: record.ipCountryName,
     userAgent: record.userAgent
   }))
-  const initialCounts = {
-    onTimeCount: session.records.filter((record) => record.status === "on_time").length,
-    lateCount: session.records.filter((record) => record.status === "late").length,
-    totalCount: session.records.length,
-    enrolledCount: students.length
-  }
+  const roster = new Set(students.map((s) => s.id))
+  const initialCounts = tallyRollCall(
+    session.records.filter((r) => roster.has(r.studentId)),
+    students.length
+  )
   return (
     <main className="shell">
       <PageHeader

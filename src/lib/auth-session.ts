@@ -19,6 +19,29 @@ export function hashSessionToken(sessionToken: string): string {
   return createHash("sha256").update(sessionToken).digest("hex")
 }
 
+async function readStreamToken(request: Request) {
+  // 只讀取建立串流時 Auth.js 使用的 cookie，不因串流活動延長登入期限。
+  const sessionToken = await getToken({
+    req: { headers: new Headers({ cookie: request.headers.get("cookie") ?? "" }) },
+    cookieName: SESSION_TOKEN_COOKIE_NAME,
+    raw: true
+  })
+  return sessionToken
+}
+
+export async function getUserStreamSessionCheck(request: Request, userId: string) {
+  const token = await readStreamToken(request)
+  const sessionToken = token ? hashSessionToken(token) : null
+  return async () => {
+    if (!sessionToken) return false
+    const session = await prisma.session.findUnique({
+      where: { sessionToken, userId },
+      select: { expires: true }
+    })
+    return Boolean(session && session.expires.getTime() > Date.now())
+  }
+}
+
 /**
  * SSE 串流的持續授權檢查：串流建立後權限可能被管理員收回（降權、移除課程存取、
  * 刪除帳號），因此每次推送前都回資料庫重查登入狀態、角色、權限覆寫與課程存取
@@ -33,12 +56,7 @@ export async function getStaffStreamSessionCheck(
   courseId: string | null,
   requiredPermission?: PermissionKey
 ) {
-  // 只讀取建立串流時 Auth.js 使用的 cookie，不因串流活動延長登入期限。
-  const sessionToken = await getToken({
-    req: { headers: new Headers({ cookie: request.headers.get("cookie") ?? "" }) },
-    cookieName: SESSION_TOKEN_COOKIE_NAME,
-    raw: true
-  })
+  const sessionToken = await readStreamToken(request)
 
   return async () => {
     if (!sessionToken) return false

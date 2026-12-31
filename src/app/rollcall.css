@@ -1,0 +1,342 @@
+.entry-page {
+  min-height: 100dvh;
+  color: var(--color-text);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, #8ebaff 12%, var(--color-surface)),
+    var(--color-surface-muted)
+  );
+  padding-bottom: 44px;
+}
+.entry-top,
+.entry-top > span,
+.roll-actions,
+.roll-row,
+.roll-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.entry-top,
+.roll-row {
+  justify-content: space-between;
+}
+.entry-top {
+  padding: 16px max(4%, (100% - 1100px) / 2);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-translucent);
+}
+.entry-top > span {
+  font-size: 1.12rem;
+  font-weight: 750;
+}
+.entry-wrap {
+  width: min(94%, 990px);
+  margin: clamp(22px, 6.5vh, 82px) auto 0;
+}
+.entry-sheet,
+.entry-notes,
+.entry-faq,
+.roll-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 22px;
+  box-shadow: 0 12px 44px -22px #1e40882e;
+}
+.entry-sheet {
+  display: grid;
+  grid-template-columns: 1.03fr 1fr;
+  overflow: hidden;
+}
+.entry-art {
+  background: #c0d8fb url("/rollcall-campus.svg") center / cover no-repeat;
+  min-height: 392px;
+}
+.entry-content {
+  min-width: 0;
+  align-self: center;
+  padding: clamp(30px, 4.3vw, 60px);
+}
+.entry-content h1 {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+}
+.entry-content .btn {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 12px;
+}
+.entry-content .entry-scan {
+  margin-top: 12px;
+  background: #3055d6;
+  color: #fff;
+  border-color: #3055d6;
+}
+.entry-content .entry-scan:hover:not(:disabled) {
+  background: #2444b9;
+  color: white;
+}
+.entry-notes,
+.entry-faq {
+  margin-top: 18px;
+  border-radius: 16px;
+}
+.entry-notes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 22px 0;
+}
+.entry-notes > div {
+  font-size: 0.89rem;
+  color: var(--color-text-muted);
+  padding: 0 24px;
+}
+.entry-notes > div + div {
+  border-left: 1px solid var(--color-border);
+}
+.entry-notes strong {
+  display: block;
+  font-size: 1rem;
+  color: var(--color-text);
+  margin-bottom: 4px;
+}
+.entry-faq {
+  padding: 0 24px;
+}
+.entry-faq summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 17px 0;
+}
+.entry-faq details {
+  border-top: 1px solid var(--color-border);
+  font-size: 0.92rem;
+}
+.entry-faq p {
+  color: var(--color-text-muted);
+  margin: 0 0 18px;
+}
+.roll-today {
+  margin-bottom: 26px;
+}
+.roll-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.roll-card {
+  --roll-accent: #3155d6;
+  overflow-wrap: anywhere;
+  border-radius: 18px;
+}
+.roll-test {
+  --roll-accent: #a94c08;
+}
+.roll-hero {
+  background: #e8efff url("/rollcall-prism.svg") right center / auto 100% no-repeat;
+  border-radius: 17px 17px 0 0;
+  color: #182e67;
+  padding: 23px 40% 20px 22px;
+  min-height: 138px;
+}
+.roll-test .roll-hero {
+  background-image: url("/rollcall-flask.svg");
+  background-color: #fff2d7;
+  color: #78340b;
+}
+.roll-hero h2 {
+  margin: 8px 0 5px;
+  color: inherit;
+  font-size: clamp(1.25rem, 2vw, 1.55rem);
+}
+.roll-hero small,
+.roll-hero span,
+.roll-inbox small {
+  font-weight: 650;
+}
+.roll-hero small {
+  color: var(--roll-accent);
+}
+.roll-body {
+  display: grid;
+  gap: 14px;
+  padding: 20px 22px;
+  font-size: 0.94rem;
+}
+.roll-body p {
+  margin: 0;
+}
+.roll-body .btn {
+  white-space: normal;
+  min-height: 40px;
+}
+.roll-actions .btn,
+.roll-row .btn {
+  min-height: 36px;
+  padding-inline: 13px;
+  font-size: 0.9rem;
+}
+.entry-content form > .btn {
+  background: white;
+  color: #1f2937;
+  border-color: #bdcae0;
+  box-shadow: 0 2px 4px #223a790d;
+}
+.roll-body .btn:not(.secondary),
+.roll-body .btn[aria-pressed="true"] {
+  background: var(--roll-accent);
+  border-color: var(--roll-accent);
+  color: white;
+}
+.roll-body .btn:not(.secondary):hover,
+.roll-body .btn[aria-pressed="true"]:hover {
+  filter: brightness(0.9);
+}
+.entry-content form > .btn:hover:not(:disabled) {
+  background: #f2f6ff;
+}
+.roll-form,
+.roll-form fieldset,
+.roll-form label {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.roll-form label {
+  gap: 6px;
+}
+.roll-form legend {
+  padding-bottom: 9px;
+}
+.roll-form input,
+.roll-form select,
+.roll-actions input,
+.roll-row select {
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 6px 12px;
+  max-width: 100%;
+}
+.roll-actions input {
+  width: 156px;
+}
+.roll-row select {
+  width: 126px;
+}
+.roll-form [role="alert"] {
+  color: var(--color-danger);
+}
+.roll-legend {
+  margin-top: 14px;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  gap: 18px;
+}
+.roll-segment {
+  min-width: 0;
+}
+.roll-onTime {
+  background: var(--color-success);
+}
+.roll-late {
+  background: var(--color-warning);
+}
+.roll-leave {
+  background: #7383d4;
+}
+.roll-absent {
+  background: var(--color-danger);
+}
+.roll-pending {
+  background: var(--color-border);
+}
+.panel.roll-inbox {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin: 0 0 18px;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.roll-inbox img {
+  background: white;
+  padding: 14px;
+  max-width: 100%;
+  height: auto;
+}
+.panel.roll-project {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: var(--color-surface);
+  align-content: center;
+  overflow: auto;
+  margin: 0;
+  border-radius: 0;
+}
+.roll-project img {
+  width: min(62dvh, 90vw);
+}
+.roll-project strong {
+  font-size: 1.6rem;
+}
+@media (max-width: 760px) {
+  .entry-top {
+    gap: 6px;
+    padding: 12px;
+  }
+  .entry-top > span {
+    font-size: 0.98rem;
+    gap: 5px;
+  }
+  .entry-wrap {
+    margin-top: 16px;
+    width: min(94%, 510px);
+  }
+  .entry-sheet,
+  .entry-notes {
+    grid-template-columns: 1fr;
+  }
+  .entry-art {
+    min-height: clamp(142px, 42vw, 218px);
+    background-position: 50% 59%;
+  }
+  .entry-content {
+    padding: 24px 20px;
+  }
+  .entry-notes {
+    padding: 2px 18px;
+  }
+  .entry-notes > div {
+    padding: 13px 0;
+  }
+  .entry-notes > div + div {
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+  }
+  .entry-faq {
+    padding: 0 18px;
+  }
+  .roll-hero {
+    background-size: 46% auto;
+    min-height: 120px;
+    padding: 18px 41% 18px 16px;
+  }
+  .roll-body {
+    padding: 16px;
+  }
+  .roll-actions {
+    gap: 7px;
+  }
+  .roll-actions .btn {
+    width: auto;
+    padding-inline: 10px;
+  }
+}

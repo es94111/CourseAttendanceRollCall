@@ -3,6 +3,7 @@ import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
+import { tallyRollCall } from "@/lib/rollcall-summary"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
 import { streamSignal } from "@/lib/stream-shutdown"
 
@@ -24,18 +25,20 @@ async function attendanceCountEvent(sessionId: string) {
     }
   })
   if (!detail) return null
-  const [onTimeCount, lateCount, totalCount] = await Promise.all([
-    prisma.attendanceRecord.count({ where: { sessionId, status: "on_time" } }),
-    prisma.attendanceRecord.count({ where: { sessionId, status: "late" } }),
-    prisma.attendanceRecord.count({ where: { sessionId } })
-  ])
+  const students = detail.course.enrollments.map((e) => e.studentId)
+  const rows = await prisma.attendanceRecord.groupBy({
+    by: ["status"],
+    where: { sessionId, studentId: { in: students } },
+    _count: { _all: true }
+  })
+  const stats = tallyRollCall(
+    rows.map((r) => ({ status: r.status, count: r._count._all })),
+    students.length
+  )
   const latest = detail.records[0]
   return event("attendance_count", {
     sessionId,
-    onTimeCount,
-    lateCount,
-    totalCount,
-    enrolledCount: detail.course.enrollments.length,
+    ...stats,
     latest: latest
       ? {
           studentName: latest.student.name,

@@ -136,6 +136,9 @@ model User {
   permissionOverrides UserPermission[]
   courseAccess CourseAccess[]
 
+  issuedHandoffs RollCallHandoff[] @relation("HandoffIssuer")
+  receivedHandoffs RollCallHandoff[] @relation("HandoffRecipient")
+
   @@map("users")
 }
 
@@ -269,6 +272,8 @@ model Course {
   sessions AttendanceSession[]
   accessGrants CourseAccess[]
 
+  handoff RollCallHandoff?
+
   @@map("courses")
 }
 
@@ -305,7 +310,30 @@ model AttendanceSession {
   ragicSyncJobs RagicSyncJob[]
 
   @@index([courseId, status])
+  handoff RollCallHandoff?
+
   @@map("attendance_sessions")
+}
+
+// 一門課同時最多一份委託。交給另一位代開者時換發 id，舊請求不能重播。
+model RollCallHandoff {
+  id                    String   @id @default(cuid())
+  courseId              String   @unique
+  issuerId              String
+  recipientId           String
+  sessionId             String?  @unique
+  expiresAt             DateTime
+  autoExpireMinutes     Int
+  qrCodeValiditySeconds Int
+  gracePeriodSeconds    Int
+
+  course    Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  issuer    User               @relation("HandoffIssuer", fields: [issuerId], references: [id], onDelete: Cascade)
+  recipient User               @relation("HandoffRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  session   AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, expiresAt])
+  @@map("roll_call_handoffs")
 }
 
 model AttendanceRecord {

@@ -21,8 +21,9 @@ const prismaMock = vi.hoisted(() => ({
     updateManyAndReturn: vi.fn(),
     deleteMany: vi.fn()
   },
+  rollCallHandoff: { deleteMany: vi.fn() },
   attendanceRecord: {
-    count: vi.fn(),
+    groupBy: vi.fn(),
     deleteMany: vi.fn()
   },
   leaveRecord: {
@@ -248,7 +249,7 @@ describe("GET /api/sessions/[id]/stream — administrator session lifetime", () 
       prismaMock.attendanceSession.findUnique.mockResolvedValue(
         makeSession({ course: { enrollments: [] }, records: [] })
       )
-      prismaMock.attendanceRecord.count.mockResolvedValue(0)
+      prismaMock.attendanceRecord.groupBy.mockResolvedValue([])
       const response = await callPost(
         sessionStream,
         new Request("http://localhost:3000/api/sessions/session-1/stream", {

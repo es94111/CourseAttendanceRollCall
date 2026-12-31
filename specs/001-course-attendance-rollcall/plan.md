@@ -228,3 +228,4 @@ public/                              # 靜態資源
 | 雙軌稽核日誌（DB + 檔案） | FR-024 明確要求同時寫入 | 單一媒介無法同時滿足管理介面查詢（需 DB）與 Docker Volume 持久化（需檔案）的需求 |
 | SSE 而非 client polling | TC-005 明確約束 | 規格書禁止 polling 與 WebSocket，SSE 為唯一合規方案 |
 | T061 統計 SSE 採伺服器端 2 秒輪詢 | TC-005 禁止 client polling，但 Next.js Route Handler 無法跨請求共用記憶體狀態，無法實作純事件驅動推送 | 純事件驅動（in-process pub/sub）不適用於 Next.js 無狀態 Route Handler；伺服器端 2 秒輪詢最差延遲 4 秒，符合 SC-005（5 秒）要求，不違反 TC-005（server-side polling ≠ client polling）|
+| 單次代開獨立資料表 | 每門課一筆，持有委託人、代開者、時限、開場參數及使用後的場次 ID。課程鎖與稽核共用交易，兩個副本同時接到開場請求也只能成功一次。 | 只用前端狀態無法跨裝置撤銷，給永久角色會多開後台權限。 |

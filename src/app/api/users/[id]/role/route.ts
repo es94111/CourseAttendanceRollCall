@@ -18,6 +18,9 @@ export async function PUT(request: Request, props: any) {
         await assertAdminRemains(tx, existing.role, "系統至少需保留 1 位管理員，無法降權")
       }
       await tx.user.update({ where: { id: params.id }, data: { role: parsed.data.role } })
+      if (existing.role === "admin" && parsed.data.role !== "admin") {
+        await tx.rollCallHandoff.deleteMany({ where: { issuerId: params.id } })
+      }
       await audit({
         eventType: "role_change",
         actorId: guard.user.id,

@@ -46,7 +46,9 @@ data: {
   "sessionId": "cuid",
   "onTimeCount": 25,
   "lateCount": 3,
-  "totalCount": 28,
+  "leaveCount": 1,
+  "absentCount": 1,
+  "totalCount": 30,
   "enrolledCount": 35,
   "latest": {
     "studentName": "王小明",
@@ -63,7 +65,9 @@ data: {
 | `sessionId` | string | 點名 Session ID |
 | `onTimeCount` | number | 準時人數 |
 | `lateCount` | number | 遲到人數 |
-| `totalCount` | number | 已點名總人數 |
+| `leaveCount` | number | 請假人數 |
+| `absentCount` | number | 已登記的缺席人數 |
+| `totalCount` | number | 有紀錄的人數，包含請假與缺席。實到只加總準時與遲到 |
 | `enrolledCount` | number | 應點名學生總數 |
 | `latest` | object | 最新點名的學生資訊（隱私：僅顯示姓名前綴，如「王○○」） |
 
@@ -190,3 +194,7 @@ return () => es.close()
 2. **認證失效**：若 Session 過期，SSE 端點回傳 `401`，`EventSource` 觸發 `onerror`，前端應導向登入頁。
 3. **一個管理員端只需一個 EventSource 連線**；多個管理員同時連線同一 Session 是允許的（廣播模式）。
 4. **學生點名端不連接 SSE**，點名頁面提交後立即跳轉，無需即時推送。
+
+## 單次代開投影
+
+`GET /api/rollcall-handoffs?stream=1` 推送 `handoffs` 事件，內容包含伺服器時間 `now`（Unix 毫秒）與 `tasks`（格式同代開清單）。伺服器最長每兩秒重新查詢登入與委託狀態，依該場有效秒數換碼。沒有剩餘任務時送出空清單並關閉。投影暫停時遮住下方個人資料。

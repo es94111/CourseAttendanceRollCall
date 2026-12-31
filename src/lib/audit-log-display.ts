@@ -76,7 +76,7 @@ export async function serializeAuditLogs(logs: AuditLogLike[]) {
     userIds.size
       ? prisma.user.findMany({
           where: { id: { in: [...userIds] } },
-          select: { id: true, name: true, email: true }
+          select: { id: true, name: true, email: true, role: true }
         })
       : Promise.resolve([]),
     courseIds.size
@@ -142,8 +142,8 @@ export async function serializeAuditLogs(logs: AuditLogLike[]) {
           : student.name
       }
       if (user) {
-        record.userDisplay = `${user.name || "未命名使用者"}（${user.email}）`
-        record.userDisplayEn = `${user.name || "Unnamed user"} (${user.email})`
+        record.userDisplay = `${user.role === "admin" ? "授課者" : user.name || "未命名使用者"}（${user.email}）`
+        record.userDisplayEn = `${user.role === "admin" ? "Instructor" : user.name || "Unnamed user"} (${user.email})`
       }
     }
 

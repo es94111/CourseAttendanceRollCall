@@ -12,6 +12,7 @@ import {
 import { withAuditTransaction } from "@/lib/audit"
 import { lockCourse } from "@/lib/course-lifecycle"
 import { prisma } from "@/lib/prisma"
+import { tallyRollCall } from "@/lib/rollcall-summary"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
 import { sessionSettingsPatchSchema } from "@/lib/validation"
 
@@ -28,12 +29,13 @@ export async function GET(_request: Request, props: any) {
     if (!session) return error("點名 Session 不存在", 404)
     const accessError = sessionAccessError(guard.user, session.courseId)
     if (accessError) return accessError
+    const roster = new Set(session.course.enrollments.map((e) => e.studentId))
     return json({
       ...session,
-      onTimeCount: session.records.filter((record) => record.status === "on_time").length,
-      lateCount: session.records.filter((record) => record.status === "late").length,
-      totalCount: session.records.length,
-      enrolledCount: session.course.enrollments.length
+      ...tallyRollCall(
+        session.records.filter((r) => roster.has(r.studentId)),
+        roster.size
+      )
     })
   } catch (cause) {
     return handleRouteError(cause)

@@ -458,6 +458,14 @@ export function formatAuditDescription(log: AuditLogRow, locale: Locale = DEFAUL
         ? `Viewed error logs (${target.resultCount ?? "—"} matching records)`
         : `檢視錯誤紀錄（符合 ${target.resultCount ?? "—"} 筆）`
     case "user_permissions_update":
+      if (target.handoff === "grant")
+        return en
+          ? `Granted one roll call for ${courseName} to ${userDisplay}`
+          : `委託 ${userDisplay} 代開「${courseName}」一次`
+      if (target.handoff === "revoke")
+        return en
+          ? `Revoked roll call for ${courseName} from ${userDisplay}`
+          : `收回 ${userDisplay} 的「${courseName}」代開權限`
       return en
         ? `Updated the granular permissions of ${userDisplay}`
         : `更新 ${userDisplay} 的細粒度權限`

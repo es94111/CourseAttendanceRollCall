@@ -1,4 +1,6 @@
 import Link from "next/link"
+import { TodayRollCall } from "@/components/admin/TodayRollCall"
+import { HandoffInbox } from "@/components/shared/HandoffInbox"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/lib/auth"
 import { formatDateTimeForLocale } from "@/lib/i18n"
@@ -18,7 +20,8 @@ export default async function DashboardPage() {
   const sessionScope = staff?.restrictedCourseIds
     ? { courseId: { in: staff.restrictedCourseIds } }
     : {}
-  const [courseCount, activeSessions, activeSessionRows, studentCount, archivedCount] =
+  const isAdmin = session?.user?.role === "admin"
+  const [courseCount, activeSessions, activeSessionRows, studentCount, archivedCount, today] =
     await Promise.all([
       prisma.course.count({ where: { status: "active", ...courseScope } }),
       prisma.attendanceSession.count({ where: { status: "active", ...sessionScope } }),
@@ -38,7 +41,32 @@ export default async function DashboardPage() {
         take: 8
       }),
       prisma.student.count({ where: visibleStudentWhere(staff ? staff.restrictedCourseIds : []) }),
-      prisma.course.count({ where: { status: "archived", ...courseScope } })
+      prisma.course.count({ where: { status: "archived", ...courseScope } }),
+      staff?.permissions.session_open
+        ? prisma.course.findMany({
+            where: { status: "active", ...courseScope },
+            orderBy: { createdAt: "desc" },
+            select: {
+              id: true,
+              name: true,
+              startTime: true,
+              endTime: true,
+              lateThresholdMinutes: true,
+              _count: { select: { enrollments: true } },
+              sessions: { where: { status: "active" }, select: { id: true }, take: 1 },
+              handoff: {
+                select: {
+                  id: true,
+                  sessionId: true,
+                  expiresAt: true,
+                  autoExpireMinutes: true,
+                  recipient: { select: { email: true } },
+                  issuer: { select: { role: true } }
+                }
+              }
+            }
+          })
+        : []
     ])
 
   const stats: Array<{
@@ -66,10 +94,10 @@ export default async function DashboardPage() {
     <main className="shell">
       <PageHeader
         eyebrow={t("日常工作", "Daily work")}
-        title={t("嗨，今天也準備好點名了", "Hi, ready for today's roll calls")}
+        title={t("今日點名", "Today’s roll calls")}
         description={t(
-          "先查看進行中的點名；若要開始新點名，請從對應課程進入。",
-          "Check active roll calls first. To start a new one, open the course it belongs to."
+          "遲到從正式上課時間起算，與點名開放多久無關。",
+          "Lateness is based on the scheduled start, independent of the check-in window."
         )}
       >
         <Link className="btn secondary" href="/students">
@@ -80,6 +108,39 @@ export default async function DashboardPage() {
         </Link>
       </PageHeader>
 
+      <HandoffInbox />
+      {staff?.permissions.session_open && session?.user && (
+        <TodayRollCall
+          account={session.user.id}
+          isAdmin={isAdmin}
+          canEdit={staff.permissions.course_update}
+          courses={today.map((c) => {
+            const liveId = c.sessions[0]?.id ?? null
+            const grant =
+              isAdmin &&
+              c.handoff &&
+              c.handoff.issuer.role === "admin" &&
+              c.handoff.expiresAt.getTime() > Date.now() &&
+              c.handoff.sessionId === liveId
+                ? {
+                    id: c.handoff.id,
+                    email: c.handoff.recipient.email,
+                    minutes: c.handoff.autoExpireMinutes
+                  }
+                : null
+            return {
+              id: c.id,
+              name: c.name,
+              startTime: c.startTime,
+              endTime: c.endTime,
+              lateThresholdMinutes: c.lateThresholdMinutes,
+              enrolled: c._count.enrollments,
+              liveId,
+              grant
+            }
+          })}
+        />
+      )}
       <section className="stat-grid">
         {stats.map((stat) => (
           <Link

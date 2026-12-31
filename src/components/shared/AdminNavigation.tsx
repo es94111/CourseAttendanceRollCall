@@ -160,7 +160,10 @@ export function AdminNavigation({
             </span>
             <span className="admin-profile-copy">
               <strong>{displayName}</strong>
-              <small>{email ?? t("管理員帳號", "Administrator account")}</small>
+              <small>
+                {email ??
+                  (isAdmin ? t("管理員帳號", "Administrator account") : t("工作人員", "Staff"))}
+              </small>
             </span>
             <SecureSignOutButton
               label={t("登出", "Sign out")}

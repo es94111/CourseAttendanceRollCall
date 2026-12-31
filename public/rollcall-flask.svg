@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 282 184"><title>測試燒瓶</title><defs>
+  <pattern id="grid" width="23" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(16)">
+    <path d="M0 23V0H23" stroke="currentColor" stroke-width=".9" fill="none"/>
+  </pattern>
+  <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".67" stop-color="white"/></linearGradient>
+  <mask id="veil"><path d="M0 0H282V184H0Z" fill="url(#fade)"/></mask>
+  <linearGradient id="facet" x2=".28" y2="1">
+    <stop stop-color="#b2e8ff"/><stop offset=".45" stop-color="#91baff"/><stop offset="1" stop-color="#5a75ee"/>
+  </linearGradient>
+  <linearGradient id="glass" x1=".18" y1=".37" x2=".88" y2=".77">
+    <stop stop-color="#f0fcff"/><stop offset=".28" stop-color="#a4dbff"/><stop offset=".65" stop-color="#8bafff"/><stop offset="1" stop-color="#b8deff"/>
+  </linearGradient>
+  <linearGradient id="side" x1=".16" x2=".76" y2=".6"><stop stop-color="#a4cbff"/><stop offset=".5" stop-color="#5980f9"/><stop offset="1" stop-color="#4c5ed4"/></linearGradient>
+  <linearGradient id="clear"><stop stop-color="#fffdf6"/><stop offset=".28" stop-color="#ffffff" stop-opacity=".58"/><stop offset=".73" stop-color="#fff7de" stop-opacity=".42"/><stop offset="1" stop-color="#ffdc9e"/></linearGradient>
+  <linearGradient id="honey" x1=".1" x2=".82" y2=".58"><stop stop-color="#ffc340"/><stop offset=".5" stop-color="#ffad26"/><stop offset="1" stop-color="#fa811e"/></linearGradient>
+  <path id="spark" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9Z"/>
+
+  <symbol id="flask" viewBox="0 0 282 184">
+    <g mask="url(#veil)" color="#dda047" opacity=".32"><path fill="url(#grid)" d="M0 0H282V184H0Z"/></g>
+    <circle cx="158" cy="99" r="77" fill="#fffaf0" fill-opacity=".43" stroke="#fffdf6" stroke-width="1.1"/>
+    <circle cx="158" cy="99" r="88" fill="none" stroke="#efbc64" stroke-dasharray="2 7"/>
+    <ellipse cx="160" cy="151" rx="87" ry="13" fill="#e6a54a" opacity=".15"/>
+    <ellipse cx="160" cy="150" rx="62" ry="8" fill="#e4912e" opacity=".21"/>
+    <g fill="none" stroke="#df9731" stroke-width="1.4" opacity=".52"><path d="m227 96 14 10 15-6 9 10M61 72l12-12 16 4-4 16-15 4-9-12Z"/><circle cx="226" cy="95" r="4"/><circle cx="265" cy="110" r="4"/><circle cx="241" cy="106" r="3" fill="#fff2cf"/></g>
+    <path d="M142 42v31l-38 57c-9 16 3 22 13 22h81c13 0 21-10 13-23l-37-56V42Z" fill="url(#clear)" stroke="#dfaa5b" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M131 101 110 133Q104 145 120 145H197Q211 145 205 133L185 101Z" fill="url(#honey)"/>
+    <path d="M131 101q11-7 26-1t28 1q-29 12-54 0Z" fill="#ffdb68"/>
+    <path d="M131 101q11-7 26-1t28 1" stroke="#f5ae28" stroke-width="1.7" fill="none"/>
+    <path d="M148 43v32l-38 58q-7 13 7 13" fill="none" stroke="#fff" stroke-width="4.4" stroke-linecap="round" opacity=".84"/>
+    <path d="M155 67v8l-21 34" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".66"/>
+    <rect x="136" y="36" width="44" height="11" rx="5.5" fill="#fff9df" stroke="#e6b063" stroke-width="1.6"/>
+    <rect x="140" y="38" width="29" height="3" rx="1.5" fill="white"/>
+    <path d="M167 58h6m-9 8h9m-6 8h6m-5 8h11" stroke="#b97a22" stroke-width="1.8" stroke-linecap="round" opacity=".68"/>
+    <g fill="#ffe28c"><circle cx="143" cy="118" r="4.6"/><circle cx="168" cy="131" r="3.5"/><circle cx="178" cy="114" r="5.5"/><circle cx="131" cy="132" r="2.7"/></g>
+    <g fill="#ffcf60" stroke="#ffb24c" stroke-width="1.2"><circle cx="162" cy="88" r="4"/><circle cx="163" cy="23" r="5.6"/><circle cx="147" cy="12" r="2.9"/><circle cx="104" cy="86" r="3.6"/></g>
+    <g fill="white"><use href="#spark" transform="translate(198 70) scale(1.2)"/><use href="#spark" transform="translate(108 40)"/><circle cx="161" cy="21" r="1.6"/></g>
+    <g fill="#e7a533"><use href="#spark" transform="translate(228 44) scale(.88)"/><circle cx="61" cy="117" r="2.7"/><circle cx="244" cy="131" r="3.5"/></g>
+  </symbol>
+</defs><use href="#flask"/></svg>

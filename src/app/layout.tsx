@@ -7,6 +7,7 @@ import { localizeServerMessage } from "@/lib/api-error-messages"
 import { checkConnectionAccess } from "@/lib/connection-access"
 import { getPreferences } from "@/lib/i18n-server"
 import "./globals.css"
+import "./rollcall.css"
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getPreferences()

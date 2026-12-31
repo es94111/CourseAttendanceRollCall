@@ -433,3 +433,10 @@
 | 404 | 資源不存在 |
 | 409 | 衝突（重複資料、重複點名） |
 | 500 | 伺服器內部錯誤 |
+
+## v0.15.0 快速點名與單次代開
+
+- `POST /api/courses/:id/sessions` 另接受 `{"today":true,"autoExpireMinutes":10}`，由伺服器取鎖後使用臺北當日加課程上課時間。保留原先傳入 `officialStartTime` 的模式。沿用原有課程範圍與開場權限。
+- `GET /api/rollcall-handoffs` 需要登入，僅列出自己的有效任務。回應為陣列，每筆包含 `id`、`name`、`startTime`、`minutes` 與 `live`。開場前 `live` 為 null，開場後包含 `qr`、`present` 和 `validUntil`，到期時間為 Unix 毫秒。設定 `stream=1` 可訂閱伺服器推送。
+- `POST /api/rollcall-handoffs` 需要登入與可信任來源。管理員建立委託使用 `{"action":"grant","courseId":"課程 ID","email":"helper@example.edu","autoExpireMinutes":10}`，收回使用 `{"action":"revoke","id":"委託 ID"}`。受委託人開場只可傳入 `{"action":"start","id":"委託 ID"}`。
+- 快速開場與委託的開放時間限 1 至 1440 分鐘，可選填 `qrCodeValiditySeconds`（5 至 60 秒，預設 15）和 `gracePeriodSeconds`（1 至 120 秒，預設 5）。代開變更成功回傳 200 與 `{"ok":true}`。輸入錯誤回傳 400，未登入 401，缺少管理權限 403，委託不存在或無效 404，課程已有點名或待用委託 409。
