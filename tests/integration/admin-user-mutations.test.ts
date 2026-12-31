@@ -3,6 +3,7 @@ import { PUT } from "@/app/api/users/[id]/role/route"
 import { DELETE, GET } from "@/app/api/users/[id]/sessions/route"
 
 const prismaMock = vi.hoisted(() => ({
+  rollCallHandoff: { deleteMany: vi.fn() },
   user: { findUnique: vi.fn(), count: vi.fn(), update: vi.fn() },
   session: { deleteMany: vi.fn(), count: vi.fn() },
   auditLog: { create: vi.fn() },

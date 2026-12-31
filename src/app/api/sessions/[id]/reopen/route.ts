@@ -58,6 +58,7 @@ export async function POST(_request: Request, props: any) {
         const autoExpireExpired =
           session.autoExpireMinutes !== null &&
           session.createdAt.getTime() + session.autoExpireMinutes * 60_000 <= Date.now()
+        await tx.rollCallHandoff.deleteMany({ where: { courseId: existing.courseId } })
         const reopened = await tx.attendanceSession.update({
           where: { id: params.id },
           data: {

@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { HandoffInbox } from "@/components/shared/HandoffInbox"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { MyAttendanceTable } from "@/components/student/MyAttendanceTable"
 import { calculateStats } from "@/lib/attendance-stats"
@@ -63,6 +64,7 @@ export default async function MyAttendancePage() {
           "See attendance rates and late or absent details for each course. If a record is wrong, contact the course administrator."
         )}
       />
+      <HandoffInbox />
       {student && (
         <p style={{ margin: "0 0 16px" }}>
           <Link href="/history" className="btn secondary">

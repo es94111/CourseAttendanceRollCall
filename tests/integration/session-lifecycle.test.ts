@@ -21,8 +21,10 @@ const prismaMock = vi.hoisted(() => ({
     updateManyAndReturn: vi.fn(),
     deleteMany: vi.fn()
   },
+  rollCallHandoff: { deleteMany: vi.fn() },
   attendanceRecord: {
-    count: vi.fn(),
+    groupBy: vi.fn(),
+    findFirst: vi.fn(),
     deleteMany: vi.fn()
   },
   leaveRecord: {
@@ -150,6 +152,7 @@ async function callPost(handler: SessionRouteHandler, request: Request, props: u
 beforeEach(() => {
   vi.clearAllMocks()
   lockedSessionStatus = "active"
+  prismaMock.attendanceSession.findMany.mockResolvedValue([])
   // $queryRaw 同時服務 lockCourse（courses 表）與 lockAttendanceSession
   //（attendance_sessions 表，E-B1）：按 SQL 區分回傳，場次鎖的狀態由
   // setLockedSessionStatus 控制，預設 active。
@@ -246,9 +249,12 @@ describe("GET /api/sessions/[id]/stream — administrator session lifetime", () 
         user: { role: "admin", courseAccess: [] }
       })
       prismaMock.attendanceSession.findUnique.mockResolvedValue(
-        makeSession({ course: { enrollments: [] }, records: [] })
+        makeSession({ course: { enrollments: [{ studentId: "enrolled" }] }, records: [] })
       )
-      prismaMock.attendanceRecord.count.mockResolvedValue(0)
+      prismaMock.attendanceRecord.groupBy.mockResolvedValue([
+        { status: "late", _count: { _all: 1 } }
+      ])
+      prismaMock.attendanceRecord.findFirst.mockResolvedValue(null)
       const response = await callPost(
         sessionStream,
         new Request("http://localhost:3000/api/sessions/session-1/stream", {
@@ -265,7 +271,19 @@ describe("GET /api/sessions/[id]/stream — administrator session lifetime", () 
       expect(prismaMock.session.findUnique.mock.calls[0][0].where.sessionToken).toBe(
         hashSessionToken("test-admin-session")
       )
-      expect(decoder.decode((await reader.read()).value)).toContain("event: attendance_count")
+      const stats = decoder.decode((await reader.read()).value)
+      expect(stats).toContain("event: attendance_count")
+      expect(stats).toContain('"lateCount":1')
+      // 即使最新一筆簽到已退選，也只能取現有名冊中的紀錄。
+      for (const query of [
+        prismaMock.attendanceRecord.groupBy,
+        prismaMock.attendanceRecord.findFirst
+      ]) {
+        expect(query.mock.calls[0]?.[0].where).toMatchObject({
+          sessionId: SESSION_ID,
+          studentId: { in: ["enrolled"] }
+        })
+      }
 
       await vi.advanceTimersByTimeAsync(15_000)
       expect(await reader.read()).toMatchObject({ done: true })

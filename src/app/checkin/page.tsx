@@ -358,7 +358,7 @@ function CheckinContent() {
     void getSession().then((session) => {
       if (cancelled || !session) return
       setCurrentEmail(session.user?.email ?? null)
-      setCurrentName(session.user?.name ?? null)
+      setCurrentName(session.user?.role === "admin" ? null : (session.user?.name ?? null))
       setAutoSubmitted(true)
       void submit()
     })

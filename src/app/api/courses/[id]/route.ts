@@ -86,6 +86,8 @@ export async function PUT(request: Request, props: any) {
       })
       const existing = await tx.course.findUnique({ where: { id: params.id } })
       if (!existing) throw new ApiRouteError("課程不存在", 404)
+      if ((data.startTime ?? existing.startTime) >= (data.endTime ?? existing.endTime))
+        throw new ApiRouteError("結束時間必須晚於開始時間", 400)
       const updated = await tx.course.update({ where: { id: params.id }, data })
       await audit({
         eventType: "course_update",
@@ -132,6 +134,7 @@ export async function DELETE(request: Request, props: any) {
         if (!permanent) {
           if (course.status === "archived") return []
           await tx.course.update({ where: { id: params.id }, data: { status: "archived" } })
+          await tx.rollCallHandoff.deleteMany({ where: { courseId: params.id } })
           const closed = await tx.attendanceSession.updateManyAndReturn({
             where: { courseId: params.id, status: "active" },
             data: { status: "closed" },

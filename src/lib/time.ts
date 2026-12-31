@@ -49,6 +49,10 @@ export function startOfTaipeiDay(value: string) {
   return new Date(`${value}T00:00:00+08:00`)
 }
 
+export function todayCourseStart(startTime: string, now = new Date()) {
+  return new Date(`${toTaipeiDate(now)}T${startTime}:00+08:00`)
+}
+
 export function endOfTaipeiDay(value: string) {
   if (!safeDate(value)) return undefined
   return new Date(`${value}T23:59:59.999+08:00`)

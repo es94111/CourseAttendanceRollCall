@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 282 184"><title>光學三稜鏡</title><defs>
+  <pattern id="grid" width="23" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(16)">
+    <path d="M0 23V0H23" stroke="currentColor" stroke-width=".9" fill="none"/>
+  </pattern>
+  <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".67" stop-color="white"/></linearGradient>
+  <mask id="veil"><path d="M0 0H282V184H0Z" fill="url(#fade)"/></mask>
+  <linearGradient id="facet" x2=".28" y2="1">
+    <stop stop-color="#b2e8ff"/><stop offset=".45" stop-color="#91baff"/><stop offset="1" stop-color="#5a75ee"/>
+  </linearGradient>
+  <linearGradient id="glass" x1=".18" y1=".37" x2=".88" y2=".77">
+    <stop stop-color="#f0fcff"/><stop offset=".28" stop-color="#a4dbff"/><stop offset=".65" stop-color="#8bafff"/><stop offset="1" stop-color="#b8deff"/>
+  </linearGradient>
+  <linearGradient id="side" x1=".16" x2=".76" y2=".6"><stop stop-color="#a4cbff"/><stop offset=".5" stop-color="#5980f9"/><stop offset="1" stop-color="#4c5ed4"/></linearGradient>
+  <linearGradient id="clear"><stop stop-color="#fffdf6"/><stop offset=".28" stop-color="#ffffff" stop-opacity=".58"/><stop offset=".73" stop-color="#fff7de" stop-opacity=".42"/><stop offset="1" stop-color="#ffdc9e"/></linearGradient>
+  <linearGradient id="honey" x1=".1" x2=".82" y2=".58"><stop stop-color="#ffc340"/><stop offset=".5" stop-color="#ffad26"/><stop offset="1" stop-color="#fa811e"/></linearGradient>
+  <path id="spark" d="M0-9Q1-1 8 0Q1 1 0 9Q-1 1-8 0Q-1-1 0-9Z"/>
+  <symbol id="prism" viewBox="0 0 282 184">
+    <g mask="url(#veil)" color="#889fec" opacity=".4"><path fill="url(#grid)" d="M0 0H282V184H0Z"/></g>
+    <circle cx="156" cy="100" r="77" fill="#f9fbff" fill-opacity=".36" stroke="white" stroke-width="1.1"/>
+    <circle cx="156" cy="100" r="88" fill="none" stroke="#9fb4ed" stroke-dasharray="2 7"/>
+    <ellipse cx="153" cy="144" rx="101" ry="20" fill="#96b2fd" opacity=".17"/>
+    <path d="m69 140 47-19 115 13-44 22Z" fill="#6b80db" opacity=".28"/>
+    <path d="m75 132 53-92 47-9 58 92-52 24Z" fill="url(#facet)" stroke="#7897e9" stroke-linejoin="round" stroke-width="2"/>
+    <path d="m75 132 55-10 103 1-52 24Z" fill="#5b74ec"/>
+    <path d="m128 40 47-9 58 92-52 24Z" fill="url(#side)" stroke="#b9dfff" stroke-width="1.5"/>
+    <path d="m128 40 47-9 58 92-103-1Z" fill="#cebfff" opacity=".25"/>
+    <path d="m75 132 53-92 53 107Z" fill="url(#glass)" stroke="#f6fdff" stroke-width="2.2" stroke-linejoin="round"/>
+    <path fill="#fff" opacity=".3" d="m83 130 45-77 7 15-42 64zm20 3 36-56 4 8-33 49z"/>
+    <path d="m134 44 40-8 12 20-41 10Z" opacity=".22" fill="#ecfcff"/>
+    <g fill="none" stroke="#eefbff" opacity=".7"><path d="m84 129 94 13 48-21-51-84"/><path d="m175 31 58 92m-105-83 47-9" stroke-width="2.1"/></g>
+    <path d="M1 62 103 95 180 84" fill="none" stroke="#a1bdfb" opacity=".5" stroke-width="8"/>
+    <path d="M1 62 103 95 180 84" fill="none" stroke="#fff" stroke-width="3.7" stroke-linecap="round"/>
+    <path d="M178 84 282 41V51Z" fill="#ff737d"/>
+    <path d="M178 84 282 51V61Z" fill="#ffab4d"/>
+    <path d="M178 84 282 61V71Z" fill="#ffdb55"/>
+    <path d="M178 84 282 71V81Z" fill="#39cfaf"/>
+    <path d="M178 84 282 81V91Z" fill="#4bbdfa"/>
+    <path d="M178 84 282 91V101Z" fill="#5878ec"/>
+    <path d="M178 84 282 101V111Z" fill="#a481ef"/>
+    <circle cx="179" cy="84" r="12" fill="white" opacity=".24"/>
+    <g fill="white"><use href="#spark" transform="translate(179 84) scale(1.5)"/><use href="#spark" transform="translate(102 95)"/><use href="#spark" transform="translate(213 30) scale(.8)"/></g>
+    <g fill="#809ff5"><use href="#spark" transform="translate(81 46) scale(.79)"/><circle cx="66" cy="119" r="2.6"/><circle cx="251" cy="138" r="3.4"/></g>
+  </symbol>
+
+</defs><use href="#prism"/></svg>

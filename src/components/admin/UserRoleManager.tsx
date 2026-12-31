@@ -257,7 +257,7 @@ export function UserRoleManager({
               return (
                 <tr key={user.id}>
                   <td>{user.email}</td>
-                  <td>{user.name ?? "-"}</td>
+                  <td>{user.role === "admin" ? t("授課者", "Instructor") : (user.name ?? "-")}</td>
                   <td>
                     <select
                       value={user.role}

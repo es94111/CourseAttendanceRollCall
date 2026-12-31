@@ -52,7 +52,7 @@ export default async function UsersPage() {
         users={users.map((user) => ({
           id: user.id,
           email: user.email,
-          name: user.name,
+          name: user.role === "admin" ? null : user.name,
           role: user.role
         }))}
         permissionData={users.map((user) => ({

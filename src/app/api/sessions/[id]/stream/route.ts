@@ -3,6 +3,7 @@ import { getStaffStreamSessionCheck } from "@/lib/auth-session"
 import { generateToken } from "@/lib/hmac"
 import { prisma } from "@/lib/prisma"
 import { buildCheckinUrl, generateQRCodeDataURL } from "@/lib/qrcode"
+import { tallyRollCall } from "@/lib/rollcall-summary"
 import { expireSessionIfNeeded } from "@/lib/session-expiry"
 import { streamSignal } from "@/lib/stream-shutdown"
 
@@ -13,29 +14,30 @@ function event(name: string, data: unknown) {
 async function attendanceCountEvent(sessionId: string) {
   const detail = await prisma.attendanceSession.findUnique({
     where: { id: sessionId },
-    include: {
-      course: { include: { enrollments: true } },
-      records: {
-        where: { status: { in: ["on_time", "late"] } },
-        include: { student: true },
-        orderBy: { attendedAt: "desc" },
-        take: 1
-      }
-    }
+    select: { course: { select: { enrollments: { select: { studentId: true } } } } }
   })
   if (!detail) return null
-  const [onTimeCount, lateCount, totalCount] = await Promise.all([
-    prisma.attendanceRecord.count({ where: { sessionId, status: "on_time" } }),
-    prisma.attendanceRecord.count({ where: { sessionId, status: "late" } }),
-    prisma.attendanceRecord.count({ where: { sessionId } })
+  const students = detail.course.enrollments.map((e) => e.studentId)
+  const where = { sessionId, studentId: { in: students } }
+  const [rows, latest] = await Promise.all([
+    prisma.attendanceRecord.groupBy({ by: ["status"], where, _count: { _all: true } }),
+    prisma.attendanceRecord.findFirst({
+      where: { ...where, status: { in: ["on_time", "late"] } },
+      select: {
+        status: true,
+        attendedAt: true,
+        student: { select: { name: true, studentCode: true } }
+      },
+      orderBy: { attendedAt: { sort: "desc", nulls: "last" } }
+    })
   ])
-  const latest = detail.records[0]
+  const stats = tallyRollCall(
+    rows.map((r) => ({ status: r.status, count: r._count._all })),
+    students.length
+  )
   return event("attendance_count", {
     sessionId,
-    onTimeCount,
-    lateCount,
-    totalCount,
-    enrolledCount: detail.course.enrollments.length,
+    ...stats,
     latest: latest
       ? {
           studentName: latest.student.name,
