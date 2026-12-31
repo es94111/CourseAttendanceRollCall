@@ -4,7 +4,7 @@
 
 [快速開始](#快速開始) · [本機服務](#啟動本機服務) · [Docker 部署](#docker-部署) · [故障排除](#常見問題) · [開發代理指引](./AGENTS.md) · [安全通報](./SECURITY.md)
 
-**v0.15.1**　[本版升級與還原](./docs/RELEASE-v0.15.1.md) · [版本紀錄](./changelog.json) · [正式發行版](https://github.com/es94111/CourseAttendanceRollCall/releases)
+**v0.15.2**　[本版升級與還原](./docs/RELEASE-v0.15.2.md) · [版本紀錄](./changelog.json) · [正式發行版](https://github.com/es94111/CourseAttendanceRollCall/releases)
 
 ## 第一次點名
 
@@ -133,7 +133,7 @@ curl --fail --silent --show-error http://localhost:3000/api/health
 
 ## Docker 部署
 
-[Dockerfile](./docker/Dockerfile) 產生三種映像。先核對[本版升級與還原步驟](./docs/RELEASE-v0.15.1.md)，避開進行中的課堂，備妥可還原的資料庫備份、目前映像的 digest 和相符的設定。不要把機密打包進映像。
+[Dockerfile](./docker/Dockerfile) 產生三種映像。先核對[本版升級與還原步驟](./docs/RELEASE-v0.15.2.md)，避開進行中的課堂，備妥可還原的資料庫備份、目前映像的 digest 和相符的設定。不要把機密打包進映像。
 
 | 部署方式 | 遷移與啟動順序 |
 | --- | --- |
@@ -174,10 +174,10 @@ services:
 YAML
 }
 rollcall_local_compose config --images
-docker buildx imagetools inspect es94111/courseattendancerollcall:v0.15.1
+docker buildx imagetools inspect es94111/courseattendancerollcall:v0.15.2
 ```
 
-確認清單有 `linux/amd64` 與 `linux/arm64`，記下映像的 digest。若查不到指定版本，先保留現有環境，依[本版說明](./docs/RELEASE-v0.15.1.md)核對發布狀態。
+確認清單有 `linux/amd64` 與 `linux/arm64`，記下映像的 digest。若查不到指定版本，先保留現有環境，依[本版說明](./docs/RELEASE-v0.15.2.md)核對發布狀態。
 
 確認 `rollcall-local` 尚未使用，3000 和 5432 埠皆可用，且[日誌目錄](#資料持久化)可寫入。啟動後會自動套用資料庫遷移。
 
