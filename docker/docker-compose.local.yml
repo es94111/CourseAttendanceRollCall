@@ -1,9 +1,9 @@
 # 本機部署 override：改用 Docker Hub 上已發布的 image，而不從原始碼 build
-# 使用方式：docker compose -f docker/docker-compose.yml -f docker/docker-compose.local.yml ...
+# 本機直連請依 README.md「本機用 Docker 啟動整套服務」使用 rollcall_local_compose，套用本機埠與代理設定。
 services:
   app:
     # 不用 :latest（L13）：改用固定版本，部署版本明確可追蹤；發新版時更新此處。
-    image: es94111/courseattendancerollcall:v0.15.0
+    image: es94111/courseattendancerollcall:v0.15.1
     build: !reset null
     environment:
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}

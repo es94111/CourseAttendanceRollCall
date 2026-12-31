@@ -4,15 +4,15 @@
 
 [快速開始](#快速開始) · [本機服務](#啟動本機服務) · [Docker 部署](#docker-部署) · [故障排除](#常見問題) · [開發代理指引](./AGENTS.md) · [安全通報](./SECURITY.md)
 
-**v0.15.0**　[本版升級與還原](./docs/RELEASE-v0.15.0.md) · [版本紀錄](./changelog.json) · [正式發行版](https://github.com/es94111/CourseAttendanceRollCall/releases)
+**v0.15.1**　[本版升級與還原](./docs/RELEASE-v0.15.1.md) · [版本紀錄](./changelog.json) · [正式發行版](https://github.com/es94111/CourseAttendanceRollCall/releases)
 
 ## 第一次點名
 
 | 我想做的事 | 操作與確認方式 |
 | --- | --- |
 | 先試一次 | 用有開場權限的帳號登入授課者工作區，選「新增測試課程」→「開始測試點名」。每門有三名模擬學生，可同時開多門。測試點名只在分頁內運作，不送出請求。重新整理會清掉模擬紀錄，瀏覽器保留已存的設定。 |
-| 正式上課 | 建立課程，加入學生並核對 Google Email。從「今日課程」選擇開放時長、開始點名並投影。每門課同時只能開一場，不同課可並行。 |
-| 請人代開 | 管理員在開場前，指定另一個已登入過本站的 Google 帳號，另行通知對方用自己的帳號登入。委託限當日開場一次，能投影及看實到人數。收回委託後，已開的場次仍會繼續。 |
+| 正式上課 | 建立課程，加入學生並核對 Google Email。在「今日點名」頁的課程卡選擇「開放時長」，按「開始點名」並投影。每門課同時只能開一場，不同課可並行。 |
+| 請人代開 | 管理員在開場前，指定另一個已登入過本站的 Google 帳號，另行通知對方用自己的帳號登入。學生在「我的出席記錄」、工作人員在「今日點名」找到「代開任務」，選「代開本堂點名」。委託限當日開場一次，能投影及看實到人數。收回委託後，已開的場次仍會繼續。 |
 | 學生簽到 | 掃描當下的 QR Code，使用名冊綁定的帳號登入，確認畫面上的簽到結果。登入後可在學生專區查自己的紀錄。需要更正時，將錯誤代碼私下告知授課者。 |
 | 課後核對 | 先看未簽到名單，再視情況補登、更正或登記請假。匯出 CSV 時，每列一位學生、每欄一場點名。學生數 × 場次數不可超過 30,000 格。匯出含個資，只交給獲授權的人。 |
 
@@ -122,15 +122,18 @@ curl --fail --silent --show-error http://localhost:3000/api/health
 
 ## 開發流程
 
-這個專案使用 Next.js App Router、TypeScript、Auth.js、Prisma 和 PostgreSQL。即時點名與統計使用伺服器推送事件（SSE）。介面支援繁體中文、英文及明暗主題。帳號區分管理員 `admin`、依授權和課程範圍操作的工作人員 `user`、學生 `student`。單次代開是限時委託，不會變更角色。
+這個專案使用 Next.js App Router、TypeScript、Auth.js、Prisma 和 PostgreSQL。即時點名與統計使用伺服器推送事件（SSE）。介面支援繁體中文、英文及明暗主題。
 
+**角色規範與現況有差異。** [專案憲法](./.specify/memory/constitution.md)第 IV 節仍規定管理員與學生兩種角色。[現行權限程式](./src/lib/permissions.ts)另有工作人員 `user`，依授權和課程範圍操作。驗證時要分別檢查管理員 `admin`、工作人員 `user` 和學生 `student`。單次代開是限時委託，不會變更角色。要變更角色設計，請先依憲法的治理流程修訂規範或在計畫的「複雜度追蹤」記錄例外理由。
+
+- Codex 使用根目錄的開發指引。[CLAUDE.md](./CLAUDE.md) 以 `@AGENTS.md` 匯入同一份規則，更新時只需修改 [AGENTS.md](./AGENTS.md)。
 - 要找程式和對應測試，從 [AGENTS.md](./AGENTS.md#按任務找測試) 開始。命令定義見 [package.json](./package.json)，版本以 [changelog.json](./changelog.json) 的 `currentVersion` 和發行標籤核對。
 - 新功能依[專案憲法](./.specify/memory/constitution.md)先寫[規格](./specs/001-course-attendance-rollcall/spec.md)、釐清並確認，再寫[計畫](./specs/001-course-attendance-rollcall/plan.md)、拆任務及測試先行實作。文件以繁體中文撰寫。
 - 一般程式問題可查[既有 Issues](https://github.com/es94111/CourseAttendanceRollCall/issues)，以虛構資料描述預期與實際結果。疑似資料外洩或權限問題請走[安全通報](./SECURITY.md)。
 
 ## Docker 部署
 
-[Dockerfile](./docker/Dockerfile) 產生三種映像。先核對[本版升級與還原步驟](./docs/RELEASE-v0.15.0.md)，避開進行中的課堂，備妥可還原的資料庫備份、目前映像的 digest 和相符的設定。不要把機密打包進映像。
+[Dockerfile](./docker/Dockerfile) 產生三種映像。先核對[本版升級與還原步驟](./docs/RELEASE-v0.15.1.md)，避開進行中的課堂，備妥可還原的資料庫備份、目前映像的 digest 和相符的設定。不要把機密打包進映像。
 
 | 部署方式 | 遷移與啟動順序 |
 | --- | --- |
@@ -151,6 +154,40 @@ docker build -f docker/Dockerfile --target runner -t rollcall:local .
 2. 在 Google OAuth 用戶端登記實際來源及 `https://你的網域/api/auth/callback/google`。正式模式須同時注入 `TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`，否則[登入流程會拒絕登入](./src/lib/turnstile.ts)。
 3. 核對代理、[持久化路徑](#資料持久化)與資料庫角色。更新後逐一驗證副本的 `/api/health`，再驗證公開登入頁、授權測試帳號及投影的即時更新。保留串流連線所需的停止時間，Compose 預留 30 秒。
 4. 本機若連網頁一起容器化，注意基本 Compose 的 `app` 沒有傳入 Turnstile 兩個變數。另加 [docker-compose.local.yml](./docker/docker-compose.local.yml) 會傳入兩者，且改用指定的已發布映像。要測目前分支，請用[本機開發流程](#啟動本機服務)，或為自行建置的容器另行注入所需變數。
+
+### 本機用 Docker 啟動整套服務
+
+以下示範在隔離的本機環境全新安裝，使用預建映像。**既有安裝請沿用原來的 Compose 專案名稱、設定和資料卷。** 改用範例的 `rollcall-local` 可能會接到另一組空資料卷。先用 `docker compose ls -a` 核對專案名稱。
+
+在根目錄依[本機設定](#啟動本機服務)準備 `.env`，登入另需填妥兩個 Turnstile 設定。兩份 Compose 設定都沒有將 `TRUSTED_PROXY_MODE` 傳給網頁容器。以下函式為本機直連補上 `none`，並將網頁埠限於本機。請在同一個 Bash 終端機執行，使用支援 [`!override`](https://docs.docker.com/reference/compose-file/merge/) 的 Docker Compose。先核對映像名稱，再用 Docker Buildx 查詢 Docker Hub，這一步不啟動服務。
+
+```bash
+rollcall_local_compose() {
+  docker compose -p rollcall-local --env-file .env \
+    -f docker/docker-compose.yml -f docker/docker-compose.local.yml -f - "$@" <<'YAML'
+services:
+  app:
+    environment:
+      TRUSTED_PROXY_MODE: "none"
+    ports: !override
+      - "127.0.0.1:3000:3000"
+YAML
+}
+rollcall_local_compose config --images
+docker buildx imagetools inspect es94111/courseattendancerollcall:v0.15.1
+```
+
+確認清單有 `linux/amd64` 與 `linux/arm64`，記下映像的 digest。若查不到指定版本，先保留現有環境，依[本版說明](./docs/RELEASE-v0.15.1.md)核對發布狀態。
+
+確認 `rollcall-local` 尚未使用，3000 和 5432 埠皆可用，且[日誌目錄](#資料持久化)可寫入。啟動後會自動套用資料庫遷移。
+
+```bash
+rollcall_local_compose up -d --wait
+rollcall_local_compose exec -T app node -p 'process.env.TRUSTED_PROXY_MODE'
+curl --fail --silent --show-error --retry 12 --retry-delay 2 --retry-connrefused http://localhost:3000/api/health
+```
+
+`--wait` 會等待資料庫健康和網頁容器運行。第二行應印出 `none`。等健康檢查回 HTTP 200、`db` 為 `connected`，再開啟[登入頁](http://localhost:3000/login)驗證測試帳號。測試完成後執行 `rollcall_local_compose stop`，保留資料卷。
 
 ### 來源 IP 與反向代理
 
@@ -176,7 +213,9 @@ docker build -f docker/Dockerfile --target runner -t rollcall:local .
 
 ### 紀錄保存與防竄改
 
-[管理異動與稽核](./src/lib/audit.ts)使用同一筆資料庫交易，寫入稽核失敗時一併回滾。已經發生的外部事件需另外監看 `audit_write_lost`。檔案副本在資料庫提交後才寫入，可能因中斷而缺漏，請以資料庫紀錄對帳。
+使用 [`withAuditTransaction`](./src/lib/audit.ts) 的管理異動與稽核共用一筆交易。稽核寫入失敗時，該筆異動一併回滾。檔案副本在資料庫提交後才寫入，可能因中斷而缺漏，請以資料庫紀錄對帳。
+
+[CSV 名冊匯入](./src/app/api/students/import/route.ts)逐列提交，最後才寫入整批摘要。摘要寫入失敗會記錄 `audit_write_lost`，已匯入的列仍會保留。請先核對匯入結果和名冊，再決定要補哪些列。已發生的外部事件也要監看同一告警。
 
 資料庫自寫入時間起保護 `audit_logs` 兩個曆年、`error_events` 90 天。資料庫的曆年與檔案的固定天數可能不同。清理排程另會整理過期的 QR 認領與 Turnstile 驗證資料，不會一併清除學生、帳號或出席資料。詳見[資料庫保護規則](./prisma/migrations/20261016000000_log_retention_protection/migration.sql)與[清理程式](./src/lib/log-retention.ts)。
 
@@ -203,9 +242,11 @@ GRANT UPDATE (id) ON audit_logs, error_events TO rollcall_app;
 
 ### 選用排程
 
-兩支腳本都應由獨立排程執行。正式環境的目標須與 `NEXTAUTH_URL` 同協定、主機及連接埠，使用 HTTPS 和下列固定路徑。網址不可含帳密、額外查詢字串或片段。每種排程使用獨立的高強度權杖，由 Web 和對應排程共用，透過環境變數注入。詳見[共用檢查](./scripts/cron-config.mjs)。
+**每個獨立排程服務都要設定與 Web 相同的 `NEXTAUTH_URL`。** [共用檢查](./scripts/cron-config.mjs)讀取排程程序自己的環境。若 `NEXTAUTH_URL` 與備用的 `AUTH_URL` 都未設定，只接受本機回環位址的 HTTP 3000 埠。
 
-| 工作 | 腳本與設定 | 驗收方式 |
+下表中的排程網址要填完整的 HTTPS 網址，與 Web 同協定、主機及連接埠，使用指定路徑，不含帳密、查詢字串或片段。每種排程各用一個至少 32 字元的高強度隨機權杖，只注入 Web 與對應的排程服務。
+
+| 工作 | 排程服務除了 `NEXTAUTH_URL` 還需要 | 驗收方式 |
 | --- | --- | --- |
 | Ragic 單向同步 | [ragic-sync-cron.mjs](./scripts/ragic-sync-cron.mjs) 使用 `RAGIC_WORKER_URL` 指向 `/api/internal/ragic/worker`，搭配 `RAGIC_WORKER_TOKEN` | 先在測試表核對一筆工作從待同步變為成功，重送同一筆不應增加重複列。 |
 | 到期清理 | [log-retention-cron.mjs](./scripts/log-retention-cron.mjs) 使用 `LOG_RETENTION_URL` 指向 `/api/internal/log-retention`，搭配 `LOG_RETENTION_TOKEN` | 先在隔離環境核對到期與未到期紀錄、清理摘要、跳過批次和退出狀態。 |
@@ -215,7 +256,9 @@ GRANT UPDATE (id) ON audit_logs, error_events TO rollcall_app;
 
 Web 端啟用 `RAGIC_ENABLED=true`，依[設定範本](./.env.example)填入官方主機、服務帳號、表單、`RAGIC_FIELD_*` 及 API 金鑰。API 金鑰只留在 Web 伺服器。課次日期、簽到時間、最後同步時間使用文字欄位，Sync Key 使用 `sessionId:studentId`。
 
-排程執行 `node scripts/ragic-sync-cron.mjs`，每次處理一批。`RAGIC_WORKER_BATCH_SIZE` 預設 25，範圍 1 到 100。「立即同步」會處理一批，「重新同步失敗資料」及日期範圍同步只把工作排入佇列。學生簽到不等待 Ragic API。
+排程主機須能連到 Web。使用相同版本的程式或映像，注入上表設定。從專案根目錄執行 `node scripts/ragic-sync-cron.mjs`，每次處理一批後結束。若要持續同步，請在排程器另設週期，例如每 5 分鐘一次（標準五欄 Cron 為 `*/5 * * * *`）。設定上一批仍在執行時略過本次觸發，並在測試環境確認首批結束、下一批能按時啟動。
+
+Web 端的 `RAGIC_WORKER_BATCH_SIZE` 預設 25，範圍 1 到 100。「立即同步」會處理一批，「重新同步失敗資料」及日期範圍同步只把工作排入佇列。學生簽到不等待 Ragic API。
 
 [同步程式](./src/lib/ragic-sync.ts)以 PostgreSQL 保存工作。可重試項目最多嘗試 5 次。遇到永久失敗或達上限時，先檢查權限、欄位與資料再重新排入。排程腳本最多等待 10 分鐘，處理中超過 30 分鐘的工作可由後續批次接手。
 

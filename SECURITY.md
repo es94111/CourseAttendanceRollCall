@@ -4,14 +4,16 @@
 
 ## 如何聯絡維護者
 
-1. 已有維護者確認的私密管道時，可直接使用。也可以登入 GitHub，開啟[本專案的 Security 頁面](https://github.com/es94111/CourseAttendanceRollCall/security)。若有 **Report a vulnerability** 按鈕，使用該表單私下回報。
+1. 本專案已啟用 GitHub 私密通報。登入 GitHub，開啟[本專案的 Security 頁面](https://github.com/es94111/CourseAttendanceRollCall/security)，選 **Report a vulnerability**，在私密表單中填寫下方摘要。已有維護者確認的私密管道時，也可以直接使用。
 2. 若看不到按鈕，也沒有已確認的聯絡管道，請到[公開 Issues](https://github.com/es94111/CourseAttendanceRollCall/issues) **只詢問聯絡方式**。標題和內文都不要提及發生位置、影響、學校、課程或任何識別資訊。可以直接使用以下文字。
 
    > **請提供安全聯絡方式**
    >
    > 請問維護者建議透過哪個私密管道聯絡？謝謝。
 
-3. 等專案擁有者或維護者確認管道後，再私下提供摘要。請勿將細節放進公開 Issue、PR、分支名稱、提交訊息或公開檔案連結。[GitHub 私密通報說明](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
+   等專案擁有者或維護者確認管道後，再私下提供摘要。
+
+請勿將細節放進公開 Issue、PR、分支名稱、提交訊息或公開檔案連結。[GitHub 私密通報說明](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
 
 一般操作問題如忘記簽到、請假或名單更正，請直接私下聯絡授課者。GitHub 上的程式維護者未必能存取你的課程。
 
